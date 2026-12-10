@@ -1,0 +1,256 @@
+"""Shared GUI helpers: background worker, thumbnail list with drag & drop, image conversions, printing."""
+from __future__ import annotations
+
+import os
+import traceback
+
+import pymupdf as fitz  # PyMuPDF
+import numpy as np
+from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal, QRectF
+from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
+from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem, QMessageBox,
+                               QProgressDialog, QWidget)
+
+from ..core.pdf_ops import IMAGE_EXTS, is_image
+
+OPEN_FILTER_ALL = "الملفات المدعومة (*.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif);;PDF (*.pdf);;الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp);;كل الملفات (*.*)"
+IMAGE_FILTER = "الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif)"
+PDF_FILTER = "PDF (*.pdf)"
+
+
+# ---------------------------------------------------------------- conversions
+def fitz_pixmap_to_qimage(pix: fitz.Pixmap) -> QImage:
+    fmt = QImage.Format_RGBA8888 if pix.alpha else QImage.Format_RGB888
+    return QImage(pix.samples, pix.width, pix.height, pix.stride, fmt).copy()
+
+
+def bgr_to_qimage(arr: np.ndarray) -> QImage:
+    rgb = np.ascontiguousarray(arr[..., ::-1])
+    h, w = rgb.shape[:2]
+    return QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy()
+
+
+def thumbnail_for(path: str, size: int = 140) -> QIcon:
+    try:
+        if is_image(path):
+            img = QImage(path)
+            if img.isNull():  # formats Qt can't read -> use PyMuPDF
+                doc = fitz.open(path)
+                img = fitz_pixmap_to_qimage(doc[0].get_pixmap(dpi=40))
+                doc.close()
+        else:
+            doc = fitz.open(path)
+            page = doc[0]
+            zoom = size / max(page.rect.width, page.rect.height)
+            img = fitz_pixmap_to_qimage(page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False))
+            doc.close()
+        return QIcon(QPixmap.fromImage(img.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+    except Exception:
+        return QIcon()
+
+
+# ---------------------------------------------------------------- background work
+class Worker(QThread):
+    progress = Signal(int, int)
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn, *args, **kwargs):
+        super().__init__()
+        self.fn, self.args, self.kwargs = fn, args, kwargs
+
+    def run(self):
+        try:
+            result = self.fn(*self.args, progress=self._report, **self.kwargs)
+            self.finished_ok.emit(result)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.failed.emit(str(e))
+
+    def _report(self, done, total):
+        self.progress.emit(done, total)
+
+
+def run_with_progress(parent: QWidget, title: str, fn, *args, on_done=None, **kwargs):
+    """Run fn(*args, progress=cb, **kwargs) in a thread, showing a progress dialog."""
+    dlg = QProgressDialog(title, None, 0, 0, parent)
+    dlg.setWindowTitle("يرجى الانتظار")
+    dlg.setWindowModality(Qt.WindowModal)
+    dlg.setMinimumDuration(0)
+    dlg.setLayoutDirection(Qt.RightToLeft)
+    worker = Worker(fn, *args, **kwargs)
+
+    def prog(done, total):
+        dlg.setMaximum(total)
+        dlg.setValue(done)
+
+    def ok(result):
+        dlg.close()
+        if on_done:
+            on_done(result)
+
+    def fail(msg):
+        dlg.close()
+        QMessageBox.critical(parent, "خطأ", f"حدث خطأ:\n{msg}")
+
+    worker.progress.connect(prog)
+    worker.finished_ok.connect(ok)
+    worker.failed.connect(fail)
+    parent._worker = worker  # keep a reference
+    worker.start()
+    dlg.show()
+    return worker
+
+
+# ---------------------------------------------------------------- file list
+class FileListWidget(QListWidget):
+    """Thumbnail list; accepts files dropped from Explorer and can be reordered by dragging."""
+    changed = Signal()
+
+    def __init__(self, parent=None, accept_pdf=True):
+        super().__init__(parent)
+        self.accept_pdf = accept_pdf
+        self.setViewMode(QListWidget.IconMode)
+        self.setIconSize(QSize(130, 130))
+        self.setGridSize(QSize(160, 175))
+        self.setResizeMode(QListWidget.Adjust)
+        self.setMovement(QListWidget.Snap)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setAcceptDrops(True)
+        self.setWordWrap(True)
+        self.model().rowsMoved.connect(lambda *a: self.changed.emit())
+
+    def add_files(self, paths):
+        for p in paths:
+            ext = os.path.splitext(p)[1].lower()
+            if ext in IMAGE_EXTS or (self.accept_pdf and ext == ".pdf"):
+                item = QListWidgetItem(thumbnail_for(p), os.path.basename(p))
+                item.setData(Qt.UserRole, p)
+                item.setToolTip(p)
+                self.addItem(item)
+        self.changed.emit()
+
+    def files(self) -> list[str]:
+        return [self.item(i).data(Qt.UserRole) for i in range(self.count())]
+
+    def remove_selected(self):
+        for item in self.selectedItems():
+            self.takeItem(self.row(item))
+        self.changed.emit()
+
+    def move_selected(self, delta: int):
+        rows = sorted(self.row(i) for i in self.selectedItems())
+        if not rows:
+            return
+        if delta > 0:
+            rows.reverse()
+        for r in rows:
+            nr = r + delta
+            if 0 <= nr < self.count():
+                item = self.takeItem(r)
+                self.insertItem(nr, item)
+                item.setSelected(True)
+        self.changed.emit()
+
+    def sort_by_name(self):
+        files = sorted(self.files(), key=lambda p: os.path.basename(p).lower())
+        self.clear()
+        self.add_files(files)
+
+    # drag & drop from the file manager
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+        else:
+            super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        if e.mimeData().hasUrls() and e.source() is not self:
+            paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+            expanded = []
+            for p in paths:
+                if os.path.isdir(p):
+                    expanded += sorted(os.path.join(p, f) for f in os.listdir(p))
+                else:
+                    expanded.append(p)
+            self.add_files(expanded)
+            e.acceptProposedAction()
+        else:
+            super().dropEvent(e)
+            self.changed.emit()
+
+
+# ---------------------------------------------------------------- printing
+def print_pdf(parent: QWidget, doc: fitz.Document, title: str = "مستند") -> bool:
+    """Show the Windows print dialog (any installed printer) and print every page, fitted to paper."""
+    if doc is None or len(doc) == 0:
+        return False
+    printer = QPrinter(QPrinter.HighResolution)
+    printer.setDocName(title)
+    printer.setFromTo(1, len(doc))
+    dlg = QPrintDialog(printer, parent)
+    dlg.setWindowTitle("طباعة")
+    dlg.setOption(QPrintDialog.PrintPageRange, True)
+    dlg.setMinMax(1, len(doc))
+    if dlg.exec() != QPrintDialog.Accepted:
+        return False
+
+    if printer.printRange() == QPrinter.PageRange:
+        pages = list(range(printer.fromPage() - 1, printer.toPage()))
+    else:
+        pages = list(range(len(doc)))
+    copies = 1  # QPrinter handles copies itself
+    dpi = min(printer.resolution(), 300)
+
+    painter = QPainter()
+    if not painter.begin(printer):
+        QMessageBox.critical(parent, "خطأ", "تعذر بدء الطباعة على هذه الطابعة")
+        return False
+    try:
+        first = True
+        for _ in range(copies):
+            for pno in pages:
+                if not first:
+                    printer.newPage()
+                first = False
+                page = doc[pno]
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                img = fitz_pixmap_to_qimage(pix)
+                area = painter.viewport()
+                # rotate landscape pages on portrait paper (and vice versa) for best fit
+                if (img.width() > img.height()) != (area.width() > area.height()):
+                    from PySide6.QtGui import QTransform
+                    img = img.transformed(QTransform().rotate(90), Qt.SmoothTransformation)
+                size = img.size()
+                size.scale(area.size(), Qt.KeepAspectRatio)
+                x = (area.width() - size.width()) / 2
+                y = (area.height() - size.height()) / 2
+                painter.drawImage(QRectF(x, y, size.width(), size.height()), img)
+    finally:
+        painter.end()
+    return True
+
+
+def print_files(parent: QWidget, files: list[str]):
+    """Print images and/or PDFs (merged in order)."""
+    from ..core.pdf_ops import merge_to_pdf
+    import tempfile
+    if not files:
+        QMessageBox.information(parent, "طباعة", "لا توجد ملفات للطباعة")
+        return
+    tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_print.pdf")
+    merge_to_pdf(files, tmp, page_size="A4", margin=10)
+    doc = fitz.open(tmp)
+    try:
+        print_pdf(parent, doc, "طباعة")
+    finally:
+        doc.close()
