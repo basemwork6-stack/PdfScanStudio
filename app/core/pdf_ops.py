@@ -84,20 +84,42 @@ def merge_to_pdf(files: list[str], dst: str, page_size: str = "original",
     return n
 
 
-def _font_css():
-    font = find_arabic_font()
-    if not font:
-        return "", None
-    folder, name = os.path.split(font)
-    css = "@font-face {font-family: appfont; src: url(%s);} * {font-family: appfont;}" % name
-    return css, fitz.Archive(folder)
+def _has_arabic(text: str) -> bool:
+    return any("\u0600" <= ch <= "\u06FF" or "\u0750" <= ch <= "\u077F" or "\uFB50" <= ch <= "\uFEFF" for ch in text)
+
+
+def _font_supports(path: str, text: str) -> bool:
+    try:
+        f = fitz.Font(fontfile=path)
+        return all(f.has_glyph(ord(ch)) for ch in set(text) if not ch.isspace())
+    except Exception:
+        return False
+
+
+def resolve_font(family: str | None, text: str, bold: bool = False) -> tuple[str | None, bool]:
+    """Pick a font file for the text. Returns (path, used_requested_font)."""
+    from .fonts import font_file
+    path = None
+    if family:
+        if bold:
+            path = font_file(family + " Bold")
+        path = path or font_file(family)
+        if path and _font_supports(path, text):
+            return path, True
+    fallback = find_arabic_font()
+    return fallback, False if family else True
 
 
 def insert_text(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 14,
-                color=(0, 0, 0), bold: bool = False, align: str = "auto") -> bool:
-    """Insert (Arabic or Latin) text into a box. Returns False if the text did not fit."""
-    css, archive = _font_css()
-    has_arabic = any("؀" <= ch <= "ۿ" or "ݐ" <= ch <= "ݿ" for ch in text)
+                color=(0, 0, 0), bold: bool = False, align: str = "auto", family: str | None = None) -> bool:
+    """Insert (Arabic or Latin) text into a box with an installed font. Returns False if the text did not fit."""
+    font_path, _ = resolve_font(family, text, bold)
+    css, archive = "", None
+    if font_path:
+        folder, name = os.path.split(font_path)
+        css = "@font-face {font-family: appfont; src: url(%s);} * {font-family: appfont;}" % name
+        archive = fitz.Archive(folder)
+    has_arabic = _has_arabic(text)
     direction = "rtl" if has_arabic else "ltr"
     if align == "auto":
         align = "right" if has_arabic else "left"
@@ -108,7 +130,6 @@ def insert_text(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 1
             % (fontsize, r, g, b, align, direction, weight))
     html_text = f'<body dir="{direction}">{body}</body>'
     rect = fitz.Rect(rect)
-    # grow the box downwards until the text fits (up to page bottom)
     for _ in range(6):
         try:
             spare, _scale = page.insert_htmlbox(rect, html_text, css=css, archive=archive, scale_low=1)
@@ -118,7 +139,27 @@ def insert_text(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 1
         if spare >= 0:
             return True
         rect.y1 = min(page.rect.y1, rect.y1 + max(40, rect.height))
+        rect.x0 = max(page.rect.x0, rect.x0 - 20) if align == "right" else rect.x0
     return False
+
+
+def brush_stroke(page: fitz.Page, points: list[tuple[float, float]], color=(1, 1, 1), width: float = 20.0):
+    """Paint a round brush stroke into the page content (covers whatever is below it)."""
+    shape = page.new_shape()
+    if len(points) == 1:
+        x, y = points[0]
+        shape.draw_circle(fitz.Point(x, y), width / 2)
+        shape.finish(color=None, fill=color, width=0)
+    else:
+        shape.draw_polyline([fitz.Point(x, y) for x, y in points])
+        shape.finish(color=color, fill=None, width=width, closePath=False, lineCap=1, lineJoin=1)
+    shape.commit(overlay=True)
+
+
+def insert_patch(page: fitz.Page, rect: fitz.Rect, png_bytes: bytes):
+    """Place an image patch exactly over rect (rect in unrotated page coordinates)."""
+    page.insert_image(rect, stream=png_bytes, keep_proportion=False, overlay=True,
+                      rotate=(-page.rotation) % 360 if page.rotation else 0)
 
 
 def add_ink(page: fitz.Page, points: list[tuple[float, float]], color=(0, 0, 1), width: float = 2.0):

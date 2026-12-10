@@ -3,3 +3,5 @@ build/
 dist/
 .venv/
 *.pyc
+installer_output/
+models/lama_fp32.onnx

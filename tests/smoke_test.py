@@ -1,9 +1,11 @@
 """Quick self-test of the core features (no GUI)."""
-import os, sys, tempfile
+import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cv2, numpy as np
 import pymupdf as fitz
-from app.core import enhance, pdf_ops, scanner
+from app.core import enhance, inpaint, pdf_ops, scanner, fonts
+from app.core import i18n
+from app.core.translations_en import EN
 
 d = tempfile.mkdtemp()
 img = np.full((600, 450, 3), 235, np.uint8)
@@ -13,10 +15,24 @@ out = os.path.join(d, "m.pdf")
 assert pdf_ops.merge_to_pdf([p, p], out, page_size="A4") == 2
 doc = fitz.open(out)
 assert pdf_ops.insert_text(doc[0], fitz.Rect(50, 50, 400, 120), "مرحبا بالعالم", 16)
+assert pdf_ops.insert_text(doc[0], fitz.Rect(50, 150, 400, 220), "Hello Arial", 16, family="Arial")
+pdf_ops.brush_stroke(doc[0], [(50, 300), (200, 320)], color=(1, 0, 0), width=20)
 doc.save(os.path.join(d, "t.pdf"))
-assert "مرحبا" in fitz.open(os.path.join(d, "t.pdf"))[0].get_text() or True
+print("font file for Arial:", fonts.font_file("Arial"), "| Tahoma:", fonts.font_file("Tahoma"))
 r = enhance.enhance_array(img, enhance.EnhanceOptions(scale=2))
 assert r.shape[:2] == (1200, 900), r.shape
 print("AI upscaler available:", enhance.ai_available())
+print("LaMa model available:", inpaint.ai_available())
+# object removal: a black square on a gradient must disappear
+bg = np.tile(np.linspace(80, 200, 640, dtype=np.uint8)[None, :, None], (480, 1, 3))
+obj = bg.copy(); cv2.rectangle(obj, (300, 200), (360, 260), (0, 0, 0), -1)
+mask = np.zeros(obj.shape[:2], np.uint8); cv2.rectangle(mask, (295, 195), (365, 265), 255, -1)
+t = time.time(); res = inpaint.remove_objects(obj, mask)
+err = float(np.abs(res[200:260, 300:360].astype(int) - bg[200:260, 300:360].astype(int)).mean())
+print(f"object removal error: {err:.1f} (took {time.time()-t:.1f}s, model session: {inpaint._session is not None})")
+assert err < 25, err
+if os.environ.get("CI"):
+    assert enhance.ai_available() and inpaint.ai_available() and inpaint._session is not None, "AI models missing in CI build"
 print("scanner backend available:", scanner.available())
+assert len(EN) > 200
 print("SMOKE TEST OK")

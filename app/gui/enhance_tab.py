@@ -9,6 +9,8 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QLabel, QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from ..core.i18n import tr
+from . import theme
 from ..core import enhance
 from ..core.pdf_ops import is_image
 from .common import OPEN_FILTER_ALL, FileListWidget, bgr_to_qimage, run_with_progress
@@ -19,63 +21,64 @@ class EnhanceTab(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("page")
         self.list = FileListWidget()
         self.list.setMaximumHeight(200)
         self.list.currentItemChanged.connect(lambda *a: self.preview())
 
-        add = QPushButton("➕ إضافة صور / PDF")
+        add = QPushButton(theme.icon("mdi6.file-plus-outline"), tr("إضافة صور / PDF"))
         add.clicked.connect(self.add)
-        rem = QPushButton("✖ حذف المحدد")
+        rem = QPushButton(theme.icon("mdi6.delete-outline"), tr("حذف المحدد"))
         rem.clicked.connect(self.list.remove_selected)
 
-        box = QGroupBox("إعدادات التحسين")
+        box = QGroupBox(tr("إعدادات التحسين"))
         form = QFormLayout(box)
         self.scale = QComboBox()
-        for label, v in [("بدون تكبير", 1), ("تكبير ×2", 2), ("تكبير ×3", 3), ("تكبير ×4", 4)]:
+        for label, v in [(tr("بدون تكبير"), 1), (tr("تكبير ×2"), 2), (tr("تكبير ×3"), 3), (tr("تكبير ×4"), 4)]:
             self.scale.addItem(label, v)
         self.scale.setCurrentIndex(1)
-        self.ai = QCheckBox("استخدام الذكاء الاصطناعي للتكبير (FSRCNN)")
+        self.ai = QCheckBox(tr("استخدام الذكاء الاصطناعي للتكبير (FSRCNN)"))
         self.ai.setChecked(enhance.ai_available())
         self.ai.setEnabled(enhance.ai_available())
         self.denoise = QComboBox()
-        for label, v in [("بدون", 0), ("خفيف", 1), ("قوي", 2)]:
+        for label, v in [(tr("بدون"), 0), (tr("خفيف"), 1), (tr("قوي"), 2)]:
             self.denoise.addItem(label, v)
         self.denoise.setCurrentIndex(1)
         self.sharpen = QComboBox()
-        for label, v in [("بدون", 0), ("خفيف", 1), ("قوي", 2)]:
+        for label, v in [(tr("بدون"), 0), (tr("خفيف"), 1), (tr("قوي"), 2)]:
             self.sharpen.addItem(label, v)
         self.sharpen.setCurrentIndex(1)
-        self.contrast = QCheckBox("تحسين التباين والإضاءة تلقائياً")
+        self.contrast = QCheckBox(tr("تحسين التباين والإضاءة تلقائياً"))
         self.contrast.setChecked(True)
-        self.docmode = QCheckBox("وضع المستندات (خلفية بيضاء وكتابة واضحة)")
-        self.gray = QCheckBox("تحويل إلى رمادي")
+        self.docmode = QCheckBox(tr("وضع المستندات (خلفية بيضاء وكتابة واضحة)"))
+        self.gray = QCheckBox(tr("تحويل إلى رمادي"))
         self.pdf_dpi = QComboBox()
         for d in (150, 200, 300):
             self.pdf_dpi.addItem(f"{d} DPI", d)
         self.pdf_dpi.setCurrentIndex(1)
-        form.addRow("التكبير:", self.scale)
+        form.addRow(tr("التكبير:"), self.scale)
         form.addRow(self.ai)
-        form.addRow("إزالة التشويش:", self.denoise)
-        form.addRow("زيادة الحدة:", self.sharpen)
+        form.addRow(tr("إزالة التشويش:"), self.denoise)
+        form.addRow(tr("زيادة الحدة:"), self.sharpen)
         form.addRow(self.contrast)
         form.addRow(self.docmode)
         form.addRow(self.gray)
-        form.addRow("دقة قراءة صفحات PDF:", self.pdf_dpi)
+        form.addRow(tr("دقة قراءة صفحات PDF:"), self.pdf_dpi)
         for w in (self.scale, self.denoise, self.sharpen, self.pdf_dpi):
             w.currentIndexChanged.connect(lambda *a: self.preview())
         for w in (self.ai, self.contrast, self.docmode, self.gray):
             w.toggled.connect(lambda *a: self.preview())
 
-        prev_btn = QPushButton("👁 معاينة")
+        prev_btn = QPushButton(theme.icon("mdi6.eye-outline"), tr("معاينة"))
         prev_btn.clicked.connect(self.preview)
-        go = QPushButton("✨ تحسين وحفظ")
+        go = QPushButton(theme.icon("mdi6.creation", color="white"), tr("تحسين وحفظ"))
         go.setObjectName("primary")
         go.clicked.connect(self.run)
 
-        self.before = QLabel("قبل")
-        self.after = QLabel("بعد")
+        self.before = QLabel(tr("قبل"))
+        self.after = QLabel(tr("بعد"))
         previews = QHBoxLayout()
-        for title, lbl in (("الأصل", self.before), ("بعد التحسين", self.after)):
+        for title, lbl in ((tr("الأصل"), self.before), (tr("بعد التحسين"), self.after)):
             g = QGroupBox(title)
             sa = QScrollArea()
             sa.setWidgetResizable(True)
@@ -112,7 +115,7 @@ class EnhanceTab(QWidget):
                                       grayscale=self.gray.isChecked())
 
     def add(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "اختر ملفات", "", OPEN_FILTER_ALL)
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("اختر ملفات"), "", OPEN_FILTER_ALL)
         self.list.add_files(paths)
         if paths and self.list.currentRow() < 0:
             self.list.setCurrentRow(0)
@@ -141,19 +144,19 @@ class EnhanceTab(QWidget):
             crop = self._sample(item.data(Qt.UserRole))
             out = enhance.enhance_array(crop, self.options())
         except Exception as e:
-            self.status.emit(f"تعذرت المعاينة: {e}")
+            self.status.emit(tr("تعذرت المعاينة:") + f" {e}")
             return
         s = self.options().scale
         b = QPixmap.fromImage(bgr_to_qimage(crop))
         # show the original at the same display size as the result for a fair comparison
         self.before.setPixmap(b.scaled(b.width() * s, b.height() * s, Qt.KeepAspectRatio, Qt.FastTransformation))
         self.after.setPixmap(QPixmap.fromImage(bgr_to_qimage(out)))
-        self.status.emit("معاينة لجزء من وسط الصورة/الصفحة الأولى")
+        self.status.emit(tr("معاينة لجزء من وسط الصورة/الصفحة الأولى"))
 
     def run(self):
         files = self.list.files()
         if not files:
-            QMessageBox.information(self, "تحسين", "أضف ملفاً أولاً")
+            QMessageBox.information(self, tr("تحسين"), tr("أضف ملفاً أولاً"))
             return
         opt = self.options()
         dpi = self.pdf_dpi.currentData()
@@ -162,12 +165,12 @@ class EnhanceTab(QWidget):
             base, ext = os.path.splitext(src)
             if ext.lower() not in (".pdf",) and ext.lower() not in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"):
                 ext = ".png"
-            dst, _ = QFileDialog.getSaveFileName(self, "حفظ الملف المحسّن", f"{base}_HQ{ext}")
+            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الملف المحسّن"), f"{base}_HQ{ext}")
             if not dst:
                 return
             targets = [(src, dst)]
         else:
-            out = QFileDialog.getExistingDirectory(self, "اختر مجلد حفظ الملفات المحسّنة")
+            out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد حفظ الملفات المحسّنة"))
             if not out:
                 return
             targets = []
@@ -189,7 +192,7 @@ class EnhanceTab(QWidget):
 
         def done(t):
             msg = "\n".join(d for _, d in t[:10])
-            QMessageBox.information(self, "تم", f"تم حفظ الملفات المحسّنة:\n{msg}")
-            self.status.emit("اكتمل التحسين")
+            QMessageBox.information(self, tr("تم"), tr("تم حفظ الملفات المحسّنة:") + f"\n{msg}")
+            self.status.emit(tr("اكتمل التحسين"))
 
-        run_with_progress(self, "جارٍ تحسين الجودة... قد يستغرق ذلك بعض الوقت", job, on_done=done)
+        run_with_progress(self, tr("جارٍ تحسين الجودة... قد يستغرق ذلك بعض الوقت"), job, on_done=done)

@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Build Windows app
 on:
   push:
   workflow_dispatch:
@@ -16,19 +16,53 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
-      - name: Smoke test (imports + core functions)
+      - name: Cache AI model
+        uses: actions/cache@v4
+        with:
+          path: models/lama_fp32.onnx
+          key: lama-onnx-fp32-v1
+      - name: Download LaMa object-removal model
+        shell: bash
+        run: |
+          if [ ! -f models/lama_fp32.onnx ]; then
+            curl -L --fail -o models/lama_fp32.onnx https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx
+          fi
+          ls -la models
+      - name: Smoke test (core features + AI models)
         run: python tests/smoke_test.py
-      - name: Build exe
+      - name: Build app (one-folder)
         run: pyinstaller --noconfirm --clean build.spec
+      - name: Test the built app starts
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\PdfScanStudio\PdfScanStudio.exe" -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { Write-Error "App exited early with code $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "App started OK"
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $lang = "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\Arabic.isl"
+          if (-not (Test-Path $lang)) { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Arabic.isl" -OutFile $lang }
+      - name: Build installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss'
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\PdfScanStudio -DestinationPath installer_output\PdfScanStudio-Portable.zip
       - uses: actions/upload-artifact@v4
         with:
           name: PdfScanStudio-windows
-          path: dist/PdfScanStudio.exe
+          path: installer_output/*
       - name: Publish release (stable download link)
         if: github.ref == 'refs/heads/main'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title "PdfScanStudio (آخر إصدار)" --notes "ملف البرنامج الجاهز لويندوز: حمّل PdfScanStudio.exe وشغّله مباشرة."
-          gh release upload latest dist/PdfScanStudio.exe --clobber
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "PDF Scan Studio" --notes "Windows installer and portable version."
+          gh release edit latest --title "PDF Scan Studio 2.0" --notes "حمّل PdfScanStudio-Setup.exe وثبّته (اختر العربية أو الإنجليزية أثناء التثبيت). النسخة المحمولة: PdfScanStudio-Portable.zip"
+          gh release upload latest installer_output/PdfScanStudio-Setup.exe installer_output/PdfScanStudio-Portable.zip --clobber
+          gh release delete-asset latest PdfScanStudio.exe -y || true

@@ -1,109 +1,148 @@
-"""PDF viewer/editor: write Arabic/English text, draw, highlight, shapes, white-out, images/signatures, page tools, print."""
+"""PDF viewer/editor: text with any installed font, pen, highlight, shapes, cover brush with colour picker,
+AI object removal, images/signatures, page tools, zoom, print."""
 from __future__ import annotations
 
 import os
 import tempfile
 
+import cv2
+import numpy as np
 import pymupdf as fitz  # PyMuPDF
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QSize
-from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QIcon, QKeySequence, QPainterPath,
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QGraphicsPathItem, QGraphicsPixmapItem, QGraphicsRectItem,
-                               QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMessageBox, QPlainTextEdit, QSpinBox, QSplitter,
-                               QToolBar, QToolButton, QVBoxLayout, QWidget, QDoubleSpinBox)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+                               QFontComboBox, QFormLayout, QGraphicsEllipseItem, QGraphicsPathItem,
+                               QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QMenu, QPlainTextEdit, QSlider, QSpinBox, QSplitter, QToolBar, QToolButton, QVBoxLayout,
+                               QWidget)
 
-from ..core import pdf_ops
-from .common import OPEN_FILTER_ALL, IMAGE_FILTER, PDF_FILTER, fitz_pixmap_to_qimage, print_pdf
+from ..core import inpaint, pdf_ops, settings
+from ..core.i18n import is_rtl, tr
+from . import theme
+from .common import (IMAGE_FILTER, OPEN_FILTER_ALL, PDF_FILTER, fitz_pixmap_to_qimage, print_pdf,
+                     run_with_progress)
 
+# key, label, icon
 TOOLS = [
-    ("browse", "تصفح", "✋"),
-    ("text", "كتابة نص", "T"),
-    ("pen", "قلم حر", "✎"),
-    ("highlight", "تظليل", "▤"),
-    ("rect", "مستطيل", "▭"),
-    ("whiteout", "تغطية/مسح", "⬜"),
-    ("image", "صورة / توقيع", "🖼"),
+    ("browse", "تصفح", "mdi6.hand-back-right-outline"),
+    ("text", "كتابة نص", "mdi6.format-text"),
+    ("pen", "قلم حر", "mdi6.draw"),
+    ("highlight", "تظليل", "mdi6.marker"),
+    ("rect", "مستطيل", "mdi6.rectangle-outline"),
+    ("brush", "فرشاة تغطية", "mdi6.brush"),
+    ("cover", "تغطية مستطيلة", "mdi6.square-rounded"),
+    ("picker", "قطارة الألوان", "mdi6.eyedropper"),
+    ("ai_erase", "إزالة بالذكاء الاصطناعي", "mdi6.auto-fix"),
+    ("image", "صورة / توقيع", "mdi6.image-plus"),
 ]
 
 
+def _swatch(color: QColor) -> QIcon:
+    pm = QPixmap(18, 18)
+    pm.fill(color)
+    return QIcon(pm)
+
+
 class TextDialog(QDialog):
-    def __init__(self, parent, size, color, bold):
+    def __init__(self, parent, family, size, color, bold):
         super().__init__(parent)
-        self.setWindowTitle("كتابة نص")
-        self.setLayoutDirection(Qt.RightToLeft)
+        self.setWindowTitle(tr("كتابة نص"))
+        self.setLayoutDirection(Qt.RightToLeft if is_rtl() else Qt.LeftToRight)
         self.edit = QPlainTextEdit()
-        self.edit.setPlaceholderText("اكتب النص هنا (عربي أو إنجليزي)...")
+        self.edit.setPlaceholderText(tr("اكتب النص هنا (عربي أو إنجليزي)..."))
+        self.font = QFontComboBox()
+        self.font.setCurrentFont(QFont(family))
         self.size = QDoubleSpinBox()
-        self.size.setRange(4, 120)
+        self.size.setRange(4, 200)
         self.size.setValue(size)
-        self.bold = QCheckBox("غامق")
+        self.bold = QCheckBox(tr("غامق"))
         self.bold.setChecked(bold)
         self.color = QColor(color)
         self.color_btn = QToolButton()
-        self.color_btn.setText("اللون")
+        self.color_btn.setText(tr("اللون"))
+        self.color_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.color_btn.setIcon(_swatch(self.color))
         self.color_btn.clicked.connect(self.pick)
-        self._paint_btn()
+        self.font.currentFontChanged.connect(self._preview)
+        self.size.valueChanged.connect(self._preview)
+        self.bold.toggled.connect(self._preview)
         form = QFormLayout()
-        form.addRow("حجم الخط:", self.size)
+        form.addRow(tr("نوع الخط:"), self.font)
+        form.addRow(tr("حجم الخط:"), self.size)
         form.addRow("", self.bold)
-        form.addRow("لون النص:", self.color_btn)
+        form.addRow(tr("لون النص:"), self.color_btn)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("إدراج")
-        bb.button(QDialogButtonBox.Cancel).setText("إلغاء")
+        bb.button(QDialogButtonBox.Ok).setText(tr("إدراج"))
+        bb.button(QDialogButtonBox.Cancel).setText(tr("إلغاء"))
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.addWidget(self.edit)
         lay.addLayout(form)
         lay.addWidget(bb)
-        self.resize(420, 300)
+        self.resize(480, 340)
+        self._preview()
 
-    def _paint_btn(self):
-        pm = QPixmap(16, 16)
-        pm.fill(self.color)
-        self.color_btn.setIcon(QIcon(pm))
+    def _preview(self, *a):
+        f = QFont(self.font.currentFont())
+        f.setPointSizeF(min(28.0, self.size.value()))
+        f.setBold(self.bold.isChecked())
+        self.edit.setFont(f)
+        self.edit.setStyleSheet(f"color: {self.color.name()};")
 
     def pick(self):
-        c = QColorDialog.getColor(self.color, self, "اختر اللون")
+        c = QColorDialog.getColor(self.color, self, tr("اختر اللون"))
         if c.isValid():
             self.color = c
-            self._paint_btn()
+            self.color_btn.setIcon(_swatch(c))
+            self._preview()
 
 
 class PageView(QGraphicsView):
-    """Displays one page; reports drawn shapes in page (PDF) coordinates."""
+    """Displays one page; reports drawn shapes in view (scene) coordinates."""
     rect_drawn = Signal(QRectF)
     path_drawn = Signal(list)
     clicked = Signal(QPointF)
     wheel_zoom = Signal(int)
+    stroke_started = Signal(QPointF)
 
     def __init__(self):
         super().__init__()
         self.setScene(QGraphicsScene(self))
-        self.setBackgroundBrush(QColor("#5a5f66"))
         self.setAlignment(Qt.AlignCenter)
         self.setLayoutDirection(Qt.LeftToRight)
         self.tool = "browse"
         self.pen_color = QColor("blue")
+        self.stroke_width = 2.0  # in scene pixels
+        self.stroke_alpha = 255
         self._start = None
         self._temp = None
         self._points = []
+        self._cursor_ring = None
         self.page_item = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setMouseTracking(True)
 
     def set_image(self, img):
         self.scene().clear()
+        self._cursor_ring = None
         self.page_item = QGraphicsPixmapItem(QPixmap.fromImage(img))
+        self.page_item.setTransformationMode(Qt.SmoothTransformation)
         self.scene().addItem(self.page_item)
-        self.scene().setSceneRect(QRectF(img.rect()))
         self._temp = None
 
     def set_tool(self, tool):
         self.tool = tool
         self.setDragMode(QGraphicsView.ScrollHandDrag if tool == "browse" else QGraphicsView.NoDrag)
-        self.viewport().setCursor(Qt.OpenHandCursor if tool == "browse" else Qt.CrossCursor)
+        cur = {"browse": Qt.OpenHandCursor, "text": Qt.IBeamCursor, "picker": Qt.PointingHandCursor}
+        self.viewport().setCursor(cur.get(tool, Qt.CrossCursor))
+        if self._cursor_ring is not None:
+            self._cursor_ring.setVisible(False)
+
+    def _is_stroke_tool(self):
+        return self.tool in ("pen", "brush", "ai_erase")
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
@@ -111,16 +150,36 @@ class PageView(QGraphicsView):
         else:
             super().wheelEvent(e)
 
+    def _update_ring(self, p):
+        if self.tool not in ("brush", "ai_erase") or self.page_item is None:
+            if self._cursor_ring is not None:
+                self._cursor_ring.setVisible(False)
+            return
+        r = self.stroke_width / 2
+        if self._cursor_ring is None:
+            self._cursor_ring = QGraphicsEllipseItem()
+            self._cursor_ring.setZValue(100)
+            self.scene().addItem(self._cursor_ring)
+        self._cursor_ring.setPen(QPen(QColor("#e53935") if self.tool == "ai_erase" else QColor("#1e88e5"), 1.5))
+        self._cursor_ring.setRect(QRectF(p.x() - r, p.y() - r, 2 * r, 2 * r))
+        self._cursor_ring.setVisible(True)
+
     def mousePressEvent(self, e):
         if self.tool == "browse" or self.page_item is None or e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         p = self.mapToScene(e.position().toPoint())
         self._start = p
-        if self.tool == "pen":
+        if self.tool == "picker":
+            return
+        if self._is_stroke_tool():
+            self.stroke_started.emit(p)
             self._points = [p]
             path = QPainterPath(p)
+            path.lineTo(p + QPointF(0.01, 0.01))
             self._temp = QGraphicsPathItem(path)
-            self._temp.setPen(QPen(self.pen_color, 2))
+            c = QColor(self.pen_color)
+            c.setAlpha(self.stroke_alpha)
+            self._temp.setPen(QPen(c, self.stroke_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         else:
             self._temp = QGraphicsRectItem(QRectF(p, p))
             self._temp.setPen(QPen(QColor("#d32f2f"), 1, Qt.DashLine))
@@ -128,10 +187,11 @@ class PageView(QGraphicsView):
         self.scene().addItem(self._temp)
 
     def mouseMoveEvent(self, e):
+        p = self.mapToScene(e.position().toPoint())
+        self._update_ring(p)
         if self._start is None or self._temp is None:
             return super().mouseMoveEvent(e)
-        p = self.mapToScene(e.position().toPoint())
-        if self.tool == "pen":
+        if self._is_stroke_tool():
             self._points.append(p)
             path = self._temp.path()
             path.lineTo(p)
@@ -145,14 +205,14 @@ class PageView(QGraphicsView):
         p = self.mapToScene(e.position().toPoint())
         start = self._start
         self._start = None
-        if self._temp is not None:
+        keep_overlay = self.tool == "ai_erase"
+        if self._temp is not None and not keep_overlay:
             self.scene().removeItem(self._temp)
-            self._temp = None
-        if self.tool == "pen":
+        self._temp = None
+        if self._is_stroke_tool():
             pts = self._points
             self._points = []
-            if len(pts) > 1:
-                self.path_drawn.emit(pts)
+            self.path_drawn.emit(pts)
             return
         r = QRectF(start, p).normalized()
         if r.width() < 5 and r.height() < 5:
@@ -160,26 +220,41 @@ class PageView(QGraphicsView):
         else:
             self.rect_drawn.emit(r)
 
+    def leaveEvent(self, e):
+        if self._cursor_ring is not None:
+            self._cursor_ring.setVisible(False)
+        super().leaveEvent(e)
+
 
 class EditorTab(QWidget):
     status = Signal(str)
+    document_opened = Signal(str)
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("page")
         self.doc: fitz.Document | None = None
         self.path: str | None = None
+        self.source_image: str | None = None
         self.page_no = 0
         self.zoom = 1.25
         self.undo_stack: list[bytes] = []
+        self.redo_stack: list[bytes] = []
         self.dirty = False
         self.color = QColor("#0d47a1")
-        self.font_size = 14.0
+        self.cover_color = QColor("#ffffff")
+        self.font_family = settings.get("editor/font_family")
+        self.font_size = settings.get("editor/font_size")
         self.bold = False
+        self.ai_strokes: list[tuple[list[tuple[float, float]], float]] = []  # zoom-1 pixel coords
+        self._last_pix = None
 
         self.view = PageView()
+        self.view.setBackgroundBrush(QColor(theme.colors()["canvas"]))
         self.view.rect_drawn.connect(self.on_rect)
         self.view.path_drawn.connect(self.on_path)
         self.view.clicked.connect(self.on_click)
+        self.view.stroke_started.connect(self.on_stroke_start)
         self.view.wheel_zoom.connect(lambda d: self.set_zoom(self.zoom * (1.15 if d > 0 else 1 / 1.15)))
 
         self.thumbs = QListWidget()
@@ -188,165 +263,287 @@ class EditorTab(QWidget):
         self.thumbs.setFlow(QListWidget.TopToBottom)
         self.thumbs.setWrapping(False)
         self.thumbs.setMovement(QListWidget.Static)
-        self.thumbs.setFixedWidth(150)
+        self.thumbs.setFixedWidth(155)
         self.thumbs.currentRowChanged.connect(self.go_to)
 
         tb = self._build_toolbar()
         tb2 = self._build_tool_toolbar()
+        tb3 = self.props_bar
+        self.ai_bar = self._build_ai_bar()
+        self.ai_bar.setVisible(False)
 
         splitter = QSplitter()
         splitter.addWidget(self.thumbs)
         splitter.addWidget(self.view)
         splitter.setStretchFactor(1, 1)
 
-        self.page_label = QLabel("لا يوجد ملف مفتوح — افتح ملف PDF أو صورة للبدء")
+        self.page_label = QLabel(tr("لا يوجد ملف مفتوح — افتح ملف PDF أو صورة للبدء، أو اسحبه إلى هنا"))
+        self.page_label.setObjectName("subtitle")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setContentsMargins(8, 8, 8, 4)
         lay.addWidget(tb)
         lay.addWidget(tb2)
+        lay.addWidget(tb3)
+        lay.addWidget(self.ai_bar)
         lay.addWidget(splitter, 1)
         lay.addWidget(self.page_label)
+        self.setAcceptDrops(True)
+        self._update_stroke_view()
 
     # ------------------------------------------------------------ toolbars
-    def _act(self, tb, text, slot, shortcut=None, tip=None):
-        a = QAction(text, self)
+    def _act(self, tb, text, icon_name, slot, shortcut=None):
+        a = QAction(theme.icon(icon_name), tr(text), self)
         a.triggered.connect(slot)
         if shortcut:
             a.setShortcut(QKeySequence(shortcut))
-        if tip:
-            a.setToolTip(tip)
+            a.setToolTip(f"{tr(text)}  ({shortcut})")
         tb.addAction(a)
         return a
 
     def _build_toolbar(self):
         tb = QToolBar()
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self._act(tb, "📂 فتح", self.open_dialog, "Ctrl+O")
-        self._act(tb, "💾 حفظ", self.save, "Ctrl+S")
-        self._act(tb, "حفظ باسم", self.save_as, "Ctrl+Shift+S")
-        self._act(tb, "🖨 طباعة", self.print_doc, "Ctrl+P")
+        tb.setIconSize(QSize(20, 20))
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._act(tb, "فتح", "mdi6.folder-open-outline", self.open_dialog, "Ctrl+O")
+        self._act(tb, "حفظ", "mdi6.content-save-outline", self.save, "Ctrl+S")
+        self._act(tb, "حفظ باسم", "mdi6.content-save-edit-outline", self.save_as, "Ctrl+Shift+S")
+        self._act(tb, "طباعة", "mdi6.printer-outline", self.print_doc, "Ctrl+P")
         tb.addSeparator()
-        self._act(tb, "↶ تراجع", self.undo, "Ctrl+Z")
+        self._act(tb, "تراجع", "mdi6.undo", self.undo, "Ctrl+Z")
+        self._act(tb, "إعادة", "mdi6.redo", self.redo, "Ctrl+Y")
         tb.addSeparator()
-        self._act(tb, "◀ السابقة", lambda: self.go_to(self.page_no - 1), "PgUp")
-        self._act(tb, "التالية ▶", lambda: self.go_to(self.page_no + 1), "PgDown")
-        self._act(tb, "＋ تكبير", lambda: self.set_zoom(self.zoom * 1.2), "Ctrl++")
-        self._act(tb, "－ تصغير", lambda: self.set_zoom(self.zoom / 1.2), "Ctrl+-")
-        self._act(tb, "ملاءمة", self.fit_width)
+        prev_icon, next_icon = (("mdi6.chevron-right", "mdi6.chevron-left") if is_rtl()
+                                else ("mdi6.chevron-left", "mdi6.chevron-right"))
+        self._act(tb, "السابقة", prev_icon, lambda: self.go_to(self.page_no - 1), "PgUp")
+        self._act(tb, "التالية", next_icon, lambda: self.go_to(self.page_no + 1), "PgDown")
         tb.addSeparator()
-        self._act(tb, "⟳ تدوير الصفحة", self.rotate_page)
-        self._act(tb, "🗑 حذف الصفحة", self.delete_page)
-        self._act(tb, "➕ صفحة فارغة", self.add_blank)
-        self._act(tb, "📎 إلحاق ملفات/صور", self.append_files)
-        self._act(tb, "استخراج صفحات", self.extract_pages)
+        self._act(tb, "تصغير", "mdi6.magnify-minus-outline", lambda: self.set_zoom(self.zoom / 1.2), "Ctrl+-")
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setRange(20, 600)
+        self.zoom_slider.setFixedWidth(120)
+        self.zoom_slider.setValue(125)
+        self.zoom_slider.sliderReleased.connect(lambda: self.set_zoom(self.zoom_slider.value() / 100))
+        tb.addWidget(self.zoom_slider)
+        self._act(tb, "تكبير", "mdi6.magnify-plus-outline", lambda: self.set_zoom(self.zoom * 1.2), "Ctrl+=")
+        self.zoom_lbl = QLabel(" 125% ")
+        tb.addWidget(self.zoom_lbl)
+        self._act(tb, "ملاءمة العرض", "mdi6.arrow-expand-horizontal", self.fit_width, "Ctrl+1")
+        self._act(tb, "الصفحة كاملة", "mdi6.fit-to-page-outline", self.fit_page, "Ctrl+0")
+        tb.addSeparator()
+        # page tools in a drop-down button (also on the thumbnails' right-click menu)
+        self.page_menu = QMenu(self)
+        for text, icon_name, slot in [("تدوير الصفحة", "mdi6.rotate-right", self.rotate_page),
+                                      ("حذف الصفحة", "mdi6.file-remove-outline", self.delete_page),
+                                      ("إضافة صفحة فارغة", "mdi6.file-plus-outline", self.add_blank),
+                                      ("إلحاق ملفات أو صور", "mdi6.paperclip", self.append_files),
+                                      ("استخراج صفحات", "mdi6.file-export-outline", self.extract_pages)]:
+            self.page_menu.addAction(theme.icon(icon_name), tr(text), slot)
+        pb = QToolButton()
+        pb.setText(tr("الصفحات"))
+        pb.setIcon(theme.icon("mdi6.file-cog-outline"))
+        pb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        pb.setPopupMode(QToolButton.InstantPopup)
+        pb.setMenu(self.page_menu)
+        tb.addWidget(pb)
+        self.thumbs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.thumbs.customContextMenuRequested.connect(lambda pos: self.page_menu.exec(self.thumbs.mapToGlobal(pos)))
         return tb
 
     def _build_tool_toolbar(self):
-        tb = QToolBar()
+        tools_tb = tb = QToolBar()
+        tb.setIconSize(QSize(20, 20))
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        tb.addWidget(QLabel(" الأداة: "))
         group = QActionGroup(self)
         group.setExclusive(True)
         self.tool_actions = {}
-        for key, label, icon in TOOLS:
-            a = QAction(f"{icon} {label}", self)
+        for key, label, icon_name in TOOLS:
+            a = QAction(theme.icon(icon_name), tr(label), self)
             a.setCheckable(True)
             a.triggered.connect(lambda checked, k=key: self.set_tool(k))
             group.addAction(a)
             tb.addAction(a)
             self.tool_actions[key] = a
         self.tool_actions["browse"].setChecked(True)
-        tb.addSeparator()
+        self.tool_actions["ai_erase"].setIcon(theme.icon("mdi6.auto-fix", color="#e53935"))
+        self.props_bar = tb = QToolBar()
+        tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
         self.color_btn = QToolButton()
-        self.color_btn.setText("اللون")
+        self.color_btn.setText(tr("لون القلم"))
         self.color_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.color_btn.clicked.connect(self.pick_color)
         tb.addWidget(self.color_btn)
-        tb.addWidget(QLabel(" سُمك القلم: "))
+        self.cover_btn = QToolButton()
+        self.cover_btn.setText(tr("لون التغطية"))
+        self.cover_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.cover_btn.clicked.connect(self.pick_cover_color)
+        tb.addWidget(self.cover_btn)
+        self.auto_color = QCheckBox(tr("لون تلقائي من الملف"))
+        self.auto_color.setToolTip(tr("تأخذ الفرشاة لون المكان الذي تبدأ منه الرسم تلقائياً"))
+        self.auto_color.setChecked(True)
+        tb.addWidget(self.auto_color)
+        tb.addWidget(QLabel("  " + tr("حجم الفرشاة:") + " "))
+        self.brush_size = QSpinBox()
+        self.brush_size.setRange(2, 200)
+        self.brush_size.setValue(settings.get("editor/brush_size"))
+        self.brush_size.setSuffix(" pt")
+        self.brush_size.valueChanged.connect(self._update_stroke_view)
+        tb.addWidget(self.brush_size)
+        for size in (5, 10, 20, 40, 80):
+            b = QToolButton()
+            b.setText(str(size))
+            b.setToolTip(tr("حجم الفرشاة") + f" {size}")
+            b.clicked.connect(lambda _=False, s=size: self.brush_size.setValue(s))
+            tb.addWidget(b)
+        tb.addWidget(QLabel("  " + tr("سُمك القلم:") + " "))
         self.width_spin = QDoubleSpinBox()
         self.width_spin.setRange(0.5, 20)
         self.width_spin.setValue(2)
+        self.width_spin.valueChanged.connect(self._update_stroke_view)
         tb.addWidget(self.width_spin)
-        self._paint_color()
-        return tb
+        self._paint_colors()
+        return tools_tb
 
-    def _paint_color(self):
-        pm = QPixmap(16, 16)
-        pm.fill(self.color)
-        self.color_btn.setIcon(QIcon(pm))
-        self.view.pen_color = self.color
+    def _build_ai_bar(self):
+        bar = QToolBar()
+        bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        bar.addWidget(QLabel("  " + tr("لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».") + "  "))
+        a = QAction(theme.icon("mdi6.auto-fix", color="#e53935"), tr("تطبيق الإزالة"), self)
+        a.triggered.connect(self.apply_ai_erase)
+        a.setShortcut(QKeySequence("Return"))
+        bar.addAction(a)
+        b = QAction(theme.icon("mdi6.selection-remove"), tr("مسح التحديد"), self)
+        b.triggered.connect(self.clear_ai_mask)
+        bar.addAction(b)
+        self.ai_mode_lbl = QLabel("   ✦ " + (tr("نموذج LaMa للذكاء الاصطناعي جاهز") if inpaint.ai_available()
+                                           else tr("النموذج غير موجود — سيتم استخدام الإزالة العادية")))
+        bar.addWidget(self.ai_mode_lbl)
+        return bar
+
+    def _paint_colors(self):
+        self.color_btn.setIcon(_swatch(self.color))
+        self.cover_btn.setIcon(_swatch(self.cover_color))
+        self._update_stroke_view()
+
+    def _update_stroke_view(self, *a):
+        if not hasattr(self, "brush_size"):
+            return
+        tool = self.view.tool
+        if tool == "brush":
+            self.view.pen_color = self.cover_color
+            self.view.stroke_width = self.brush_size.value() * self.zoom
+            self.view.stroke_alpha = 255
+        elif tool == "ai_erase":
+            self.view.pen_color = QColor("#e53935")
+            self.view.stroke_width = self.brush_size.value() * self.zoom
+            self.view.stroke_alpha = 120
+        else:
+            self.view.pen_color = self.color
+            self.view.stroke_width = self.width_spin.value() * self.zoom
+            self.view.stroke_alpha = 255
 
     def pick_color(self):
-        c = QColorDialog.getColor(self.color, self, "اختر اللون")
+        c = QColorDialog.getColor(self.color, self, tr("اختر اللون"))
         if c.isValid():
             self.color = c
-            self._paint_color()
+            self._paint_colors()
+
+    def pick_cover_color(self):
+        c = QColorDialog.getColor(self.cover_color, self, tr("اختر لون التغطية"))
+        if c.isValid():
+            self.cover_color = c
+            self.auto_color.setChecked(False)
+            self._paint_colors()
 
     def set_tool(self, key):
+        if key in self.tool_actions:
+            self.tool_actions[key].setChecked(True)
         self.view.set_tool(key)
+        self.ai_bar.setVisible(key == "ai_erase")
+        if key != "ai_erase" and self.ai_strokes:
+            self.clear_ai_mask()
+        self._update_stroke_view()
         hints = {
-            "browse": "اسحب للتنقل داخل الصفحة. Ctrl + عجلة الفأرة للتكبير.",
+            "browse": "اسحب للتنقل داخل الصفحة. Ctrl + عجلة الفأرة للتكبير والتصغير.",
             "text": "انقر في مكان الكتابة أو ارسم مربعاً للنص.",
             "pen": "ارسم بالفأرة مباشرة على الصفحة.",
             "highlight": "ارسم مربعاً حول النص المراد تظليله.",
             "rect": "ارسم مستطيلاً.",
-            "whiteout": "ارسم مربعاً لتغطيته باللون الأبيض (لإخفاء أو استبدال نص).",
+            "brush": "امسح أو غطِّ بالفرشاة. اللون يُؤخذ تلقائياً من مكان البدء، أو اختره بالقطارة.",
+            "cover": "ارسم مربعاً لتغطيته بلون التغطية.",
+            "picker": "انقر على أي مكان في الملف لأخذ لونه كلون للتغطية.",
+            "ai_erase": "لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».",
             "image": "ارسم مربعاً لوضع صورة أو توقيع فيه.",
         }
-        self.status.emit(hints.get(key, ""))
+        self.status.emit(tr(hints.get(key, "")))
+
+    # ------------------------------------------------------------ drag & drop to open
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if urls and self.maybe_save():
+            self.open_file(urls[0])
 
     # ------------------------------------------------------------ file handling
     def open_dialog(self):
         if not self.maybe_save():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "فتح ملف", "", OPEN_FILTER_ALL)
+        path, _ = QFileDialog.getOpenFileName(self, tr("فتح ملف"), "", tr(OPEN_FILTER_ALL))
         if path:
             self.open_file(path)
 
     def open_file(self, path):
         try:
             doc = fitz.open(path)
+            if doc.needs_pass:
+                pw, ok = QInputDialog.getText(self, tr("ملف محمي"), tr("أدخل كلمة المرور:"), QLineEdit.Password)
+                if not ok or not doc.authenticate(pw):
+                    QMessageBox.warning(self, tr("خطأ"), tr("كلمة المرور غير صحيحة"))
+                    return
+            original = path
             if not doc.is_pdf:  # image or other format -> convert to PDF in memory
                 pdf = fitz.open("pdf", doc.convert_to_pdf())
                 doc.close()
                 doc = pdf
+                source_image = path
                 path = os.path.splitext(path)[0] + ".pdf"
-                self.dirty = True
+                dirty = True
             else:
-                self.dirty = False
-            if doc.needs_pass:
-                from PySide6.QtWidgets import QInputDialog, QLineEdit
-                pw, ok = QInputDialog.getText(self, "ملف محمي", "أدخل كلمة المرور:", QLineEdit.Password)
-                if not ok or not doc.authenticate(pw):
-                    QMessageBox.warning(self, "خطأ", "كلمة المرور غير صحيحة")
-                    return
+                source_image = None
+                dirty = False
         except Exception as e:
-            QMessageBox.critical(self, "خطأ", f"تعذر فتح الملف:\n{e}")
+            QMessageBox.critical(self, tr("خطأ"), tr("تعذر فتح الملف:") + f"\n{e}")
             return
-        self.load_doc(doc, path)
+        self.load_doc(doc, path, dirty=dirty)
+        self.source_image = source_image
+        settings.add_recent(original)
+        self.document_opened.emit(original)
 
     def load_doc(self, doc, path, dirty=None):
         if self.doc is not None and self.doc is not doc:
             self.doc.close()
         self.doc = doc
         self.path = path
+        self.source_image = None
         if dirty is not None:
             self.dirty = dirty
         self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.ai_strokes.clear()
         self.page_no = 0
         self.refresh_thumbs()
         self.fit_width()
         window = self.window()
         if window:
-            window.setWindowTitle(f"{os.path.basename(path)} — برنامج PDF الشامل")
-
-    def open_bytes(self, data: bytes, suggested_path: str):
-        self.load_doc(fitz.open("pdf", data), suggested_path, dirty=True)
+            window.setWindowTitle(f"{os.path.basename(path)} — {tr('برنامج PDF الشامل')}")
 
     def maybe_save(self) -> bool:
         if self.doc is None or not self.dirty:
             return True
-        r = QMessageBox.question(self, "حفظ التغييرات", "هل تريد حفظ التغييرات على الملف الحالي؟",
+        r = QMessageBox.question(self, tr("حفظ التغييرات"), tr("هل تريد حفظ التغييرات على الملف الحالي؟"),
                                  QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
         if r == QMessageBox.Cancel:
             return False
@@ -357,65 +554,88 @@ class EditorTab(QWidget):
     def save(self) -> bool:
         if self.doc is None:
             return False
-        if not self.path or not os.path.exists(os.path.dirname(self.path) or "."):
+        if not self.path or self.source_image or not os.path.isdir(os.path.dirname(self.path) or "."):
             return self.save_as()
         return self._write(self.path)
 
     def save_as(self) -> bool:
         if self.doc is None:
             return False
-        path, _ = QFileDialog.getSaveFileName(self, "حفظ باسم", self.path or "document.pdf", PDF_FILTER)
+        filt = f"{tr(PDF_FILTER)};;PNG (*.png);;JPEG (*.jpg)"
+        path, chosen = QFileDialog.getSaveFileName(self, tr("حفظ باسم"), self.path or "document.pdf", filt)
         if not path:
             return False
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".png", ".jpg", ".jpeg") or "PNG" in chosen or "JPEG" in chosen:
+            return self._write_images(path, chosen)
         if not path.lower().endswith(".pdf"):
             path += ".pdf"
         return self._write(path)
 
-    def _write(self, path) -> bool:
+    def _write_images(self, path, chosen) -> bool:
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".png", ".jpg", ".jpeg"):
+            ext = ".jpg" if "JPEG" in chosen else ".png"
+            path += ext
+        base = os.path.splitext(path)[0]
         try:
-            tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_save.pdf")
-            self.doc.save(tmp, garbage=3, deflate=True)
-            data = open(tmp, "rb").read()
-            # the original may be open by us -> reopen from memory, then overwrite
+            for page in self.doc:
+                pix = page.get_pixmap(dpi=300, alpha=False)
+                out = path if len(self.doc) == 1 else f"{base}_{page.number + 1:03d}{ext}"
+                if ext == ".png":
+                    pix.save(out)
+                else:
+                    pix.save(out, jpg_quality=95)
+            self.dirty = False
+            self.status.emit(tr("تم الحفظ:") + f" {path}")
+            return True
+        except Exception as e:
+            QMessageBox.critical(self, tr("خطأ"), tr("تعذر الحفظ:") + f"\n{e}")
+            return False
+
+    def _write(self, path) -> bool:
+        data = self.doc.tobytes(garbage=3, deflate=True)
+        try:
             self.doc.close()
             with open(path, "wb") as f:
                 f.write(data)
             self.doc = fitz.open("pdf", data)
             self.path = path
+            self.source_image = None
             self.dirty = False
             self.render()
-            self.status.emit(f"تم الحفظ: {path}")
+            settings.add_recent(path)
+            self.status.emit(tr("تم الحفظ:") + f" {path}")
             return True
         except Exception as e:
-            QMessageBox.critical(self, "خطأ", f"تعذر الحفظ:\n{e}")
+            if self.doc is None or self.doc.is_closed:
+                self.doc = fitz.open("pdf", data)
+            QMessageBox.critical(self, tr("خطأ"), tr("تعذر الحفظ:") + f"\n{e}")
             return False
 
     def print_doc(self):
         if self.doc is None:
-            QMessageBox.information(self, "طباعة", "افتح ملفاً أولاً")
+            QMessageBox.information(self, tr("طباعة"), tr("افتح ملفاً أولاً"))
             return
         print_pdf(self, self.doc, os.path.basename(self.path or "document"))
 
     # ------------------------------------------------------------ rendering
+    def _thumb(self, page):
+        z = 100 / max(page.rect.width, page.rect.height)
+        return QIcon(QPixmap.fromImage(fitz_pixmap_to_qimage(page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False))))
+
     def refresh_thumbs(self):
         self.thumbs.blockSignals(True)
         self.thumbs.clear()
         if self.doc:
             for page in self.doc:
-                z = 100 / max(page.rect.width, page.rect.height)
-                img = fitz_pixmap_to_qimage(page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False))
-                item = QListWidgetItem(QIcon(QPixmap.fromImage(img)), str(page.number + 1))
-                self.thumbs.addItem(item)
+                self.thumbs.addItem(QListWidgetItem(self._thumb(page), str(page.number + 1)))
             self.thumbs.setCurrentRow(self.page_no)
         self.thumbs.blockSignals(False)
 
     def update_thumb(self, pno):
-        if not self.doc or pno >= self.thumbs.count():
-            return
-        page = self.doc[pno]
-        z = 100 / max(page.rect.width, page.rect.height)
-        img = fitz_pixmap_to_qimage(page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False))
-        self.thumbs.item(pno).setIcon(QIcon(QPixmap.fromImage(img)))
+        if self.doc and pno < self.thumbs.count():
+            self.thumbs.item(pno).setIcon(self._thumb(self.doc[pno]))
 
     def render(self):
         if not self.doc:
@@ -424,16 +644,24 @@ class EditorTab(QWidget):
         page = self.doc[self.page_no]
         dpr = self.devicePixelRatioF()
         pix = page.get_pixmap(matrix=fitz.Matrix(self.zoom * dpr, self.zoom * dpr), alpha=False)
+        self._last_pix = pix
         img = fitz_pixmap_to_qimage(pix)
         img.setDevicePixelRatio(dpr)
         self.view.set_image(img)
         self.view.scene().setSceneRect(QRectF(0, 0, pix.width / dpr, pix.height / dpr))
-        self.page_label.setText(f"صفحة {self.page_no + 1} من {len(self.doc)}   |   تكبير {int(self.zoom * 100)}%"
-                                + ("   |   (تغييرات غير محفوظة)" if self.dirty else ""))
+        self._draw_ai_overlay()
+        self.zoom_lbl.setText(f" {int(self.zoom * 100)}% ")
+        self.zoom_slider.blockSignals(True)
+        self.zoom_slider.setValue(int(self.zoom * 100))
+        self.zoom_slider.blockSignals(False)
+        self.page_label.setText(tr("صفحة {a} من {b}", a=self.page_no + 1, b=len(self.doc))
+                                + ("   |   " + tr("(تغييرات غير محفوظة)") if self.dirty else ""))
+        self._update_stroke_view()
 
     def go_to(self, n):
         if not self.doc or not (0 <= n < len(self.doc)):
             return
+        self.ai_strokes.clear()
         self.page_no = n
         self.thumbs.blockSignals(True)
         self.thumbs.setCurrentRow(n)
@@ -452,6 +680,16 @@ class EditorTab(QWidget):
         self.zoom = max(0.2, min(6.0, w / page.rect.width)) if w > 100 else 1.25
         self.render()
 
+    def fit_page(self):
+        if not self.doc:
+            return
+        page = self.doc[self.page_no]
+        vp = self.view.viewport()
+        if vp.width() > 100 and vp.height() > 100:
+            self.zoom = max(0.2, min(6.0, min((vp.width() - 30) / page.rect.width,
+                                              (vp.height() - 30) / page.rect.height)))
+        self.render()
+
     # ------------------------------------------------------------ coordinates
     def _to_pdf_point(self, p: QPointF) -> fitz.Point:
         page = self.doc[self.page_no]
@@ -462,13 +700,29 @@ class EditorTab(QWidget):
         b = self._to_pdf_point(r.bottomRight())
         return fitz.Rect(a, b).normalize()
 
-    def _rgb(self):
-        return (self.color.redF(), self.color.greenF(), self.color.blueF())
+    def _rgb(self, c: QColor | None = None):
+        c = c or self.color
+        return (c.redF(), c.greenF(), c.blueF())
+
+    def _sample_color(self, p: QPointF) -> QColor | None:
+        """Median colour of a few pixels around a scene point of the rendered page."""
+        pix = self._last_pix
+        if pix is None:
+            return None
+        dpr = self.devicePixelRatioF()
+        x, y = int(p.x() * dpr), int(p.y() * dpr)
+        if not (0 <= x < pix.width and 0 <= y < pix.height):
+            return None
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        patch = arr[max(0, y - 2):y + 3, max(0, x - 2):x + 3, :3].reshape(-1, 3)
+        r, g, b = (int(v) for v in np.median(patch, axis=0))
+        return QColor(r, g, b)
 
     # ------------------------------------------------------------ editing
     def _snapshot(self):
         self.undo_stack.append(self.doc.tobytes())
-        if len(self.undo_stack) > 25:
+        self.redo_stack.clear()
+        if len(self.undo_stack) > 30:
             self.undo_stack.pop(0)
 
     def _changed(self, all_pages=False):
@@ -479,14 +733,30 @@ class EditorTab(QWidget):
             self.update_thumb(self.page_no)
         self.render()
 
-    def undo(self):
-        if not self.undo_stack:
-            self.status.emit("لا يوجد ما يمكن التراجع عنه")
-            return
-        data = self.undo_stack.pop()
+    def _restore(self, data):
         self.doc.close()
         self.doc = fitz.open("pdf", data)
         self._changed(all_pages=True)
+
+    def undo(self):
+        if not self.doc or not self.undo_stack:
+            self.status.emit(tr("لا يوجد ما يمكن التراجع عنه"))
+            return
+        self.redo_stack.append(self.doc.tobytes())
+        self._restore(self.undo_stack.pop())
+
+    def redo(self):
+        if not self.doc or not self.redo_stack:
+            return
+        self.undo_stack.append(self.doc.tobytes())
+        self._restore(self.redo_stack.pop())
+
+    def on_stroke_start(self, p: QPointF):
+        if self.view.tool == "brush" and self.auto_color.isChecked():
+            c = self._sample_color(p)
+            if c is not None:
+                self.cover_color = c
+                self._paint_colors()
 
     def on_click(self, p: QPointF):
         if not self.doc:
@@ -494,6 +764,14 @@ class EditorTab(QWidget):
         if self.view.tool == "text":
             pt = self._to_pdf_point(p)
             self.write_text(fitz.Rect(pt.x, pt.y, pt.x + 200, pt.y + 60), anchor_click=pt)
+        elif self.view.tool == "picker":
+            c = self._sample_color(p)
+            if c is not None:
+                self.cover_color = c
+                self.auto_color.setChecked(False)
+                self._paint_colors()
+                self.set_tool("brush")
+                self.status.emit(tr("تم اختيار اللون") + f" {c.name()}")
 
     def on_rect(self, r: QRectF):
         if not self.doc:
@@ -505,18 +783,20 @@ class EditorTab(QWidget):
             self.write_text(rect)
         elif tool == "highlight":
             self._snapshot()
-            pdf_ops.add_highlight_rect(page, rect, color=self._rgb() if self.color != QColor("#0d47a1") else (1, 1, 0))
+            pdf_ops.add_highlight_rect(page, rect, color=(1, 1, 0))
             self._changed()
         elif tool == "rect":
             self._snapshot()
             pdf_ops.add_rect(page, rect, color=self._rgb(), width=self.width_spin.value())
             self._changed()
-        elif tool == "whiteout":
+        elif tool == "cover":
             self._snapshot()
-            pdf_ops.add_whiteout(page, rect)
+            page.draw_rect(rect, color=None, fill=self._rgb(self.cover_color), overlay=True)
             self._changed()
+        elif tool == "picker":
+            self.on_click(r.center())
         elif tool == "image":
-            path, _ = QFileDialog.getOpenFileName(self, "اختر صورة أو توقيع", "", IMAGE_FILTER)
+            path, _ = QFileDialog.getOpenFileName(self, tr("اختر صورة أو توقيع"), "", tr(IMAGE_FILTER))
             if path:
                 self._snapshot()
                 try:
@@ -524,22 +804,28 @@ class EditorTab(QWidget):
                     self._changed()
                 except Exception as e:
                     self.undo_stack.pop()
-                    QMessageBox.critical(self, "خطأ", f"تعذر إدراج الصورة:\n{e}")
+                    QMessageBox.critical(self, tr("خطأ"), tr("تعذر إدراج الصورة:") + f"\n{e}")
 
     def write_text(self, rect: fitz.Rect, anchor_click=None):
-        dlg = TextDialog(self, self.font_size, self.color, self.bold)
+        dlg = TextDialog(self, self.font_family, self.font_size, self.color, self.bold)
         if dlg.exec() != QDialog.Accepted:
             return
         text = dlg.edit.toPlainText().strip()
         if not text:
             return
+        self.font_family = dlg.font.currentFont().family()
         self.font_size = dlg.size.value()
         self.bold = dlg.bold.isChecked()
         self.color = dlg.color
-        self._paint_color()
+        settings.set("editor/font_family", self.font_family)
+        settings.set("editor/font_size", self.font_size)
+        self._paint_colors()
+        self.insert_text_at(rect, text, anchor_click)
+
+    def insert_text_at(self, rect, text, anchor_click=None):
         page = self.doc[self.page_no]
         if anchor_click is not None:
-            has_arabic = any("؀" <= ch <= "ۿ" for ch in text)
+            has_arabic = pdf_ops._has_arabic(text)
             longest = max(len(line) for line in text.split("\n"))
             width = min(page.rect.width - 10, max(60, longest * self.font_size * 0.62 + 20))
             lines = text.count("\n") + 1
@@ -549,21 +835,102 @@ class EditorTab(QWidget):
                 rect = fitz.Rect(max(5, x - width), y, x, y + height)
             else:
                 rect = fitz.Rect(x, y, min(page.rect.width - 5, x + width), y + height)
+        _, used = pdf_ops.resolve_font(self.font_family, text, self.bold)
         self._snapshot()
-        c = self.color
-        ok = pdf_ops.insert_text(page, rect, text, fontsize=self.font_size,
-                                 color=(c.redF(), c.greenF(), c.blueF()), bold=self.bold)
+        ok = pdf_ops.insert_text(page, rect, text, fontsize=self.font_size, color=self._rgb(),
+                                 bold=self.bold, family=self.font_family)
+        if not used:
+            self.status.emit(tr("الخط المختار لا يدعم كل الحروف، فاستُخدم خط بديل"))
         if not ok:
-            QMessageBox.warning(self, "تنبيه", "النص أكبر من المساحة المتاحة، جرّب مربعاً أكبر أو خطاً أصغر.")
+            QMessageBox.warning(self, tr("تنبيه"), tr("النص أكبر من المساحة المتاحة، جرّب مربعاً أكبر أو خطاً أصغر."))
         self._changed()
 
     def on_path(self, pts):
-        if not self.doc:
+        if not self.doc or not pts:
+            return
+        tool = self.view.tool
+        if tool == "ai_erase":
+            self.ai_strokes.append(([(p.x() / self.zoom, p.y() / self.zoom) for p in pts],
+                                    float(self.brush_size.value())))
             return
         points = [tuple(self._to_pdf_point(p)) for p in pts]
+        page = self.doc[self.page_no]
+        if tool == "pen" and len(points) < 2:
+            return
         self._snapshot()
-        pdf_ops.add_ink(self.doc[self.page_no], points, color=self._rgb(), width=self.width_spin.value())
+        if tool == "brush":
+            pdf_ops.brush_stroke(page, points, color=self._rgb(self.cover_color), width=self.brush_size.value())
+        else:
+            pdf_ops.add_ink(page, points, color=self._rgb(), width=self.width_spin.value())
         self._changed()
+
+    # ------------------------------------------------------------ AI object removal
+    def _draw_ai_overlay(self):
+        for pts, width in self.ai_strokes:
+            path = QPainterPath(QPointF(pts[0][0] * self.zoom, pts[0][1] * self.zoom))
+            path.lineTo(QPointF(pts[0][0] * self.zoom + 0.01, pts[0][1] * self.zoom + 0.01))
+            for x, y in pts[1:]:
+                path.lineTo(QPointF(x * self.zoom, y * self.zoom))
+            item = QGraphicsPathItem(path)
+            c = QColor("#e53935")
+            c.setAlpha(120)
+            item.setPen(QPen(c, width * self.zoom, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            self.view.scene().addItem(item)
+
+    def clear_ai_mask(self):
+        self.ai_strokes.clear()
+        if self.doc:
+            self.render()
+
+    def build_ai_job(self):
+        """Prepare (job, done) for removing the painted areas of the current page."""
+        page = self.doc[self.page_no]
+        scale = min(200 / 72, 5000 / max(page.rect.width, page.rect.height))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        from ..core.enhance import pixmap_to_array
+        img = pixmap_to_array(pix)
+        mask = np.zeros(img.shape[:2], np.uint8)
+        for pts, width in self.ai_strokes:
+            arr = np.array([[x * scale, y * scale] for x, y in pts], np.int32)
+            w = max(1, int(width * scale))
+            if len(arr) > 1:
+                cv2.polylines(mask, [arr], False, 255, w, lineType=cv2.LINE_AA)
+            for pt in (arr[0], arr[-1]):
+                cv2.circle(mask, (int(pt[0]), int(pt[1])), w // 2, 255, -1)
+        pno = self.page_no
+
+        def job(progress=None):
+            out = inpaint.remove_objects(img, mask, use_ai=True)
+            changed = np.any(out != img, axis=2)
+            ys, xs = np.nonzero(changed)
+            if len(ys) == 0:
+                return None
+            y0, y1 = max(0, ys.min() - 2), min(img.shape[0], ys.max() + 3)
+            x0, x1 = max(0, xs.min() - 2), min(img.shape[1], xs.max() + 3)
+            ok, buf = cv2.imencode(".png", out[y0:y1, x0:x1])
+            return (x0, y0, x1, y1, buf.tobytes())
+
+        def done(res):
+            if res is None:
+                return
+            x0, y0, x1, y1, data = res
+            pg = self.doc[pno]
+            a = fitz.Point(x0 / scale, y0 / scale) * pg.derotation_matrix
+            b = fitz.Point(x1 / scale, y1 / scale) * pg.derotation_matrix
+            self._snapshot()
+            pdf_ops.insert_patch(pg, fitz.Rect(a, b).normalize(), data)
+            self.ai_strokes.clear()
+            self._changed()
+            self.status.emit(tr("تمت إزالة العنصر. يمكنك التراجع بـ Ctrl+Z"))
+
+        return job, done
+
+    def apply_ai_erase(self):
+        if not self.doc or not self.ai_strokes:
+            self.status.emit(tr("لوّن فوق العنصر المراد إزالته أولاً"))
+            return
+        job, done = self.build_ai_job()
+        run_with_progress(self, tr("جارٍ إزالة العنصر بالذكاء الاصطناعي..."), job, on_done=done)
 
     # ------------------------------------------------------------ page tools
     def rotate_page(self):
@@ -578,9 +945,9 @@ class EditorTab(QWidget):
         if not self.doc:
             return
         if len(self.doc) == 1:
-            QMessageBox.information(self, "حذف", "لا يمكن حذف الصفحة الوحيدة في الملف")
+            QMessageBox.information(self, tr("حذف"), tr("لا يمكن حذف الصفحة الوحيدة في الملف"))
             return
-        if QMessageBox.question(self, "حذف", f"حذف الصفحة {self.page_no + 1}؟") != QMessageBox.Yes:
+        if QMessageBox.question(self, tr("حذف"), tr("حذف الصفحة {n}؟", n=self.page_no + 1)) != QMessageBox.Yes:
             return
         self._snapshot()
         self.doc.delete_page(self.page_no)
@@ -600,16 +967,17 @@ class EditorTab(QWidget):
         self._changed(all_pages=True)
 
     def append_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "إلحاق ملفات أو صور", "", OPEN_FILTER_ALL)
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("إلحاق ملفات أو صور"), "", tr(OPEN_FILTER_ALL))
         if not paths:
             return
         tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_append.pdf")
         pdf_ops.merge_to_pdf(paths, tmp)
+        data = open(tmp, "rb").read()
         if self.doc is None:
-            self.load_doc(fitz.open("pdf", open(tmp, "rb").read()), os.path.splitext(paths[0])[0] + ".pdf", dirty=True)
+            self.load_doc(fitz.open("pdf", data), os.path.splitext(paths[0])[0] + ".pdf", dirty=True)
             return
         self._snapshot()
-        src = fitz.open(tmp)
+        src = fitz.open("pdf", data)
         self.doc.insert_pdf(src)
         src.close()
         self._changed(all_pages=True)
@@ -617,9 +985,8 @@ class EditorTab(QWidget):
     def extract_pages(self):
         if not self.doc:
             return
-        from PySide6.QtWidgets import QInputDialog
-        text, ok = QInputDialog.getText(self, "استخراج صفحات",
-                                        f"أرقام الصفحات (مثال: 1-3,5) من 1 إلى {len(self.doc)}:")
+        text, ok = QInputDialog.getText(self, tr("استخراج صفحات"),
+                                        tr("أرقام الصفحات (مثال: 1-3,5) من 1 إلى {n}:", n=len(self.doc)))
         if not ok or not text.strip():
             return
         pages = []
@@ -633,11 +1000,11 @@ class EditorTab(QWidget):
                     pages.append(int(part))
             pages = [p - 1 for p in pages if 1 <= p <= len(self.doc)]
         except ValueError:
-            QMessageBox.warning(self, "خطأ", "صيغة غير صحيحة")
+            QMessageBox.warning(self, tr("خطأ"), tr("صيغة غير صحيحة"))
             return
         if not pages:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "حفظ الصفحات المستخرجة", "extract.pdf", PDF_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصفحات المستخرجة"), "extract.pdf", tr(PDF_FILTER))
         if not path:
             return
         out = fitz.open()
@@ -645,4 +1012,4 @@ class EditorTab(QWidget):
             out.insert_pdf(self.doc, from_page=p, to_page=p)
         out.save(path)
         out.close()
-        self.status.emit(f"تم حفظ {len(pages)} صفحة في {path}")
+        self.status.emit(tr("تم حفظ {n} صفحة في {p}", n=len(pages), p=path))

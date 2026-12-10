@@ -1,6 +1,8 @@
-# PyInstaller spec — builds a single PdfScanStudio.exe
+# PyInstaller spec — builds dist/PdfScanStudio/ (one-folder build: starts much faster than one-file)
 # usage:  pyinstaller build.spec
-block_cipher = None
+import glob
+from PyInstaller.utils.hooks import collect_data_files
+
 excluded = [
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngine", "PySide6.Qt3DCore",
     "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
@@ -8,20 +10,25 @@ excluded = [
     "PySide6.QtNetworkAuth", "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtQuick3D", "PySide6.QtSensors",
     "tkinter", "matplotlib", "scipy", "pandas", "IPython",
 ]
+datas = [(f, "models") for f in glob.glob("models/*.pb") + glob.glob("models/*.onnx")]
+datas += [("assets/icon.ico", "assets"), ("assets/splash.png", "assets")]
+datas += collect_data_files("qtawesome")
+
 a = Analysis(
     ["main.py"],
     pathex=["."],
-    datas=[("models/*.pb", "models"), ("assets/icon.ico", "assets")],
-    hiddenimports=["win32com", "win32com.client", "pythoncom", "pywintypes"],
+    datas=datas,
+    hiddenimports=["win32com", "win32com.client", "pythoncom", "pywintypes", "onnxruntime", "app.core.translations_en"],
     excludes=excluded,
     noarchive=False,
 )
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure, a.zipped_data)
 exe = EXE(
-    pyz, a.scripts, a.binaries, a.zipfiles, a.datas, [],
+    pyz, a.scripts, [],
+    exclude_binaries=True,
     name="PdfScanStudio",
     icon="assets/icon.ico",
     console=False,
     upx=False,
-    runtime_tmpdir=None,
 )
+coll = COLLECT(exe, a.binaries, a.zipfiles, a.datas, strip=False, upx=False, name="PdfScanStudio")

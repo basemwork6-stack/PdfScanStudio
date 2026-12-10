@@ -12,10 +12,11 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem, QMessageBox,
                                QProgressDialog, QWidget)
 
+from ..core.i18n import tr
 from ..core.pdf_ops import IMAGE_EXTS, is_image
 
-OPEN_FILTER_ALL = "الملفات المدعومة (*.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif);;PDF (*.pdf);;الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp);;كل الملفات (*.*)"
-IMAGE_FILTER = "الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif)"
+OPEN_FILTER_ALL = tr("الملفات المدعومة (*.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif);;PDF (*.pdf);;الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp);;كل الملفات (*.*)")
+IMAGE_FILTER = tr("الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif)")
 PDF_FILTER = "PDF (*.pdf)"
 
 
@@ -75,7 +76,7 @@ class Worker(QThread):
 def run_with_progress(parent: QWidget, title: str, fn, *args, on_done=None, **kwargs):
     """Run fn(*args, progress=cb, **kwargs) in a thread, showing a progress dialog."""
     dlg = QProgressDialog(title, None, 0, 0, parent)
-    dlg.setWindowTitle("يرجى الانتظار")
+    dlg.setWindowTitle(tr("يرجى الانتظار"))
     dlg.setWindowModality(Qt.WindowModal)
     dlg.setMinimumDuration(0)
     dlg.setLayoutDirection(Qt.RightToLeft)
@@ -92,7 +93,7 @@ def run_with_progress(parent: QWidget, title: str, fn, *args, on_done=None, **kw
 
     def fail(msg):
         dlg.close()
-        QMessageBox.critical(parent, "خطأ", f"حدث خطأ:\n{msg}")
+        QMessageBox.critical(parent, tr("خطأ"), tr("حدث خطأ:") + f"\n{msg}")
 
     worker.progress.connect(prog)
     worker.finished_ok.connect(ok)
@@ -190,7 +191,7 @@ class FileListWidget(QListWidget):
 
 
 # ---------------------------------------------------------------- printing
-def print_pdf(parent: QWidget, doc: fitz.Document, title: str = "مستند") -> bool:
+def print_pdf(parent: QWidget, doc: fitz.Document, title: str = tr("مستند")) -> bool:
     """Show the Windows print dialog (any installed printer) and print every page, fitted to paper."""
     if doc is None or len(doc) == 0:
         return False
@@ -198,7 +199,7 @@ def print_pdf(parent: QWidget, doc: fitz.Document, title: str = "مستند") ->
     printer.setDocName(title)
     printer.setFromTo(1, len(doc))
     dlg = QPrintDialog(printer, parent)
-    dlg.setWindowTitle("طباعة")
+    dlg.setWindowTitle(tr("طباعة"))
     dlg.setOption(QPrintDialog.PrintPageRange, True)
     dlg.setMinMax(1, len(doc))
     if dlg.exec() != QPrintDialog.Accepted:
@@ -213,7 +214,7 @@ def print_pdf(parent: QWidget, doc: fitz.Document, title: str = "مستند") ->
 
     painter = QPainter()
     if not painter.begin(printer):
-        QMessageBox.critical(parent, "خطأ", "تعذر بدء الطباعة على هذه الطابعة")
+        QMessageBox.critical(parent, tr("خطأ"), tr("تعذر بدء الطباعة على هذه الطابعة"))
         return False
     try:
         first = True
@@ -245,12 +246,12 @@ def print_files(parent: QWidget, files: list[str]):
     from ..core.pdf_ops import merge_to_pdf
     import tempfile
     if not files:
-        QMessageBox.information(parent, "طباعة", "لا توجد ملفات للطباعة")
+        QMessageBox.information(parent, tr("طباعة"), tr("لا توجد ملفات للطباعة"))
         return
     tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_print.pdf")
     merge_to_pdf(files, tmp, page_size="A4", margin=10)
     doc = fitz.open(tmp)
     try:
-        print_pdf(parent, doc, "طباعة")
+        print_pdf(parent, doc, tr("طباعة"))
     finally:
         doc.close()

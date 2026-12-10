@@ -5,6 +5,7 @@ WIA works with almost every scanner / multifunction printer whose Windows driver
 """
 from __future__ import annotations
 
+from .i18n import tr
 import os
 import sys
 import tempfile
@@ -92,7 +93,7 @@ def scan(device_id: str | None, dpi: int = 300, mode: str = "color", use_feeder:
         try:
             image = dialog.ShowAcquireImage(SCANNER_DEVICE_TYPE, 0, 0, WIA_FORMAT_PNG, False, True, False)
         except Exception as e:
-            raise ScannerError(f"تعذر المسح: {e}") from e
+            raise ScannerError(tr("تعذر المسح:") + f" {e}") from e
         if image is None:
             return []
         path = _tmp_png()
@@ -115,7 +116,7 @@ def scan(device_id: str | None, dpi: int = 300, mode: str = "color", use_feeder:
     except ScannerError:
         raise
     except Exception as e:
-        raise ScannerError(f"تعذر الاتصال بالماسح: {e}") from e
+        raise ScannerError(tr("تعذر الاتصال بالماسح:") + f" {e}") from e
 
     if use_feeder:
         try:
@@ -141,7 +142,7 @@ def scan(device_id: str | None, dpi: int = 300, mode: str = "color", use_feeder:
         except Exception as e:
             if paths:  # feeder empty -> done
                 break
-            raise ScannerError(f"تعذر المسح (تأكد من تشغيل الماسح ووجود ورقة): {e}") from e
+            raise ScannerError(tr("تعذر المسح (تأكد من تشغيل الماسح ووجود ورقة):") + f" {e}") from e
         path = _tmp_png()
         image.SaveFile(path)
         paths.append(path)

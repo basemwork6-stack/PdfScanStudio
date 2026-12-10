@@ -1,16 +1,22 @@
-"""Scanner tab: scan pages from any WIA scanner, then save as PDF/images, print or edit."""
+"""Scanner tab: scan as a document (PDF) or as a photo (image) from any WIA scanner, with saved defaults."""
 from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 
 import cv2
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout,
+                               QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton,
+                               QVBoxLayout, QWidget)
 
-from ..core import enhance, pdf_ops, scanner
+from ..core import enhance, pdf_ops, scanner, settings
+from ..core.i18n import tr
+from . import theme
 from .common import IMAGE_FILTER, PDF_FILTER, FileListWidget, print_files, run_with_progress
+
+DPIS = (100, 150, 200, 300, 400, 600, 1200)
 
 
 class ScanTab(QWidget):
@@ -19,56 +25,90 @@ class ScanTab(QWidget):
 
     def __init__(self):
         super().__init__()
-        box = QGroupBox("إعدادات الماسح الضوئي")
+        self.setObjectName("page")
+
+        prof_box = QGroupBox(tr("نوع المسح"))
+        pl = QHBoxLayout(prof_box)
+        self.rb_doc = QRadioButton(tr("مستند (يُحفظ PDF)"))
+        self.rb_doc.setIcon(theme.icon("mdi6.file-document-outline"))
+        self.rb_photo = QRadioButton(tr("صورة (تُحفظ JPG/PNG)"))
+        self.rb_photo.setIcon(theme.icon("mdi6.image-outline"))
+        grp = QButtonGroup(self)
+        grp.addButton(self.rb_doc)
+        grp.addButton(self.rb_photo)
+        pl.addWidget(self.rb_doc)
+        pl.addWidget(self.rb_photo)
+        pl.addStretch()
+
+        box = QGroupBox(tr("إعدادات الماسح الضوئي"))
         form = QFormLayout(box)
         row = QHBoxLayout()
         self.devices = QComboBox()
         self.devices.setMinimumWidth(320)
-        refresh = QPushButton("🔄 تحديث")
+        refresh = QPushButton(theme.icon("mdi6.refresh"), tr("تحديث"))
         refresh.clicked.connect(self.refresh_devices)
         row.addWidget(self.devices, 1)
         row.addWidget(refresh)
-        form.addRow("الماسح:", row)
+        form.addRow(tr("الماسح:"), row)
         self.dpi = QComboBox()
-        for d in (150, 200, 300, 400, 600, 1200):
+        for d in DPIS:
             self.dpi.addItem(f"{d} DPI", d)
-        self.dpi.setCurrentIndex(2)
-        form.addRow("الدقة:", self.dpi)
+        form.addRow(tr("الدقة:"), self.dpi)
         self.mode = QComboBox()
-        for label, key in [("ملوّن", "color"), ("رمادي", "gray"), ("أبيض وأسود", "bw")]:
+        for label, key in [(tr("ملوّن"), "color"), (tr("رمادي"), "gray"), (tr("أبيض وأسود"), "bw")]:
             self.mode.addItem(label, key)
-        form.addRow("الألوان:", self.mode)
-        self.feeder = QCheckBox("مسح عدة صفحات من وحدة التغذية (ADF)")
-        self.native_ui = QCheckBox("استخدام نافذة الماسح الأصلية (معاينة وقص)")
-        self.auto_enh = QCheckBox("تحسين المستند تلقائياً بعد المسح (تبييض الخلفية وتوضيح الكتابة)")
+        form.addRow(tr("الألوان:"), self.mode)
+        self.fmt = QComboBox()
+        self.fmt.addItem("JPG", "jpg")
+        self.fmt.addItem("PNG", "png")
+        self.fmt_lbl = QLabel(tr("صيغة الصورة:"))
+        form.addRow(self.fmt_lbl, self.fmt)
+        self.feeder = QCheckBox(tr("مسح عدة صفحات من وحدة التغذية (ADF)"))
+        self.native_ui = QCheckBox(tr("استخدام نافذة الماسح الأصلية (معاينة وقص)"))
+        self.auto_enh = QCheckBox(tr("تحسين المستند تلقائياً بعد المسح (تبييض الخلفية وتوضيح الكتابة)"))
         form.addRow(self.feeder)
         form.addRow(self.native_ui)
         form.addRow(self.auto_enh)
+        save_def = QPushButton(theme.icon("mdi6.content-save-cog-outline"), tr("حفظ كإعدادات افتراضية"))
+        save_def.clicked.connect(self.save_defaults)
+        form.addRow(save_def)
 
-        scan_btn = QPushButton("📠 مسح صفحة")
+        scan_btn = QPushButton(theme.icon("mdi6.scanner", color="white"), "  " + tr("مسح الآن"))
         scan_btn.setObjectName("primary")
-        scan_btn.setMinimumHeight(40)
+        scan_btn.setMinimumHeight(54)
         scan_btn.clicked.connect(self.do_scan)
-        import_btn = QPushButton("استيراد صور")
+        import_btn = QPushButton(theme.icon("mdi6.image-multiple-outline"), tr("استيراد صور"))
         import_btn.clicked.connect(self.import_images)
 
         self.list = FileListWidget(accept_pdf=False)
 
         bottom = QHBoxLayout()
-        for text, slot in [("⬆", lambda: self.list.move_selected(-1)), ("⬇", lambda: self.list.move_selected(1)),
-                           ("✖ حذف المحدد", self.list.remove_selected), ("مسح الكل", self.list.clear)]:
-            b = QPushButton(text)
+        for icon_name, text, slot in [
+                ("mdi6.arrow-up", tr("تقديم"), lambda: self.list.move_selected(-1)),
+                ("mdi6.arrow-down", tr("تأخير"), lambda: self.list.move_selected(1)),
+                ("mdi6.delete-outline", tr("حذف المحدد"), self.list.remove_selected),
+                ("mdi6.notification-clear-all", tr("مسح الكل"), self.list.clear)]:
+            b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
             bottom.addWidget(b)
         bottom.addStretch()
-        for text, slot in [("🖼 حفظ كصور", self.save_images), ("🖨 طباعة", lambda: print_files(self, self.list.files())),
-                           ("✎ فتح في المحرر", self.to_editor), ("💾 حفظ PDF", self.save_pdf)]:
-            b = QPushButton(text)
+        for icon_name, text, slot in [
+                ("mdi6.image-move", tr("حفظ كصور"), self.save_images),
+                ("mdi6.printer-outline", tr("طباعة"), lambda: print_files(self, self.list.files())),
+                ("mdi6.pencil-outline", tr("فتح في المحرر"), self.to_editor)]:
+            b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
             bottom.addWidget(b)
+        save_pdf = QPushButton(theme.icon("mdi6.file-pdf-box", color="white"), tr("حفظ PDF"))
+        save_pdf.setObjectName("primary")
+        save_pdf.clicked.connect(self.save_pdf)
+        bottom.addWidget(save_pdf)
 
         top = QHBoxLayout()
-        top.addWidget(box, 1)
+        left = QVBoxLayout()
+        left.addWidget(prof_box)
+        left.addWidget(box)
+        top.addLayout(left, 1)
         side = QVBoxLayout()
         side.addWidget(scan_btn)
         side.addWidget(import_btn)
@@ -76,12 +116,65 @@ class ScanTab(QWidget):
         top.addLayout(side)
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 12, 12, 12)
         lay.addLayout(top)
-        lay.addWidget(QLabel("الصفحات الممسوحة (يمكن ترتيبها بالسحب):"))
+        lay.addWidget(QLabel(tr("الصفحات الممسوحة (يمكن ترتيبها بالسحب):")))
         lay.addWidget(self.list, 1)
         lay.addLayout(bottom)
         self._loaded = False
 
+        self.rb_doc.toggled.connect(self._profile_changed)
+        self.load_defaults()
+
+    # ---------------------------------------------------------- profiles / defaults
+    def profile(self) -> str:
+        return "photo" if self.rb_photo.isChecked() else "document"
+
+    def _select(self, combo, value):
+        i = combo.findData(value)
+        if i >= 0:
+            combo.setCurrentIndex(i)
+
+    def _profile_changed(self, *a):
+        p = self.profile()
+        if p == "photo":
+            self._select(self.dpi, settings.get("scan/photo_dpi"))
+            self._select(self.mode, settings.get("scan/photo_mode"))
+            self._select(self.fmt, settings.get("scan/photo_format"))
+        else:
+            self._select(self.dpi, settings.get("scan/doc_dpi"))
+            self._select(self.mode, settings.get("scan/doc_mode"))
+            self.auto_enh.setChecked(settings.get("scan/doc_enhance"))
+        self.fmt.setVisible(p == "photo")
+        self.fmt_lbl.setVisible(p == "photo")
+        self.auto_enh.setVisible(p == "document")
+
+    def load_defaults(self):
+        prof = settings.get("scan/profile")
+        (self.rb_photo if prof == "photo" else self.rb_doc).setChecked(True)
+        self.feeder.setChecked(settings.get("scan/feeder"))
+        self.native_ui.setChecked(settings.get("scan/native_ui"))
+        self._profile_changed()
+
+    def save_defaults(self):
+        p = self.profile()
+        settings.set("scan/profile", p)
+        settings.set("scan/feeder", self.feeder.isChecked())
+        settings.set("scan/native_ui", self.native_ui.isChecked())
+        if self.devices.currentData():
+            settings.set("scan/device", self.devices.currentData())
+        if p == "photo":
+            settings.set("scan/photo_dpi", self.dpi.currentData())
+            settings.set("scan/photo_mode", self.mode.currentData())
+            settings.set("scan/photo_format", self.fmt.currentData())
+        else:
+            settings.set("scan/doc_dpi", self.dpi.currentData())
+            settings.set("scan/doc_mode", self.mode.currentData())
+            settings.set("scan/doc_enhance", self.auto_enh.isChecked())
+        self.status.emit(tr("تم حفظ إعدادات المسح الافتراضية"))
+        QMessageBox.information(self, tr("المسح الضوئي"), tr("تم حفظ الإعدادات، وستُستخدم تلقائياً في كل مرة."))
+
+    # ---------------------------------------------------------- devices
     def showEvent(self, e):
         super().showEvent(e)
         if not self._loaded:
@@ -91,7 +184,7 @@ class ScanTab(QWidget):
     def refresh_devices(self):
         self.devices.clear()
         if not scanner.available():
-            self.devices.addItem("المسح الضوئي متاح على ويندوز فقط", None)
+            self.devices.addItem(tr("المسح الضوئي متاح على ويندوز فقط"), None)
             return
         try:
             QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -102,13 +195,15 @@ class ScanTab(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         if not devs:
-            self.devices.addItem("لم يتم العثور على ماسح — سيتم سؤالك عند المسح", None)
+            self.devices.addItem(tr("لم يتم العثور على ماسح — سيتم سؤالك عند المسح"), None)
         for dev_id, name in devs:
             self.devices.addItem(name, dev_id)
+        self._select(self.devices, settings.get("scan/device"))
 
+    # ---------------------------------------------------------- scanning
     def do_scan(self):
         if not scanner.available():
-            QMessageBox.information(self, "المسح الضوئي", "المسح الضوئي يعمل على نظام ويندوز فقط.")
+            QMessageBox.information(self, tr("المسح الضوئي"), tr("المسح الضوئي يعمل على نظام ويندوز فقط."))
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -117,9 +212,14 @@ class ScanTab(QWidget):
                                  show_ui=self.native_ui.isChecked())
         except scanner.ScannerError as e:
             QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "المسح الضوئي", str(e))
+            QMessageBox.warning(self, tr("المسح الضوئي"), str(e))
             return
         QApplication.restoreOverrideCursor()
+        if not paths:
+            return
+        if self.profile() == "photo":
+            self._save_photo(paths)
+            return
         if self.auto_enh.isChecked():
             opt = enhance.EnhanceOptions(scale=1, use_ai=False, denoise=1, sharpen=1, auto_contrast=False,
                                          document_mode=True, grayscale=self.mode.currentData() != "color")
@@ -129,22 +229,40 @@ class ScanTab(QWidget):
                 except Exception:
                     pass
         self.list.add_files(paths)
-        self.status.emit(f"تم مسح {len(paths)} صفحة")
+        self.status.emit(tr("تم مسح {n} صفحة", n=len(paths)))
+
+    def _save_photo(self, paths):
+        ext = "." + (self.fmt.currentData() or "jpg")
+        filt = "JPEG (*.jpg)" if ext == ".jpg" else "PNG (*.png)"
+        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصورة الممسوحة"), "scan" + ext, filt)
+        if not dst:
+            self.list.add_files(paths)  # keep them in the list so nothing is lost
+            return
+        if not dst.lower().endswith(ext):
+            dst += ext
+        base = os.path.splitext(dst)[0]
+        saved = []
+        for i, p in enumerate(paths):
+            out = dst if len(paths) == 1 else f"{base}_{i + 1:03d}{ext}"
+            enhance.write_image(out, enhance.read_image(p), quality=95)
+            saved.append(out)
+        self.list.add_files(saved)
+        self.status.emit(tr("تم حفظ الصورة:") + f" {dst}")
 
     def import_images(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "استيراد صور", "", IMAGE_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("استيراد صور"), "", IMAGE_FILTER)
         self.list.add_files(paths)
 
     def _need_pages(self):
         if not self.list.count():
-            QMessageBox.information(self, "المسح الضوئي", "لا توجد صفحات ممسوحة بعد")
+            QMessageBox.information(self, tr("المسح الضوئي"), tr("لا توجد صفحات ممسوحة بعد"))
             return False
         return True
 
     def save_pdf(self):
         if not self._need_pages():
             return
-        dst, _ = QFileDialog.getSaveFileName(self, "حفظ PDF", "scan.pdf", PDF_FILTER)
+        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ PDF"), "scan.pdf", PDF_FILTER)
         if not dst:
             return
         if not dst.lower().endswith(".pdf"):
@@ -153,7 +271,6 @@ class ScanTab(QWidget):
         dpi = self.dpi.currentData() or 300
 
         def job(progress=None):
-            # scanned images: keep true paper size based on the scan resolution, JPEG-compress for small files
             import pymupdf as fitz
             out = fitz.open()
             for i, p in enumerate(files):
@@ -170,25 +287,27 @@ class ScanTab(QWidget):
             return len(files)
 
         def done(n):
-            self.status.emit(f"تم حفظ {dst}")
-            QMessageBox.information(self, "تم", f"تم حفظ ملف PDF ({n} صفحة)")
+            settings.add_recent(dst)
+            self.status.emit(tr("تم الحفظ:") + f" {dst}")
+            if QMessageBox.question(self, tr("تم"),
+                                    tr("تم حفظ ملف PDF ({n} صفحة). هل تريد فتحه في المحرر؟", n=n)) == QMessageBox.Yes:
+                self.open_in_editor.emit(dst)
 
-        run_with_progress(self, "جارٍ حفظ ملف PDF...", job, on_done=done)
+        run_with_progress(self, tr("جارٍ حفظ ملف PDF..."), job, on_done=done)
 
     def save_images(self):
         if not self._need_pages():
             return
-        out = QFileDialog.getExistingDirectory(self, "اختر مجلد الحفظ")
+        out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"))
         if not out:
             return
         for i, p in enumerate(self.list.files(), 1):
             shutil.copy(p, os.path.join(out, f"scan_{i:03d}{os.path.splitext(p)[1]}"))
-        QMessageBox.information(self, "تم", f"تم حفظ {self.list.count()} صورة")
+        QMessageBox.information(self, tr("تم"), tr("تم حفظ {n} صورة", n=self.list.count()))
 
     def to_editor(self):
         if not self._need_pages():
             return
-        import tempfile
         tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_scan.pdf")
         pdf_ops.merge_to_pdf(self.list.files(), tmp, page_size="A4")
         self.open_in_editor.emit(tmp)

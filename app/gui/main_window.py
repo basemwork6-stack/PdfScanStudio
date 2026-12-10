@@ -1,72 +1,379 @@
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMainWindow, QMessageBox, QTabWidget
+import os
+import sys
 
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+                               QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                               QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+
+from ..core import settings, winintegration
+from ..core.i18n import is_rtl, language, tr
+from . import theme
 from .editor_tab import EditorTab
 from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-APP_NAME = "برنامج PDF الشامل"
-VERSION = "1.0"
-
-STYLE = """
-QWidget { font-size: 10pt; }
-QTabBar::tab { padding: 10px 22px; font-size: 11pt; }
-QTabBar::tab:selected { background: #1565c0; color: white; border-radius: 4px; }
-QPushButton { padding: 6px 12px; }
-QPushButton#primary { background: #1565c0; color: white; font-weight: bold; border-radius: 4px; padding: 8px 18px; }
-QPushButton#primary:hover { background: #0d47a1; }
-QToolBar { spacing: 4px; }
-QGroupBox { font-weight: bold; }
-"""
+VERSION = "2.0"
+DEVELOPER_AR = "باسم الحمادي"
+DEVELOPER_EN = "Basem Al-Hammadi"
 
 
+def app_name() -> str:
+    return tr("برنامج PDF الشامل")
+
+
+def developer() -> str:
+    return DEVELOPER_AR if language() == "ar" else DEVELOPER_EN
+
+
+# ------------------------------------------------------------------ home page
+class HomePage(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.setObjectName("page")
+        self.win = win
+        title = QLabel(tr("مرحباً بك في {name}", name=app_name()))
+        title.setObjectName("title")
+        sub = QLabel(tr("كل ما تحتاجه لملفات PDF في مكان واحد: تحرير، مسح ضوئي، طباعة، دمج، تحسين، وإزالة بالذكاء الاصطناعي."))
+        sub.setObjectName("subtitle")
+        sub.setWordWrap(True)
+
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        tiles = [
+            ("mdi6.folder-open-outline", "فتح ملف PDF", "#1e88e5", win.editor.open_dialog_and_show),
+            ("mdi6.scanner", "مسح ضوئي", "#43a047", lambda: win.go("scan")),
+            ("mdi6.file-image-plus-outline", "تحويل الصور إلى PDF", "#fb8c00", lambda: win.go("merge")),
+            ("mdi6.image-auto-adjust", "تحسين الجودة والوضوح", "#8e24aa", lambda: win.go("enhance")),
+            ("mdi6.auto-fix", "إزالة الأشياء بالذكاء الاصطناعي", "#e53935", win.start_ai_erase),
+            ("mdi6.printer-outline", "طباعة ملف", "#546e7a", win.quick_print),
+        ]
+        for i, (icon_name, text, color, slot) in enumerate(tiles):
+            b = QPushButton(theme.icon(icon_name, color=color), "\n" + tr(text))
+            b.setObjectName("tile")
+            b.setIconSize(QSize(44, 44))
+            b.setMinimumHeight(120)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(slot)
+            grid.addWidget(b, i // 3, i % 3)
+
+        recent_box = QGroupBox(tr("الملفات الأخيرة"))
+        rl = QVBoxLayout(recent_box)
+        self.recent = QListWidget()
+        self.recent.itemActivated.connect(lambda it: win.open_in_editor(it.data(Qt.UserRole)))
+        rl.addWidget(self.recent)
+
+        self.default_box = QFrame()
+        self.default_box.setObjectName("card")
+        dl = QHBoxLayout(self.default_box)
+        star = QLabel()
+        star.setPixmap(theme.icon("mdi6.star-circle-outline", color=theme.colors()["accent"]).pixmap(30, 30))
+        dl.addWidget(star)
+        info = QLabel(tr("اجعل البرنامج عارض PDF الافتراضي لتفتح ملفاتك بنقرة مزدوجة مباشرة."))
+        info.setWordWrap(True)
+        dl.addWidget(info, 1)
+        mk = QPushButton(theme.icon("mdi6.check-decagram", color="white"), tr("تعيين كبرنامج افتراضي"))
+        mk.setObjectName("primary")
+        mk.clicked.connect(win.make_default)
+        dl.addWidget(mk)
+        self.default_box.setVisible(sys.platform == "win32")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 22, 28, 22)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+        lay.addSpacing(10)
+        lay.addLayout(grid)
+        lay.addSpacing(8)
+        lay.addWidget(self.default_box)
+        lay.addWidget(recent_box, 1)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.refresh()
+
+    def refresh(self):
+        self.recent.clear()
+        for p in settings.get("recent_files"):
+            if os.path.isfile(p):
+                icon = theme.icon("mdi6.file-pdf-box" if p.lower().endswith(".pdf") else "mdi6.file-image-outline",
+                                  color="#e53935" if p.lower().endswith(".pdf") else "#1e88e5")
+                it = QListWidgetItem(icon, f"{os.path.basename(p)}    —    {os.path.dirname(p)}")
+                it.setData(Qt.UserRole, p)
+                self.recent.addItem(it)
+        if not self.recent.count():
+            it = QListWidgetItem(tr("لا توجد ملفات حديثة بعد"))
+            it.setFlags(Qt.NoItemFlags)
+            self.recent.addItem(it)
+
+
+# ------------------------------------------------------------------ settings page
+class SettingsPage(QWidget):
+    def __init__(self, win: "MainWindow"):
+        super().__init__()
+        self.setObjectName("page")
+        self.win = win
+
+        g1 = QGroupBox(tr("المظهر واللغة"))
+        f1 = QFormLayout(g1)
+        self.lang = QComboBox()
+        self.lang.addItem("العربية", "ar")
+        self.lang.addItem("English", "en")
+        self.lang.setCurrentIndex(0 if language() == "ar" else 1)
+        self.lang.currentIndexChanged.connect(self.change_language)
+        f1.addRow(tr("لغة البرنامج:"), self.lang)
+        self.theme = QComboBox()
+        self.theme.addItem(tr("فاتح"), "light")
+        self.theme.addItem(tr("داكن"), "dark")
+        self.theme.setCurrentIndex(0 if theme.theme() == "light" else 1)
+        self.theme.currentIndexChanged.connect(lambda: win.set_theme(self.theme.currentData()))
+        f1.addRow(tr("المظهر:"), self.theme)
+        row = QHBoxLayout()
+        self.scale = QSlider(Qt.Horizontal)
+        self.scale.setRange(70, 200)
+        self.scale.setSingleStep(10)
+        self.scale.setPageStep(10)
+        self.scale.setValue(theme.scale())
+        self.scale_lbl = QLabel(f"{theme.scale()}%")
+        self.scale.valueChanged.connect(lambda v: self.scale_lbl.setText(f"{v}%"))
+        self.scale.sliderReleased.connect(lambda: win.set_ui_scale(self.scale.value()))
+        row.addWidget(self.scale, 1)
+        row.addWidget(self.scale_lbl)
+        f1.addRow(tr("حجم الواجهة (تكبير/تصغير):"), row)
+
+        g2 = QGroupBox(tr("ملفات PDF"))
+        f2 = QVBoxLayout(g2)
+        f2.addWidget(QLabel(tr("سجّل البرنامج كعارض PDF الافتراضي في ويندوز ليفتح الملفات بنقرة مزدوجة.")))
+        mk = QPushButton(theme.icon("mdi6.check-decagram"), tr("تعيين كبرنامج افتراضي لملفات PDF"))
+        mk.clicked.connect(win.make_default)
+        f2.addWidget(mk)
+
+        g3 = QGroupBox(tr("حول البرنامج"))
+        f3 = QVBoxLayout(g3)
+        about = QLabel(win.about_html())
+        about.setWordWrap(True)
+        about.setTextFormat(Qt.RichText)
+        f3.addWidget(about)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 22, 28, 22)
+        lay.addWidget(g1)
+        lay.addWidget(g2)
+        lay.addWidget(g3)
+        lay.addStretch()
+
+    def change_language(self):
+        lang = self.lang.currentData()
+        if lang == language():
+            return
+        settings.set("language", lang)
+        QMessageBox.information(self, "Language / اللغة",
+                                "سيتم تطبيق اللغة عند إعادة تشغيل البرنامج.\nThe language will change after restarting the app.")
+
+
+# ------------------------------------------------------------------ main window
 class MainWindow(QMainWindow):
+    PAGES = [
+        ("home", "الرئيسية", "mdi6.home-outline"),
+        ("editor", "محرر PDF", "mdi6.file-document-edit-outline"),
+        ("merge", "تحويل ودمج", "mdi6.file-multiple-outline"),
+        ("scan", "المسح الضوئي", "mdi6.scanner"),
+        ("enhance", "تحسين الجودة", "mdi6.image-auto-adjust"),
+        ("settings", "الإعدادات", "mdi6.cog-outline"),
+    ]
+
     def __init__(self, open_path: str | None = None):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
-        self.setLayoutDirection(Qt.RightToLeft)
-        self.resize(1250, 820)
-        self.setStyleSheet(STYLE)
+        self.setWindowTitle(app_name())
+        self.setLayoutDirection(Qt.RightToLeft if is_rtl() else Qt.LeftToRight)
+        self.resize(1320, 860)
+        self.setMinimumSize(900, 600)
 
-        self.tabs = QTabWidget()
         self.editor = EditorTab()
+        self.editor.open_dialog_and_show = self._open_and_show
         self.merge = MergeTab()
         self.scan = ScanTab()
         self.enh = EnhanceTab()
-        self.tabs.addTab(self.editor, "✎ محرر PDF والكتابة")
-        self.tabs.addTab(self.merge, "📄 تحويل ودمج الصور إلى PDF")
-        self.tabs.addTab(self.scan, "📠 المسح الضوئي")
-        self.tabs.addTab(self.enh, "✨ تحسين الجودة والوضوح")
-        self.setCentralWidget(self.tabs)
+        self.home = HomePage(self)
+        self.settings_page = SettingsPage(self)
+        self.pages = {"home": self.home, "editor": self.editor, "merge": self.merge, "scan": self.scan,
+                      "enhance": self.enh, "settings": self.settings_page}
+
+        self.stack = QStackedWidget()
+        for key, _, _ in self.PAGES:
+            self.stack.addWidget(self.pages[key])
+
+        # sidebar
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(230)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        brand = QLabel("PDF Scan Studio")
+        brand.setObjectName("brand")
+        brand_sub = QLabel(app_name())
+        brand_sub.setObjectName("brandSub")
+        sl.addWidget(brand)
+        sl.addWidget(brand_sub)
+        self.nav = QListWidget()
+        self.nav.setObjectName("nav")
+        self.nav.setIconSize(QSize(22, 22))
+        for key, label, icon_name in self.PAGES:
+            it = QListWidgetItem(theme.icon(icon_name, color="#c9d6ea"), "  " + tr(label))
+            it.setData(Qt.UserRole, key)
+            self.nav.addItem(it)
+        self.nav.currentRowChanged.connect(self._nav_changed)
+        sl.addWidget(self.nav, 1)
+        credit = QLabel(tr("برمجة: {name}", name=developer()) + f"\n{tr('الإصدار')} {VERSION}")
+        credit.setObjectName("credit")
+        sl.addWidget(credit)
+
+        # header
+        header = QFrame()
+        header.setObjectName("header")
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(18, 8, 18, 8)
+        self.title = QLabel()
+        self.title.setObjectName("title")
+        hl.addWidget(self.title)
+        hl.addStretch()
+        for icon_name, tip, slot in [
+                ("mdi6.format-font-size-decrease", "تصغير الواجهة", lambda: self.set_ui_scale(theme.scale() - 10)),
+                ("mdi6.format-font-size-increase", "تكبير الواجهة", lambda: self.set_ui_scale(theme.scale() + 10)),
+                ("mdi6.theme-light-dark", "الوضع الداكن / الفاتح", self.toggle_theme),
+                ("mdi6.information-outline", "حول البرنامج", self.about)]:
+            b = QToolButton()
+            b.setIcon(theme.icon(icon_name))
+            b.setIconSize(QSize(22, 22))
+            b.setToolTip(tr(tip))
+            b.clicked.connect(slot)
+            hl.addWidget(b)
+        self.header_buttons = header
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        rl.addWidget(header)
+        rl.addWidget(self.stack, 1)
+
+        central = QWidget()
+        cl = QHBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(side)
+        cl.addWidget(right, 1)
+        self.setCentralWidget(central)
 
         for t in (self.editor, self.merge, self.scan, self.enh):
             t.status.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
         self.merge.open_in_editor.connect(self.open_in_editor)
         self.scan.open_in_editor.connect(self.open_in_editor)
 
-        menu = self.menuBar().addMenu("مساعدة")
-        menu.addAction("حول البرنامج", self.about)
-        self.statusBar().showMessage("مرحباً! اختر من التبويبات بالأعلى.")
+        # window-level shortcuts for interface zoom & full screen
+        for seq, slot in [("Ctrl+Shift+=", lambda: self.set_ui_scale(theme.scale() + 10)),
+                          ("Ctrl+Shift+-", lambda: self.set_ui_scale(theme.scale() - 10)),
+                          ("F11", self.toggle_fullscreen)]:
+            a = QAction(self)
+            a.setShortcut(QKeySequence(seq))
+            a.triggered.connect(slot)
+            self.addAction(a)
 
+        self.statusBar().showMessage(tr("جاهز"))
+        self.nav.setCurrentRow(0)
         if open_path:
             self.open_in_editor(open_path)
 
+    # ---------------------------------------------------------- navigation
+    def _nav_changed(self, row):
+        key, label, _ = self.PAGES[row]
+        self.stack.setCurrentWidget(self.pages[key])
+        self.title.setText(tr(label))
+
+    def go(self, key):
+        for i, (k, _, _) in enumerate(self.PAGES):
+            if k == key:
+                self.nav.setCurrentRow(i)
+
+    def _open_and_show(self):
+        self.go("editor")
+        self.editor.open_dialog()
+
     def open_in_editor(self, path):
         if self.editor.maybe_save():
+            self.go("editor")
             self.editor.open_file(path)
-            self.tabs.setCurrentWidget(self.editor)
+
+    def start_ai_erase(self):
+        self.go("editor")
+        if self.editor.doc is None:
+            self.editor.open_dialog()
+        if self.editor.doc is not None:
+            self.editor.set_tool("ai_erase")
+
+    def quick_print(self):
+        self.go("editor")
+        if self.editor.doc is None:
+            self.editor.open_dialog()
+        if self.editor.doc is not None:
+            self.editor.print_doc()
+
+    # ---------------------------------------------------------- appearance
+    def set_theme(self, name):
+        settings.set("theme", name)
+        theme.apply(QApplication.instance(), name, theme.scale())
+        self.editor.view.setBackgroundBrush(Qt.GlobalColor.transparent)
+        from PySide6.QtGui import QColor
+        self.editor.view.setBackgroundBrush(QColor(theme.colors()["canvas"]))
+
+    def toggle_theme(self):
+        name = "dark" if theme.theme() == "light" else "light"
+        self.set_theme(name)
+        i = self.settings_page.theme.findData(name)
+        self.settings_page.theme.blockSignals(True)
+        self.settings_page.theme.setCurrentIndex(i)
+        self.settings_page.theme.blockSignals(False)
+
+    def set_ui_scale(self, value):
+        value = max(70, min(200, int(value)))
+        settings.set("ui_scale", value)
+        theme.apply(QApplication.instance(), theme.theme(), value)
+        self.settings_page.scale.setValue(value)
+        self.statusBar().showMessage(tr("حجم الواجهة") + f" {value}%", 3000)
+
+    def toggle_fullscreen(self):
+        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+
+    # ---------------------------------------------------------- windows integration
+    def make_default(self):
+        if sys.platform != "win32":
+            QMessageBox.information(self, tr("عارض PDF الافتراضي"), tr("هذه الميزة متاحة على ويندوز فقط."))
+            return
+        try:
+            winintegration.make_default_pdf_app()
+            QMessageBox.information(self, tr("عارض PDF الافتراضي"),
+                                    tr("فُتحت إعدادات ويندوز. اختر «PdfScanStudio» لنوع الملف ‎.pdf لإتمام التعيين."))
+        except Exception as e:
+            QMessageBox.warning(self, tr("خطأ"), str(e))
+
+    # ---------------------------------------------------------- about
+    def about_html(self) -> str:
+        return (f"<h3>{app_name()} — {tr('الإصدار')} {VERSION}</h3>"
+                f"<p><b>{tr('برمجة وتطوير:')}</b> {developer()}</p>"
+                f"<p>• {tr('الطباعة على أي طابعة مثبتة في ويندوز')}<br>"
+                f"• {tr('المسح الضوئي كصورة أو كمستند من أي ماسح يدعم WIA')}<br>"
+                f"• {tr('الكتابة بأي خط في الجهاز، والرسم والتظليل والتوقيع على ملفات PDF')}<br>"
+                f"• {tr('فرشاة تغطية بأحجام مختلفة مع أخذ اللون من الملف')}<br>"
+                f"• {tr('إزالة الأشياء من الصور والملفات بالذكاء الاصطناعي')}<br>"
+                f"• {tr('تحويل ودمج الصور وملفات PDF، وتحسين الجودة والوضوح')}</p>"
+                f"<p style='color:gray'>© {developer()}</p>")
 
     def about(self):
-        QMessageBox.about(self, "حول البرنامج",
-                          f"<b>{APP_NAME}</b> — الإصدار {VERSION}<br><br>"
-                          "• الطباعة على أي طابعة مثبتة في ويندوز<br>"
-                          "• المسح الضوئي من أي ماسح يدعم WIA<br>"
-                          "• الكتابة والرسم والتظليل والتوقيع على ملفات PDF<br>"
-                          "• تحويل ودمج الصور وملفات PDF<br>"
-                          "• تحسين جودة ووضوح الصور والملفات بالذكاء الاصطناعي")
+        QMessageBox.about(self, tr("حول البرنامج"), self.about_html())
 
     def closeEvent(self, e):
         if self.editor.maybe_save():

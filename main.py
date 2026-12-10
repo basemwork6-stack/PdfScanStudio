@@ -1,32 +1,54 @@
-"""برنامج PDF الشامل — entry point."""
+"""PDF Scan Studio — برنامج PDF الشامل. Entry point."""
 import os
 import sys
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
-
-from app.core.paths import resource
-from app.gui.main_window import APP_NAME, MainWindow
 
 
 def main():
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("pdfscanstudio.app")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PdfScanStudio.App")
         except Exception:
             pass
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication, QSplashScreen
+    from PySide6.QtGui import QPixmap
+
     app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
-    app.setLayoutDirection(Qt.RightToLeft)
+    app.setOrganizationName("PdfScanStudio")
+    app.setApplicationName("PdfScanStudio")
+
+    from app.core import i18n, settings
+    from app.core.paths import resource
+    # "--lang en" (used by the installer's first launch) overrides the saved language
+    if "--lang" in sys.argv:
+        i = sys.argv.index("--lang")
+        if i + 1 < len(sys.argv):
+            settings.set("language", sys.argv[i + 1])
+    i18n.set_language(settings.get("language"))
+    app.setLayoutDirection(Qt.RightToLeft if i18n.is_rtl() else Qt.LeftToRight)
+
     icon = resource("assets", "icon.ico")
     if os.path.isfile(icon):
         app.setWindowIcon(QIcon(icon))
-    # a file passed on the command line (e.g. "Open with" from Explorer) opens in the editor
-    path = sys.argv[1] if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
+    splash = None
+    logo = resource("assets", "splash.png")
+    if os.path.isfile(logo):
+        splash = QSplashScreen(QPixmap(logo))
+        splash.show()
+        app.processEvents()
+
+    from app.gui import theme
+    theme.apply(app, settings.get("theme"), settings.get("ui_scale"))
+    from app.gui.main_window import MainWindow
+
+    # a file passed on the command line (double-click / "Open with") opens directly in the editor
+    path = next((a for a in sys.argv[1:] if os.path.isfile(a)), None)
     win = MainWindow(path)
     win.show()
+    if splash:
+        splash.finish(win)
     sys.exit(app.exec())
 
 

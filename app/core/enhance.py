@@ -1,6 +1,7 @@
 """Image / PDF quality enhancement: upscaling (classic or AI), denoise, sharpen, contrast, document cleanup."""
 from __future__ import annotations
 
+from .i18n import tr
 import os
 from dataclasses import dataclass
 
@@ -115,7 +116,7 @@ def read_image(path: str) -> np.ndarray:
     data = np.fromfile(path, dtype=np.uint8)  # works with Arabic/unicode paths on Windows
     img = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
     if img is None:
-        raise ValueError(f"تعذر قراءة الصورة: {path}")
+        raise ValueError(tr("تعذر قراءة الصورة:") + f" {path}")
     if img.dtype != np.uint8:
         img = cv2.convertScaleAbs(img, alpha=255.0 / max(1, img.max()))
     return img
