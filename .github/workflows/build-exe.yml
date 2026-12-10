@@ -2,6 +2,8 @@ name: Build Windows EXE
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -22,3 +24,11 @@ jobs:
         with:
           name: PdfScanStudio-windows
           path: dist/PdfScanStudio.exe
+      - name: Publish release (stable download link)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "PdfScanStudio (آخر إصدار)" --notes "ملف البرنامج الجاهز لويندوز: حمّل PdfScanStudio.exe وشغّله مباشرة."
+          gh release upload latest dist/PdfScanStudio.exe --clobber
