@@ -38,8 +38,6 @@ import java.io.File
 
 class MainActivity : BaseActivity() {
 
-    private var scanAsDocument = true
-    private var cameraFile: File? = null
 
     private val openPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -53,18 +51,6 @@ class MainActivity : BaseActivity() {
 
     private val printPick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) printUri(uri)
-    }
-
-    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) {
-            val res = GmsDocumentScanningResult.fromActivityResultIntent(r.data) ?: return@registerForActivityResult
-            handleScan(res)
-        }
-    }
-
-    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = cameraFile
-        if (ok && f != null && f.length() > 0) handleCameraPhoto(f)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -279,115 +265,14 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    fun launchScanner(asDocument: Boolean) {
+        startActivity(Intent(this, ScanReviewActivity::class.java)
+            .putExtra(ScanReviewActivity.EXTRA_START_SCAN, true)
+            .putExtra(ScanReviewActivity.EXTRA_AS_DOCUMENT, asDocument))
+    }
+
     private fun startScan(asDocument: Boolean) {
         launchScanner(asDocument)
-    }
-
-    fun launchScanner(asDocument: Boolean) {
-        scanAsDocument = asDocument
-        val b = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(Prefs.scanGallery)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG, GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-            .setScannerMode(
-                when (Prefs.scanMode) {
-                    "base" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
-                    "filter" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
-                    else -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
-                }
-            )
-        if (Prefs.scanPageLimit > 0) b.setPageLimit(Prefs.scanPageLimit)
-        GmsDocumentScanning.getClient(b.build()).getStartScanIntent(this)
-            .addOnSuccessListener { sender -> scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
-            .addOnFailureListener {
-                Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
-                val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
-                cameraFile = f
-                takePicture.launch(FileProvider.getUriForFile(this, "$packageName.files", f))
-            }
-    }
-
-    private fun handleScan(res: GmsDocumentScanningResult) {
-        val stamp = FileUtil.stamp()
-        lifecycleScope.launch {
-            try {
-                if (scanAsDocument) {
-                    val pdfUri = res.pdf?.uri ?: return@launch
-                    val saved = withContext(Dispatchers.IO) {
-                        val tmp = FileUtil.copyToCache(this@MainActivity, pdfUri, "scan_$stamp.pdf")
-                        FileUtil.saveToPublic(this@MainActivity, tmp, "Scan_$stamp.pdf", "application/pdf").also { tmp.delete() }
-                    }
-                    afterSaved(saved, "application/pdf", getString(R.string.scan_saved_pdf, res.pdf?.pageCount ?: 1))
-                } else {
-                    val pages = res.pages ?: return@launch
-                    val saved = withContext(Dispatchers.IO) {
-                        pages.mapIndexed { i, p ->
-                            val tmp = FileUtil.copyToCache(this@MainActivity, p.imageUri, "scan_${stamp}_$i.jpg")
-                            FileUtil.saveToPublic(this@MainActivity, tmp, "Scan_${stamp}_${i + 1}.jpg", "image/jpeg").also { tmp.delete() }
-                        }
-                    }
-                    imagesSaved(saved)
-                }
-            } catch (e: Throwable) {
-                Dialogs.message(this@MainActivity, R.string.error, e.message ?: e.toString())
-            }
-        }
-    }
-
-    private fun handleCameraPhoto(f: File) {
-        val stamp = FileUtil.stamp()
-        lifecycleScope.launch {
-            try {
-                if (scanAsDocument) {
-                    val saved = withContext(Dispatchers.IO) {
-                        val out = File(cacheDir, "scan_$stamp.pdf")
-                        PdfOps.merge(
-                            this@MainActivity, listOf(PdfOps.MergeItem.Image(Uri.fromFile(f))), out,
-                            PdfOps.PageSize.A4, 0f, Prefs.jpegQuality
-                        ) {}
-                        FileUtil.saveToPublic(this@MainActivity, out, "Scan_$stamp.pdf", "application/pdf").also { out.delete() }
-                    }
-                    afterSaved(saved, "application/pdf", getString(R.string.scan_saved_pdf, 1))
-                } else {
-                    val saved = withContext(Dispatchers.IO) {
-                        FileUtil.saveToPublic(this@MainActivity, f, "Scan_$stamp.jpg", "image/jpeg")
-                    }
-                    imagesSaved(listOf(saved))
-                }
-            } catch (e: Throwable) {
-                Dialogs.message(this@MainActivity, R.string.error, e.message ?: e.toString())
-            }
-        }
-    }
-
-    private fun afterSaved(uri: Uri, mime: String, msg: String) {
-        if (mime == "application/pdf") Prefs.addRecent(uri.toString())
-        refreshRecent()
-        if (mime == "application/pdf" && Prefs.scanOpenAfter) {
-            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            openEditor(uri)
-            return
-        }
-        MaterialAlertDialogBuilder(this).setTitle(R.string.saved).setMessage(msg)
-            .setPositiveButton(R.string.open) { _, _ -> openEditor(uri) }
-            .setNeutralButton(R.string.share) { _, _ -> FileUtil.shareUri(this, uri, mime) }
-            .setNegativeButton(R.string.close, null).show()
-    }
-
-    private fun imagesSaved(uris: List<Uri>) {
-        MaterialAlertDialogBuilder(this).setTitle(R.string.saved)
-            .setMessage(getString(R.string.scan_saved_images, uris.size))
-            .setPositiveButton(R.string.make_pdf) { _, _ ->
-                startActivity(Intent(this, MergeActivity::class.java).putParcelableArrayListExtra(MergeActivity.EXTRA_URIS, ArrayList(uris)))
-            }
-            .setNeutralButton(R.string.share) { _, _ ->
-                if (uris.size == 1) FileUtil.shareUri(this, uris[0], "image/jpeg")
-                else startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                    type = "image/jpeg"
-                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }, getString(R.string.share)))
-            }
-            .setNegativeButton(R.string.close, null).show()
     }
 
     // ---------------------------------------------------------------- print

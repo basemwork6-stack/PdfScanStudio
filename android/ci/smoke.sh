@@ -5,7 +5,11 @@ PKG=com.bsm.scanner
 shot() {
   adb exec-out screencap -p > /tmp/s.png
   python3 -c "from PIL import Image; im=Image.open('/tmp/s.png').convert('RGB'); im=im.resize((im.width*2//5, im.height*2//5)); im.save('/tmp/s.jpg', quality=60)"
-  echo "=====SHOT $1 BEGIN"; base64 -w 0 /tmp/s.jpg; echo; echo "=====SHOT $1 END"
+  set +x
+  echo "=====SHOT $1 BEGIN"
+  base64 -w 0 /tmp/s.jpg | fold -w 3000 | sed 's/^/B64 /'
+  echo "=====SHOT $1 END"
+  set -x
 }
 # tap the centre of the first node whose text or content-desc matches $1
 tap_text() {
@@ -17,6 +21,19 @@ tap_text() {
     sleep 1
   done
   [ -f /tmp/ui.xml ] || { echo "NO UI DUMP for $1"; return; }
+  if grep -q "isn&apos;t responding\|isn't responding" /tmp/ui.xml; then
+    python3 - <<'PY'
+import re,subprocess
+x=open('/tmp/ui.xml',encoding='utf-8').read()
+for n in re.findall(r'<node [^>]*>',x):
+    if ' text="Wait"' in n:
+        b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1))))
+        subprocess.run(["adb","shell","input","tap",str((b[0]+b[2])//2),str((b[1]+b[3])//2)])
+PY
+    sleep 3
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  fi
   python3 - "$1" <<'PY'
 import re,sys,subprocess
 t=sys.argv[1]
@@ -34,7 +51,10 @@ PY
 }
 crashes() { adb logcat -d -b crash | tail -60; }
 
-adb install -r BSM-scanner.apk
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put global anr_show_background 0
+sleep 40
+adb install -r BSM-scanner-x86_64.apk
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity; sleep 6
 shot lang
