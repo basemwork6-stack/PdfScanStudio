@@ -87,6 +87,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         }
     }
     private var afterSave: (() -> Unit)? = null
+    /** Eyedropper for text colour: what to do with the picked colour. */
+    private var textColorPick: ((Int) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -324,23 +326,20 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                     text = getString(R.string.text_tool_hint)
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
-            }
-            PageView.Tool.BRUSH, PageView.Tool.PICK -> {
-                val sw = Dialogs.swatch(this, pv.brushColor, 34f)
-                sw.contentDescription = getString(R.string.choose_color)
-                sw.setOnClickListener {
-                    Dialogs.pickColor(this, pv.brushColor, { setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick) }) { c ->
-                        pv.brushColor = c; (sw.background as GradientDrawable).setColor(c)
-                    }
-                }
-                optionsBar.addView(sw)
-                optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_from_page) {
-                    setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick)
+                optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_text_color_from_page) {
+                    val item = pv.selected
+                    if (item == null) { toast(R.string.select_text_first); return@iconBtn }
+                    pickTextColor { c -> beforeEdit(); item.color = c; onEdited(); pv.selected = item; pv.invalidate() }
                 })
-                optionsBar.addView(sizeSlider())
-                optionsBar.addView(rectToggle())
-                if (t == PageView.Tool.PICK) pv.tool = PageView.Tool.PICK
             }
+            PageView.Tool.PICK -> if (textColorPick != null) {
+                optionsBar.addView(TextView(this).apply {
+                    text = getString(R.string.tap_to_pick_text)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                optionsBar.addView(textBtn(R.string.cancel, false) { textColorPick = null; setTool(PageView.Tool.TEXT) })
+            } else buildBrushOptions(t)
+            PageView.Tool.BRUSH -> buildBrushOptions(t)
             PageView.Tool.ERASER -> {
                 optionsBar.addView(TextView(this).apply { text = getString(R.string.eraser_hint); maxWidth = Dialogs.dp(context, 140f) })
                 optionsBar.addView(sizeSlider())
@@ -360,6 +359,23 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 optionsBar.addView(textBtn(R.string.apply, true) { applyCrop() })
             }
         }
+    }
+
+    private fun buildBrushOptions(t: PageView.Tool) {
+        val sw = Dialogs.swatch(this, pv.brushColor, 34f)
+        sw.contentDescription = getString(R.string.choose_color)
+        sw.setOnClickListener {
+            Dialogs.pickColor(this, pv.brushColor, { setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick) }) { c ->
+                pv.brushColor = c; (sw.background as GradientDrawable).setColor(c)
+            }
+        }
+        optionsBar.addView(sw)
+        optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_from_page) {
+            setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick)
+        })
+        optionsBar.addView(sizeSlider())
+        optionsBar.addView(rectToggle())
+        if (t == PageView.Tool.PICK) pv.tool = PageView.Tool.PICK
     }
 
     // ---------------------------------------------------------------- PageView.Listener
@@ -386,9 +402,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         pv.invalidate()
     }
 
-    override fun onTapEmpty(x: Float, y: Float) {
+    override fun onTapEmpty(x: Float, y: Float) = newTextDialog(x, y, null)
+
+    private fun newTextDialog(x: Float, y: Float, initial: Dialogs.TextResult?) {
         val k = pxPerPt()
-        Dialogs.editText(this, null, null) { r ->
+        Dialogs.editText(this, initial, null, { st -> pickTextColor { c -> newTextDialog(x, y, st.withColor(c)) } }) { r ->
             beforeEdit()
             val item = TextItem(r.text, x, y, r.sizePt * k, r.color, r.font, r.bold, -pages[cur].rotation.toFloat())
             pages[cur].texts.add(item)
@@ -400,21 +418,38 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     override fun onTextTapped(item: TextItem) {
         val k = pxPerPt()
-        val init = Dialogs.TextResult(item.text, item.sizePx / k, item.color, item.font, item.bold)
+        editTextDialog(item, Dialogs.TextResult(item.text, item.sizePx / k, item.color, item.font, item.bold))
+    }
+
+    private fun editTextDialog(item: TextItem, init: Dialogs.TextResult) {
+        val k = pxPerPt()
         Dialogs.editText(this, init, {
             beforeEdit()
             pages[cur].texts.remove(item)
             pv.selected = null
             onEdited(); pv.invalidate()
-        }) { r ->
+        }, { st -> pickTextColor { c -> editTextDialog(item, st.withColor(c)) } }) { r ->
             beforeEdit()
-            // undo snapshot holds copies; edit the live item
             item.text = r.text; item.sizePx = r.sizePt * k; item.color = r.color; item.font = r.font; item.bold = r.bold
             onEdited(); pv.invalidate()
         }
     }
 
+    /** Switch to the eyedropper; [then] gets the colour tapped on the page. */
+    private fun pickTextColor(then: (Int) -> Unit) {
+        textColorPick = then
+        setTool(PageView.Tool.PICK)
+        toast(R.string.tap_to_pick_text)
+    }
+
     override fun onColorPicked(color: Int) {
+        val t = textColorPick
+        if (t != null) {
+            textColorPick = null
+            setTool(PageView.Tool.TEXT)
+            t(color)
+            return
+        }
         pv.brushColor = color
         setTool(PageView.Tool.BRUSH)
     }

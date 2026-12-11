@@ -92,12 +92,18 @@ object Dialogs {
             .show()
     }
 
-    class TextResult(val text: String, val sizePt: Float, val color: Int, val font: String, val bold: Boolean)
+    class TextResult(val text: String, val sizePt: Float, val color: Int, val font: String, val bold: Boolean) {
+        fun withColor(c: Int) = TextResult(text, sizePt, c, font, bold)
+    }
 
     /** Add / edit text dialog. [onDelete] is shown only when editing. */
     fun editText(
-        act: Activity, initial: TextResult?, onDelete: (() -> Unit)?, onOk: (TextResult) -> Unit
+        act: Activity, initial: TextResult?, onDelete: (() -> Unit)?,
+        onPickFromPage: ((TextResult) -> Unit)? = null, onOk: (TextResult) -> Unit
     ) {
+        var dialog: androidx.appcompat.app.AlertDialog? = null
+        var pickAction: () -> Unit = {}
+        fun pickNow() = pickAction()
         var font = initial?.font ?: Prefs.defaultFont
         var color = initial?.color ?: Prefs.defaultTextColor
         val root = LinearLayout(act).apply {
@@ -136,9 +142,21 @@ object Dialogs {
         val colorView = swatch(act, color, 36f)
         row.addView(fontBtn)
         row.addView(colorView)
+        if (onPickFromPage != null) {
+            row.addView(MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
+                setIconResource(R.drawable.ic_colorize)
+                contentDescription = act.getString(R.string.pick_text_color_from_page)
+                tooltipText = act.getString(R.string.pick_text_color_from_page)
+                setOnClickListener { pickNow() }
+            })
+        }
         root.addView(row)
         val bold = MaterialCheckBox(act).apply { text = act.getString(R.string.bold); isChecked = initial?.bold ?: false }
         root.addView(bold)
+        pickAction = {
+            dialog?.dismiss()
+            onPickFromPage?.invoke(TextResult(et.text.toString(), slider.value, color, font, bold.isChecked))
+        }
 
         fontBtn.setOnClickListener {
             pickFont(act) { f ->
@@ -149,7 +167,7 @@ object Dialogs {
         et.typeface = FontUtil.typeface(font)
         et.setTextColor(if (color == Color.WHITE) Color.DKGRAY else color)
         colorView.setOnClickListener {
-            pickColor(act, color, null) { c ->
+            pickColor(act, color, if (onPickFromPage != null) ({ pickNow() }) else null) { c ->
                 color = c
                 (colorView.background as GradientDrawable).setColor(c)
                 et.setTextColor(if (c == Color.WHITE) Color.DKGRAY else c)
@@ -167,7 +185,7 @@ object Dialogs {
             }
             .setNegativeButton(R.string.cancel, null)
         if (onDelete != null) b.setNeutralButton(R.string.delete) { _, _ -> onDelete() }
-        b.show()
+        dialog = b.show()
         et.requestFocus()
     }
 

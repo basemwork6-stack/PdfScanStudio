@@ -73,10 +73,15 @@ tap_text "نص"; sleep 1
 adb shell input tap 400 700; sleep 2
 shot text_dialog
 adb shell input text "Hello"; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 1
 tap_text "موافق"; sleep 2
 shot text_added
 adb shell input swipe 420 700 600 1100 800; sleep 2
 shot text_moved
+tap_text "لون النص من الملف (قطّارة)"; sleep 1
+shot text_pick_mode
+adb shell input tap 320 650; sleep 2
+shot text_color
 tap_text "إزالة ذكية"; sleep 1
 adb shell input swipe 500 1300 700 1300 500; sleep 1
 shot ai_mask

@@ -77,6 +77,9 @@
     <string name="font_claude">Claude font (BSM Naskh)</string>
     <string name="pref_ui_claude_font">Claude font for the interface</string>
     <string name="pref_ui_claude_font_sum">Naskh font similar to the one you read in Claude</string>
+    <string name="pick_text_color_from_page">Text colour from the page (eyedropper)</string>
+    <string name="tap_to_pick_text">Tap any colour on the page to use it for the text</string>
+    <string name="select_text_first">Tap a text first to select it</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">View</string>
     <string name="tool_text">Text</string>

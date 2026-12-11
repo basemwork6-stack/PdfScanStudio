@@ -369,7 +369,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         return floatArrayOf(x / max(1, c), y / max(1, c))
     }
 
-    private fun slopPx() = 12 * density / max(0.01f, currentScale())
+    private fun slopPx() = 20 * density / max(0.01f, currentScale())
 
     private fun hitText(p: FloatArray): TextItem? =
         texts.lastOrNull { it.contains(p[0], p[1], slopPx()) }
@@ -419,12 +419,12 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             Tool.PAN, Tool.TEXT -> {
                 val t = dragItem
                 if (t != null) {
-                    if (!dragMoved && Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) < 8 * density) return
+                    if (!dragMoved && Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) < 4 * density) return
                     if (!dragMoved) listener?.beforeEdit()
                     dragMoved = true
                     t.x = p[0] - dragOffset[0]
                     t.y = p[1] - dragOffset[1]
-                    invalidate()
+                    postInvalidateOnAnimation()
                 } else if (tool == Tool.PAN && isZoomed()) {
                     panLast?.let { userMatrix.postTranslate(x - it[0], y - it[1]) }
                     panLast = floatArrayOf(x, y)
