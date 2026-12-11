@@ -95,7 +95,7 @@ tap_text "الوضع السريع"; sleep 8
 shot ai_done
 scroll_tools
 tap_text "نسخ نص"; sleep 1
-adb shell input swipe 60 700 1020 1400 900; sleep 3
+adb shell input swipe 200 700 950 1400 900; sleep 3
 shot copy_text
 tap_text "نسخ"; sleep 1
 tap_text "نص"; sleep 1
