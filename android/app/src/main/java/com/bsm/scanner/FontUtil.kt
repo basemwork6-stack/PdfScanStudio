@@ -9,12 +9,17 @@ import java.io.File
 /** Lists the fonts available on the device (system fonts + fonts the user imported). */
 object FontUtil {
     const val DEFAULT = "default"
+    /** Built-in naskh font similar to the one Claude shows (BSM Naskh, from Noto Naskh Arabic, OFL). */
+    const val CLAUDE = "claude"
+    private var app: Context? = null
+    fun init(ctx: Context) { app = ctx.applicationContext }
     private val cache = HashMap<String, Typeface>()
 
     data class FontEntry(val id: String, val name: String)
 
     fun list(ctx: Context): List<FontEntry> {
         val out = ArrayList<FontEntry>()
+        out += FontEntry(CLAUDE, ctx.getString(R.string.font_claude))
         out += FontEntry(DEFAULT, ctx.getString(R.string.font_default))
         out += FontEntry("sans-serif", "Sans Serif")
         out += FontEntry("serif", "Serif")
@@ -50,11 +55,19 @@ object FontUtil {
 
     fun displayName(ctx: Context, id: String): String = when {
         id == DEFAULT -> ctx.getString(R.string.font_default)
+        id == CLAUDE -> ctx.getString(R.string.font_claude)
         id.startsWith("/") -> File(id).nameWithoutExtension
         else -> id
     }
 
     fun typeface(id: String, bold: Boolean = false): Typeface {
+        if (id == CLAUDE) {
+            val c = app
+            val t = if (c != null) try {
+                androidx.core.content.res.ResourcesCompat.getFont(c, if (bold) R.font.bsm_naskh_bold else R.font.bsm_naskh_regular)
+            } catch (_: Throwable) { null } else null
+            return t ?: Typeface.SERIF
+        }
         val base = cache.getOrPut(id) {
             try {
                 when {

@@ -9,6 +9,7 @@ class BsmApp : Application() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
         Prefs.init(this)
+        FontUtil.init(this)
         AppCompatDelegate.setDefaultNightMode(
             when (Prefs.theme) {
                 "light" -> AppCompatDelegate.MODE_NIGHT_NO

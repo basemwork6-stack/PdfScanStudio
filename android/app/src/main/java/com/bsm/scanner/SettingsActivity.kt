@@ -77,6 +77,10 @@ class SettingsActivity : BaseActivity() {
                 )
                 true
             }
+            findPreference<Preference>("ui_claude_font")?.setOnPreferenceChangeListener { _, _ ->
+                view?.post { activity?.recreate() }
+                true
+            }
             findPreference<ListPreference>("ui_scale")?.setOnPreferenceChangeListener { _, _ ->
                 view?.post { activity?.recreate() }
                 true

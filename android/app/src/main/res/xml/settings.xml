@@ -79,6 +79,12 @@
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/pref_cat_text" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
+            app:key="ui_claude_font"
+            app:title="@string/pref_ui_claude_font"
+            app:summary="@string/pref_ui_claude_font_sum"
+            app:icon="@drawable/ic_format_bold"
+            app:defaultValue="true" />
         <Preference
             app:key="default_font"
             app:title="@string/pref_default_font"

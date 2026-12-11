@@ -6,6 +6,15 @@
         <item name="colorTertiary">@color/accent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
+    <!-- Whole interface in the Claude-style naskh font -->
+    <style name="Theme.Bsm.Naskh" parent="Theme.Bsm">
+        <item name="android:fontFamily">@font/bsm_naskh</item>
+        <item name="fontFamily">@font/bsm_naskh</item>
+        <item name="android:textViewStyle">@style/Bsm.NaskhText</item>
+    </style>
+    <style name="Bsm.NaskhText" parent="android:Widget.TextView">
+        <item name="android:fontFamily">@font/bsm_naskh</item>
+    </style>
     <style name="Bsm.ToolButton" parent="Widget.Material3.Button.IconButton">
         <item name="iconTint">?attr/colorOnSurfaceVariant</item>
     </style>

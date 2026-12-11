@@ -74,6 +74,9 @@
     <string name="save_one_pdf">One PDF file</string>
     <string name="save_separate_pdfs">Separate PDF files (one per page)</string>
     <string name="separate_pdfs_saved">%1$d PDF files saved to Downloads/BSM Scanner.</string>
+    <string name="font_claude">Claude font (BSM Naskh)</string>
+    <string name="pref_ui_claude_font">Claude font for the interface</string>
+    <string name="pref_ui_claude_font_sum">Naskh font similar to the one you read in Claude</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">View</string>
     <string name="tool_text">Text</string>

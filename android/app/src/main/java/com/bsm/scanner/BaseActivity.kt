@@ -25,7 +25,7 @@ open class BaseActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (Prefs.uiScale != appliedScale) recreate()
+        if (Prefs.uiScale != appliedScale || Prefs.uiClaudeFont != appliedFont) recreate()
     }
 
     protected fun setupToolbar(tb: MaterialToolbar, title: CharSequence? = null, back: Boolean = true) {
@@ -44,7 +44,11 @@ open class BaseActivity : AppCompatActivity() {
         return super.onOptionsItemSelected(item)
     }
 
+    private var appliedFont = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        appliedFont = Prefs.uiClaudeFont
+        if (appliedFont) setTheme(R.style.Theme_Bsm_Naskh)
         super.onCreate(savedInstanceState)
     }
 }

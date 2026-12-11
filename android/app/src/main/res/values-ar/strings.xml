@@ -73,6 +73,9 @@
     <string name="save_one_pdf">ملف PDF واحد</string>
     <string name="save_separate_pdfs">ملفات PDF منفصلة (ملف لكل صفحة)</string>
     <string name="separate_pdfs_saved">تم حفظ %1$d ملف PDF في التنزيلات/BSM Scanner.</string>
+    <string name="font_claude">خط كلاود (BSM Naskh)</string>
+    <string name="pref_ui_claude_font">خط كلاود للواجهة</string>
+    <string name="pref_ui_claude_font_sum">خط نسخ مشابه للخط الذي تقرأ به في Claude</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

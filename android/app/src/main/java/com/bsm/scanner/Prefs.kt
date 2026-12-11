@@ -32,7 +32,7 @@ object Prefs {
 
     // text tool
     var defaultFont: String
-        get() = sp.getString("default_font", FontUtil.DEFAULT) ?: FontUtil.DEFAULT
+        get() = sp.getString("default_font", FontUtil.CLAUDE) ?: FontUtil.CLAUDE
         set(v) = sp.edit().putString("default_font", v).apply()
     var defaultTextSize: Int
         get() = sp.getInt("default_text_size", 18)
@@ -40,6 +40,9 @@ object Prefs {
     var defaultTextColor: Int
         get() = sp.getInt("default_text_color", Color.BLACK)
         set(v) = sp.edit().putInt("default_text_color", v).apply()
+
+    /** Use the Claude-style naskh font for the whole interface. */
+    val uiClaudeFont: Boolean get() = sp.getBoolean("ui_claude_font", true)
 
     // AI
     val aiEnabled: Boolean get() = sp.getBoolean("ai_enabled", true)
