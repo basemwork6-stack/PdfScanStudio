@@ -65,9 +65,11 @@ class ScanTab(QWidget):
         form.addRow(self.fmt_lbl, self.fmt)
         self.feeder = QCheckBox(tr("مسح عدة صفحات من وحدة التغذية (ADF)"))
         self.native_ui = QCheckBox(tr("استخدام نافذة الماسح الأصلية (معاينة وقص)"))
+        self.continuous = QCheckBox(tr("مسح متتابع: يسألك عن الصفحة التالية ثم يحفظ كل الصفحات في ملف واحد"))
         self.auto_enh = QCheckBox(tr("تحسين المستند تلقائياً بعد المسح (تبييض الخلفية وتوضيح الكتابة)"))
         form.addRow(self.feeder)
         form.addRow(self.native_ui)
+        form.addRow(self.continuous)
         form.addRow(self.auto_enh)
         save_def = QPushButton(theme.icon("mdi6.content-save-cog-outline"), tr("حفظ كإعدادات افتراضية"))
         save_def.clicked.connect(self.save_defaults)
@@ -99,7 +101,7 @@ class ScanTab(QWidget):
             b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
             bottom.addWidget(b)
-        save_pdf = QPushButton(theme.icon("mdi6.file-pdf-box", color="white"), tr("حفظ PDF"))
+        save_pdf = QPushButton(theme.icon("mdi6.file-pdf-box", color="white"), tr("حفظ الكل كملف PDF واحد"))
         save_pdf.setObjectName("primary")
         save_pdf.clicked.connect(self.save_pdf)
         bottom.addWidget(save_pdf)
@@ -153,6 +155,7 @@ class ScanTab(QWidget):
         prof = settings.get("scan/profile")
         (self.rb_photo if prof == "photo" else self.rb_doc).setChecked(True)
         self.feeder.setChecked(settings.get("scan/feeder"))
+        self.continuous.setChecked(settings.get("scan/continuous"))
         self.native_ui.setChecked(settings.get("scan/native_ui"))
         self._profile_changed()
 
@@ -160,6 +163,7 @@ class ScanTab(QWidget):
         p = self.profile()
         settings.set("scan/profile", p)
         settings.set("scan/feeder", self.feeder.isChecked())
+        settings.set("scan/continuous", self.continuous.isChecked())
         settings.set("scan/native_ui", self.native_ui.isChecked())
         if self.devices.currentData():
             settings.set("scan/device", self.devices.currentData())
@@ -217,10 +221,7 @@ class ScanTab(QWidget):
         QApplication.restoreOverrideCursor()
         if not paths:
             return
-        if self.profile() == "photo":
-            self._save_photo(paths)
-            return
-        if self.auto_enh.isChecked():
+        if self.auto_enh.isChecked() and self.profile() == "document":
             opt = enhance.EnhanceOptions(scale=1, use_ai=False, denoise=1, sharpen=1, auto_contrast=False,
                                          document_mode=True, grayscale=self.mode.currentData() != "color")
             for p in paths:
@@ -230,6 +231,21 @@ class ScanTab(QWidget):
                     pass
         self.list.add_files(paths)
         self.status.emit(tr("تم مسح {n} صفحة", n=len(paths)))
+        if self.continuous.isChecked():
+            box = QMessageBox(self)
+            box.setWindowTitle(tr("المسح الضوئي"))
+            box.setText(tr("تم مسح {n} صفحة حتى الآن. ضع الصفحة التالية في الماسح.", n=self.list.count()))
+            nxt = box.addButton(tr("مسح الصفحة التالية"), QMessageBox.AcceptRole)
+            fin = box.addButton(tr("إنهاء وحفظ في ملف واحد"), QMessageBox.AcceptRole)
+            box.addButton(tr("إنهاء بدون حفظ"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is nxt:
+                self.do_scan()
+            elif box.clickedButton() is fin:
+                if self.profile() == "photo":
+                    self.save_images()
+                else:
+                    self.save_pdf()
 
     def _save_photo(self, paths):
         ext = "." + (self.fmt.currentData() or "jpg")
@@ -301,8 +317,12 @@ class ScanTab(QWidget):
         out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"))
         if not out:
             return
+        ext = "." + (self.fmt.currentData() or "jpg") if self.profile() == "photo" else None
         for i, p in enumerate(self.list.files(), 1):
-            shutil.copy(p, os.path.join(out, f"scan_{i:03d}{os.path.splitext(p)[1]}"))
+            if ext:
+                enhance.write_image(os.path.join(out, f"scan_{i:03d}{ext}"), enhance.read_image(p), quality=95)
+            else:
+                shutil.copy(p, os.path.join(out, f"scan_{i:03d}{os.path.splitext(p)[1]}"))
         QMessageBox.information(self, tr("تم"), tr("تم حفظ {n} صورة", n=self.list.count()))
 
     def to_editor(self):

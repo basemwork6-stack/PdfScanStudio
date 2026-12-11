@@ -2,8 +2,10 @@
 AI object removal, images/signatures, page tools, zoom, print."""
 from __future__ import annotations
 
+import copy
 import os
 import tempfile
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -11,7 +13,7 @@ import pymupdf as fitz  # PyMuPDF
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFontComboBox, QFormLayout, QGraphicsEllipseItem, QGraphicsPathItem,
                                QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
@@ -36,7 +38,60 @@ TOOLS = [
     ("picker", "قطارة الألوان", "mdi6.eyedropper"),
     ("ai_erase", "إزالة بالذكاء الاصطناعي", "mdi6.auto-fix"),
     ("image", "صورة / توقيع", "mdi6.image-plus"),
+    ("crop", "قص", "mdi6.crop"),
 ]
+
+
+@dataclass
+class TextObj:
+    """A text box that stays movable/editable until the file is saved (it is burned into the saved copy)."""
+    page: int
+    rect: tuple  # (x0, y0, x1, y1) in unrotated PDF coordinates
+    text: str
+    family: str
+    size: float
+    color: tuple
+    bold: bool
+
+
+class TextItem(QGraphicsPixmapItem):
+    def __init__(self, obj: TextObj, editor: "EditorTab", pixmap):
+        super().__init__(pixmap)
+        self.obj = obj
+        self.editor = editor
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsFocusable)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setZValue(50)
+        self.setToolTip(tr("اسحب لتحريك النص — انقر مرتين للتعديل — Delete للحذف"))
+
+    def paint(self, painter, option, widget=None):
+        super().paint(painter, option, widget)
+        if self.isSelected() or (option.state & QStyle.StateFlag.State_MouseOver):
+            painter.setPen(QPen(QColor("#1e88e5"), 1, Qt.DashLine))
+            painter.drawRect(self.boundingRect().adjusted(0, 0, -1, -1))
+
+    def hoverEnterEvent(self, e):
+        self.update()
+        super().hoverEnterEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        self.editor.text_moved(self)
+
+    def mouseDoubleClickEvent(self, e):
+        self.editor.edit_text_obj(self.obj)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            self.editor.delete_text_obj(self.obj)
+        else:
+            super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e):
+        m = QMenu()
+        m.addAction(theme.icon("mdi6.pencil-outline"), tr("تعديل النص"), lambda: self.editor.edit_text_obj(self.obj))
+        m.addAction(theme.icon("mdi6.delete-outline"), tr("حذف النص"), lambda: self.editor.delete_text_obj(self.obj))
+        m.exec(e.screenPos())
 
 
 def _swatch(color: QColor) -> QIcon:
@@ -165,6 +220,8 @@ class PageView(QGraphicsView):
         self._cursor_ring.setVisible(True)
 
     def mousePressEvent(self, e):
+        if self.tool in ("browse", "text", "picker") and isinstance(self.itemAt(e.position().toPoint()), TextItem):
+            return super().mousePressEvent(e)
         if self.tool == "browse" or self.page_item is None or e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         p = self.mapToScene(e.position().toPoint())
@@ -247,6 +304,7 @@ class EditorTab(QWidget):
         self.font_size = settings.get("editor/font_size")
         self.bold = False
         self.ai_strokes: list[tuple[list[tuple[float, float]], float]] = []  # zoom-1 pixel coords
+        self.text_objs: list[TextObj] = []
         self._last_pix = None
 
         self.view = PageView()
@@ -263,7 +321,8 @@ class EditorTab(QWidget):
         self.thumbs.setFlow(QListWidget.TopToBottom)
         self.thumbs.setWrapping(False)
         self.thumbs.setMovement(QListWidget.Static)
-        self.thumbs.setFixedWidth(155)
+        self.thumbs.setMinimumWidth(90)
+        self.thumbs.setMaximumWidth(420)
         self.thumbs.currentRowChanged.connect(self.go_to)
 
         tb = self._build_toolbar()
@@ -273,6 +332,7 @@ class EditorTab(QWidget):
         self.ai_bar.setVisible(False)
 
         splitter = QSplitter()
+        self.splitter = splitter
         splitter.addWidget(self.thumbs)
         splitter.addWidget(self.view)
         splitter.setStretchFactor(1, 1)
@@ -327,6 +387,8 @@ class EditorTab(QWidget):
         self._act(tb, "تكبير", "mdi6.magnify-plus-outline", lambda: self.set_zoom(self.zoom * 1.2), "Ctrl+=")
         self.zoom_lbl = QLabel(" 125% ")
         tb.addWidget(self.zoom_lbl)
+        self._act(tb, "إظهار/إخفاء الصفحات", "mdi6.page-layout-sidebar-right" if is_rtl() else "mdi6.page-layout-sidebar-left",
+                  lambda: self.thumbs.setVisible(not self.thumbs.isVisible()), "F4")
         self._act(tb, "ملاءمة العرض", "mdi6.arrow-expand-horizontal", self.fit_width, "Ctrl+1")
         self._act(tb, "الصفحة كاملة", "mdi6.fit-to-page-outline", self.fit_page, "Ctrl+0")
         tb.addSeparator()
@@ -474,6 +536,7 @@ class EditorTab(QWidget):
             "picker": "انقر على أي مكان في الملف لأخذ لونه كلون للتغطية.",
             "ai_erase": "لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».",
             "image": "ارسم مربعاً لوضع صورة أو توقيع فيه.",
+            "crop": "ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به.",
         }
         self.status.emit(tr(hints.get(key, "")))
 
@@ -497,7 +560,11 @@ class EditorTab(QWidget):
 
     def open_file(self, path):
         try:
-            doc = fitz.open(path)
+            # read into memory so the same file can be overwritten when saving
+            with open(path, "rb") as fh:
+                data = fh.read()
+            ext = os.path.splitext(path)[1].lower().lstrip(".").replace("jfif", "jpg") or "pdf"
+            doc = fitz.open(stream=data, filetype=ext)
             if doc.needs_pass:
                 pw, ok = QInputDialog.getText(self, tr("ملف محمي"), tr("أدخل كلمة المرور:"), QLineEdit.Password)
                 if not ok or not doc.authenticate(pw):
@@ -533,12 +600,13 @@ class EditorTab(QWidget):
         self.undo_stack.clear()
         self.redo_stack.clear()
         self.ai_strokes.clear()
+        self.text_objs.clear()
         self.page_no = 0
         self.refresh_thumbs()
         self.fit_width()
         window = self.window()
         if window:
-            window.setWindowTitle(f"{os.path.basename(path)} — {tr('برنامج PDF الشامل')}")
+            window.setWindowTitle(f"{os.path.basename(path)} — BSM Scanner")
 
     def maybe_save(self) -> bool:
         if self.doc is None or not self.dirty:
@@ -579,9 +647,10 @@ class EditorTab(QWidget):
             path += ext
         base = os.path.splitext(path)[0]
         try:
-            for page in self.doc:
+            src = self.burned_copy()
+            for page in src:
                 pix = page.get_pixmap(dpi=300, alpha=False)
-                out = path if len(self.doc) == 1 else f"{base}_{page.number + 1:03d}{ext}"
+                out = path if len(src) == 1 else f"{base}_{page.number + 1:03d}{ext}"
                 if ext == ".png":
                     pix.save(out)
                 else:
@@ -594,12 +663,12 @@ class EditorTab(QWidget):
             return False
 
     def _write(self, path) -> bool:
-        data = self.doc.tobytes(garbage=3, deflate=True)
         try:
-            self.doc.close()
+            burned = self.burned_copy()
+            data = burned.tobytes(garbage=3, deflate=True)
+            burned.close()
             with open(path, "wb") as f:
                 f.write(data)
-            self.doc = fitz.open("pdf", data)
             self.path = path
             self.source_image = None
             self.dirty = False
@@ -608,8 +677,6 @@ class EditorTab(QWidget):
             self.status.emit(tr("تم الحفظ:") + f" {path}")
             return True
         except Exception as e:
-            if self.doc is None or self.doc.is_closed:
-                self.doc = fitz.open("pdf", data)
             QMessageBox.critical(self, tr("خطأ"), tr("تعذر الحفظ:") + f"\n{e}")
             return False
 
@@ -617,7 +684,11 @@ class EditorTab(QWidget):
         if self.doc is None:
             QMessageBox.information(self, tr("طباعة"), tr("افتح ملفاً أولاً"))
             return
-        print_pdf(self, self.doc, os.path.basename(self.path or "document"))
+        doc = self.burned_copy()
+        try:
+            print_pdf(self, doc, os.path.basename(self.path or "document"))
+        finally:
+            doc.close()
 
     # ------------------------------------------------------------ rendering
     def _thumb(self, page):
@@ -649,6 +720,7 @@ class EditorTab(QWidget):
         img.setDevicePixelRatio(dpr)
         self.view.set_image(img)
         self.view.scene().setSceneRect(QRectF(0, 0, pix.width / dpr, pix.height / dpr))
+        self._draw_text_overlay()
         self._draw_ai_overlay()
         self.zoom_lbl.setText(f" {int(self.zoom * 100)}% ")
         self.zoom_slider.blockSignals(True)
@@ -719,10 +791,12 @@ class EditorTab(QWidget):
         return QColor(r, g, b)
 
     # ------------------------------------------------------------ editing
-    def _snapshot(self):
-        self.undo_stack.append(self.doc.tobytes())
+    def _snapshot(self, doc_changes=True):
+        """Remember the current state. Text-only changes don't copy the document (undo is LIFO, so the
+        document is unchanged when such an entry is restored)."""
+        self.undo_stack.append((self.doc.tobytes() if doc_changes else None, copy.deepcopy(self.text_objs)))
         self.redo_stack.clear()
-        if len(self.undo_stack) > 30:
+        if len(self.undo_stack) > 40:
             self.undo_stack.pop(0)
 
     def _changed(self, all_pages=False):
@@ -733,23 +807,99 @@ class EditorTab(QWidget):
             self.update_thumb(self.page_no)
         self.render()
 
-    def _restore(self, data):
-        self.doc.close()
-        self.doc = fitz.open("pdf", data)
-        self._changed(all_pages=True)
+    def _restore(self, entry):
+        data, texts = entry
+        if data is not None:
+            self.doc.close()
+            self.doc = fitz.open("pdf", data)
+        self.text_objs = texts
+        self._changed(all_pages=data is not None)
 
     def undo(self):
         if not self.doc or not self.undo_stack:
             self.status.emit(tr("لا يوجد ما يمكن التراجع عنه"))
             return
-        self.redo_stack.append(self.doc.tobytes())
-        self._restore(self.undo_stack.pop())
+        entry = self.undo_stack.pop()
+        self.redo_stack.append((self.doc.tobytes() if entry[0] is not None else None, copy.deepcopy(self.text_objs)))
+        self._restore(entry)
 
     def redo(self):
         if not self.doc or not self.redo_stack:
             return
-        self.undo_stack.append(self.doc.tobytes())
-        self._restore(self.redo_stack.pop())
+        entry = self.redo_stack.pop()
+        self.undo_stack.append((self.doc.tobytes() if entry[0] is not None else None, copy.deepcopy(self.text_objs)))
+        self._restore(entry)
+
+    # ------------------------------------------------------------ movable text boxes
+    def _draw_text_overlay(self):
+        if not self.doc:
+            return
+        page = self.doc[self.page_no]
+        for obj in self.text_objs:
+            if obj.page != self.page_no:
+                continue
+            r = fitz.Rect(obj.rect)
+            dpr = self.devicePixelRatioF()
+            pix, _ = pdf_ops.text_preview(r, obj.text, obj.size, obj.color, obj.bold, obj.family,
+                                          self.zoom * dpr, page.rect.height)
+            img = fitz_pixmap_to_qimage(pix)
+            img.setDevicePixelRatio(dpr)
+            item = TextItem(obj, self, QPixmap.fromImage(img))
+            item.setAcceptHoverEvents(True)
+            item.setPos(r.x0 * self.zoom, r.y0 * self.zoom)
+            self.view.scene().addItem(item)
+
+    def text_moved(self, item: TextItem):
+        obj = item.obj
+        x0, y0 = item.pos().x() / self.zoom, item.pos().y() / self.zoom
+        old = fitz.Rect(obj.rect)
+        if abs(x0 - old.x0) < 0.3 and abs(y0 - old.y0) < 0.3:
+            return
+        self._snapshot(doc_changes=False)
+        obj.rect = (x0, y0, x0 + old.width, y0 + old.height)
+        self.dirty = True
+        self.status.emit(tr("تم تحريك النص"))
+
+    def edit_text_obj(self, obj: TextObj):
+        dlg = TextDialog(self, obj.family, obj.size, QColor.fromRgbF(*obj.color), obj.bold)
+        dlg.edit.setPlainText(obj.text)
+        dlg.setWindowTitle(tr("تعديل النص"))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        text = dlg.edit.toPlainText().strip()
+        self._snapshot(doc_changes=False)
+        if not text:
+            self.text_objs.remove(obj)
+        else:
+            c = dlg.color
+            obj.text, obj.family, obj.size, obj.bold = text, dlg.font.currentFont().family(), dlg.size.value(), dlg.bold.isChecked()
+            obj.color = (c.redF(), c.greenF(), c.blueF())
+            self._fit_obj(obj)
+        self.dirty = True
+        self.render()
+
+    def delete_text_obj(self, obj: TextObj):
+        if obj in self.text_objs:
+            self._snapshot(doc_changes=False)
+            self.text_objs.remove(obj)
+            self.dirty = True
+            self.render()
+
+    def _fit_obj(self, obj: TextObj):
+        """Grow the box height to its content so the move handle matches the text."""
+        r = fitz.Rect(obj.rect)
+        _, (w, h) = pdf_ops.text_preview(r, obj.text, obj.size, obj.color, obj.bold, obj.family, 0.2,
+                                         self.doc[obj.page].rect.height)
+        obj.rect = (r.x0, r.y0, r.x0 + w, r.y0 + h)
+
+    def burned_copy(self) -> fitz.Document:
+        """A copy of the document with the movable text boxes written into the pages."""
+        out = fitz.open("pdf", self.doc.tobytes())
+        for obj in self.text_objs:
+            if 0 <= obj.page < len(out):
+                pdf_ops.insert_text(out[obj.page], fitz.Rect(obj.rect), obj.text, fontsize=obj.size,
+                                    color=obj.color, bold=obj.bold, family=obj.family)
+        return out
 
     def on_stroke_start(self, p: QPointF):
         if self.view.tool == "brush" and self.auto_color.isChecked():
@@ -795,6 +945,8 @@ class EditorTab(QWidget):
             self._changed()
         elif tool == "picker":
             self.on_click(r.center())
+        elif tool == "crop":
+            self.crop_to(rect)
         elif tool == "image":
             path, _ = QFileDialog.getOpenFileName(self, tr("اختر صورة أو توقيع"), "", tr(IMAGE_FILTER))
             if path:
@@ -836,14 +988,23 @@ class EditorTab(QWidget):
             else:
                 rect = fitz.Rect(x, y, min(page.rect.width - 5, x + width), y + height)
         _, used = pdf_ops.resolve_font(self.font_family, text, self.bold)
-        self._snapshot()
-        ok = pdf_ops.insert_text(page, rect, text, fontsize=self.font_size, color=self._rgb(),
-                                 bold=self.bold, family=self.font_family)
         if not used:
             self.status.emit(tr("الخط المختار لا يدعم كل الحروف، فاستُخدم خط بديل"))
-        if not ok:
-            QMessageBox.warning(self, tr("تنبيه"), tr("النص أكبر من المساحة المتاحة، جرّب مربعاً أكبر أو خطاً أصغر."))
-        self._changed()
+        if page.rotation:  # rotated pages: write directly into the page
+            self._snapshot()
+            ok = pdf_ops.insert_text(page, rect, text, fontsize=self.font_size, color=self._rgb(),
+                                     bold=self.bold, family=self.font_family)
+            if not ok:
+                QMessageBox.warning(self, tr("تنبيه"), tr("النص أكبر من المساحة المتاحة، جرّب مربعاً أكبر أو خطاً أصغر."))
+            self._changed()
+            return
+        self._snapshot(doc_changes=False)
+        obj = TextObj(self.page_no, tuple(rect), text, self.font_family, self.font_size, self._rgb(), self.bold)
+        self._fit_obj(obj)
+        self.text_objs.append(obj)
+        self.dirty = True
+        self.render()
+        self.status.emit(tr("يمكنك سحب النص لتحريكه، والنقر عليه مرتين لتعديله"))
 
     def on_path(self, pts):
         if not self.doc or not pts:
@@ -931,6 +1092,38 @@ class EditorTab(QWidget):
             return
         job, done = self.build_ai_job()
         run_with_progress(self, tr("جارٍ إزالة العنصر بالذكاء الاصطناعي..."), job, on_done=done)
+
+    # ------------------------------------------------------------ crop
+    def crop_to(self, rect: fitz.Rect):
+        page = self.doc[self.page_no]
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("قص"))
+        box.setText(tr("قص الصفحة إلى الجزء المحدد؟"))
+        this_btn = box.addButton(tr("هذه الصفحة"), QMessageBox.AcceptRole)
+        all_btn = box.addButton(tr("كل الصفحات"), QMessageBox.AcceptRole) if len(self.doc) > 1 else None
+        box.addButton(tr("إلغاء"), QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked not in (this_btn, all_btn) or clicked is None:
+            return
+        pages = range(len(self.doc)) if clicked is all_btn else [self.page_no]
+        self._snapshot()
+        for pno in pages:
+            pg = self.doc[pno]
+            # rect is relative to the visible (cropped) page; convert to mediabox coordinates
+            off = fitz.Point(pg.cropbox.x0, pg.cropbox.y0) - fitz.Point(pg.mediabox.x0, pg.mediabox.y0)
+            new = (fitz.Rect(rect) + (off.x, off.y, off.x, off.y)) & pg.mediabox
+            if new.is_empty or new.width < 5 or new.height < 5:
+                continue
+            pg.set_cropbox(new)
+            for obj in self.text_objs:  # keep movable texts where they were
+                if obj.page == pno:
+                    r = fitz.Rect(obj.rect)
+                    obj.rect = tuple(r - (rect.x0, rect.y0, rect.x0, rect.y0))
+        self._changed(all_pages=True)
+        self.fit_page()
+        self.set_tool("browse")
+        self.status.emit(tr("تم القص. يمكنك التراجع بـ Ctrl+Z"))
 
     # ------------------------------------------------------------ page tools
     def rotate_page(self):

@@ -1,4 +1,4 @@
-# PyInstaller spec — builds dist/PdfScanStudio/ (one-folder build: starts much faster than one-file)
+# PyInstaller spec — builds dist/BSMScanner/ (one-folder build: starts much faster than one-file)
 # usage:  pyinstaller build.spec
 import glob
 from PyInstaller.utils.hooks import collect_data_files
@@ -26,9 +26,9 @@ pyz = PYZ(a.pure, a.zipped_data)
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
-    name="PdfScanStudio",
+    name="BSMScanner",
     icon="assets/icon.ico",
     console=False,
     upx=False,
 )
-coll = COLLECT(exe, a.binaries, a.zipfiles, a.datas, strip=False, upx=False, name="PdfScanStudio")
+coll = COLLECT(exe, a.binaries, a.zipfiles, a.datas, strip=False, upx=False, name="BSMScanner")

@@ -5,7 +5,8 @@ import sys
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFontComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -17,13 +18,13 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "2.0"
+VERSION = "2.1"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
 
 def app_name() -> str:
-    return tr("برنامج PDF الشامل")
+    return "BSM Scanner"
 
 
 def developer() -> str:
@@ -145,6 +146,33 @@ class SettingsPage(QWidget):
         row.addWidget(self.scale_lbl)
         f1.addRow(tr("حجم الواجهة (تكبير/تصغير):"), row)
 
+        gf = QGroupBox(tr("الخطوط"))
+        ff = QFormLayout(gf)
+        self.ui_font = QFontComboBox()
+        if theme.font():
+            self.ui_font.setCurrentFont(QFont(theme.font()))
+        else:
+            self.ui_font.setCurrentFont(QApplication.font())
+        self.ui_font.currentFontChanged.connect(lambda f: win.set_ui_font(f.family()))
+        reset = QPushButton(theme.icon("mdi6.restore"), tr("الافتراضي"))
+        reset.clicked.connect(lambda: win.set_ui_font(""))
+        r1 = QHBoxLayout()
+        r1.addWidget(self.ui_font, 1)
+        r1.addWidget(reset)
+        ff.addRow(tr("خط واجهة البرنامج:"), r1)
+        self.write_font = QFontComboBox()
+        self.write_font.setCurrentFont(QFont(settings.get("editor/font_family")))
+        self.write_font.currentFontChanged.connect(self._write_font_changed)
+        self.write_size = QDoubleSpinBox()
+        self.write_size.setRange(4, 200)
+        self.write_size.setValue(settings.get("editor/font_size"))
+        self.write_size.valueChanged.connect(self._write_font_changed)
+        r2 = QHBoxLayout()
+        r2.addWidget(self.write_font, 1)
+        r2.addWidget(QLabel(tr("الحجم:")))
+        r2.addWidget(self.write_size)
+        ff.addRow(tr("خط الكتابة الافتراضي على الملفات:"), r2)
+
         g2 = QGroupBox(tr("ملفات PDF"))
         f2 = QVBoxLayout(g2)
         f2.addWidget(QLabel(tr("سجّل البرنامج كعارض PDF الافتراضي في ويندوز ليفتح الملفات بنقرة مزدوجة.")))
@@ -162,9 +190,17 @@ class SettingsPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 22, 28, 22)
         lay.addWidget(g1)
+        lay.addWidget(gf)
         lay.addWidget(g2)
         lay.addWidget(g3)
         lay.addStretch()
+
+    def _write_font_changed(self, *a):
+        family = self.write_font.currentFont().family()
+        settings.set("editor/font_family", family)
+        settings.set("editor/font_size", self.write_size.value())
+        self.win.editor.font_family = family
+        self.win.editor.font_size = self.write_size.value()
 
     def change_language(self):
         lang = self.lang.currentData()
@@ -209,16 +245,18 @@ class MainWindow(QMainWindow):
 
         # sidebar
         side = QFrame()
+        self.side = side
         side.setObjectName("sidebar")
         side.setFixedWidth(230)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
-        brand = QLabel("PDF Scan Studio")
+        brand = QLabel("BSM Scanner")
         brand.setObjectName("brand")
-        brand_sub = QLabel(app_name())
+        brand_sub = QLabel(tr("الماسح والمحرر الشامل لملفات PDF"))
         brand_sub.setObjectName("brandSub")
         sl.addWidget(brand)
         sl.addWidget(brand_sub)
+        self.brand, self.brand_sub = brand, brand_sub
         self.nav = QListWidget()
         self.nav.setObjectName("nav")
         self.nav.setIconSize(QSize(22, 22))
@@ -231,12 +269,19 @@ class MainWindow(QMainWindow):
         credit = QLabel(tr("برمجة: {name}", name=developer()) + f"\n{tr('الإصدار')} {VERSION}")
         credit.setObjectName("credit")
         sl.addWidget(credit)
+        self.credit = credit
 
         # header
         header = QFrame()
         header.setObjectName("header")
         hl = QHBoxLayout(header)
         hl.setContentsMargins(18, 8, 18, 8)
+        menu_btn = QToolButton()
+        menu_btn.setIcon(theme.icon("mdi6.menu"))
+        menu_btn.setIconSize(QSize(24, 24))
+        menu_btn.setToolTip(tr("تصغير/تكبير القائمة الجانبية"))
+        menu_btn.clicked.connect(self.toggle_sidebar)
+        hl.addWidget(menu_btn)
         self.title = QLabel()
         self.title.setObjectName("title")
         hl.addWidget(self.title)
@@ -283,7 +328,9 @@ class MainWindow(QMainWindow):
             a.triggered.connect(slot)
             self.addAction(a)
 
-        self.statusBar().showMessage(tr("جاهز"))
+        self.setAcceptDrops(True)
+        self.set_sidebar_compact(settings.get("sidebar_compact"))
+        self.statusBar().showMessage(tr("جاهز") + "   —   " + tr("يمكنك سحب الملفات وإفلاتها في أي مكان داخل البرنامج"))
         self.nav.setCurrentRow(0)
         if open_path:
             self.open_in_editor(open_path)
@@ -322,7 +369,66 @@ class MainWindow(QMainWindow):
         if self.editor.doc is not None:
             self.editor.print_doc()
 
+    # ---------------------------------------------------------- sidebar
+    def set_sidebar_compact(self, compact: bool):
+        settings.set("sidebar_compact", compact)
+        self.side.setFixedWidth(68 if compact else 230)
+        for w in (self.brand_sub, self.credit):
+            w.setVisible(not compact)
+        self.brand.setText("BSM" if compact else "BSM Scanner")
+        for i, (key, label, _) in enumerate(self.PAGES):
+            it = self.nav.item(i)
+            it.setText("" if compact else "  " + tr(label))
+            it.setToolTip(tr(label))
+        self._compact = compact
+
+    def toggle_sidebar(self):
+        self.set_sidebar_compact(not getattr(self, "_compact", False))
+
+    # ---------------------------------------------------------- drag & drop anywhere
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        from ..core.pdf_ops import IMAGE_EXTS
+        paths = []
+        for u in e.mimeData().urls():
+            p = u.toLocalFile()
+            if os.path.isdir(p):
+                paths += sorted(os.path.join(p, f) for f in os.listdir(p))
+            elif p:
+                paths.append(p)
+        paths = [p for p in paths if os.path.splitext(p)[1].lower() in IMAGE_EXTS | {".pdf"}]
+        if not paths:
+            self.statusBar().showMessage(tr("نوع الملف غير مدعوم"), 5000)
+            return
+        e.acceptProposedAction()
+        current = self.stack.currentWidget()
+        if current is self.enh:
+            self.enh.list.add_files(paths)
+        elif current is self.scan:
+            self.scan.list.add_files(paths)
+        elif len(paths) == 1:
+            self.open_in_editor(paths[0])
+        else:
+            self.merge.list.add_files(paths)
+            self.go("merge")
+            self.statusBar().showMessage(tr("أُضيفت {n} ملفات إلى قائمة الدمج", n=len(paths)), 6000)
+
     # ---------------------------------------------------------- appearance
+    def set_ui_font(self, family: str):
+        settings.set("ui_font", family)
+        theme.apply(QApplication.instance(), theme.theme(), theme.scale(), family)
+        f = QApplication.font()
+        if family:
+            f.setFamily(family)
+        QApplication.setFont(f)
+
     def set_theme(self, name):
         settings.set("theme", name)
         theme.apply(QApplication.instance(), name, theme.scale())
@@ -356,7 +462,7 @@ class MainWindow(QMainWindow):
         try:
             winintegration.make_default_pdf_app()
             QMessageBox.information(self, tr("عارض PDF الافتراضي"),
-                                    tr("فُتحت إعدادات ويندوز. اختر «PdfScanStudio» لنوع الملف ‎.pdf لإتمام التعيين."))
+                                    tr("فُتحت إعدادات ويندوز. اختر «BSM Scanner» لنوع الملف ‎.pdf لإتمام التعيين."))
         except Exception as e:
             QMessageBox.warning(self, tr("خطأ"), str(e))
 

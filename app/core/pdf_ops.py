@@ -110,9 +110,9 @@ def resolve_font(family: str | None, text: str, bold: bool = False) -> tuple[str
     return fallback, False if family else True
 
 
-def insert_text(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 14,
-                color=(0, 0, 0), bold: bool = False, align: str = "auto", family: str | None = None) -> bool:
-    """Insert (Arabic or Latin) text into a box with an installed font. Returns False if the text did not fit."""
+def insert_text_ex(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 14,
+                   color=(0, 0, 0), bold: bool = False, align: str = "auto", family: str | None = None):
+    """Insert (Arabic or Latin) text into a box with an installed font. Returns (fitted, final_rect)."""
     font_path, _ = resolve_font(family, text, bold)
     css, archive = "", None
     if font_path:
@@ -137,10 +137,32 @@ def insert_text(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 1
             spare = page.insert_htmlbox(rect, html_text, css=css, archive=archive)
             spare = spare[0] if isinstance(spare, tuple) else spare
         if spare >= 0:
-            return True
+            return True, rect
         rect.y1 = min(page.rect.y1, rect.y1 + max(40, rect.height))
         rect.x0 = max(page.rect.x0, rect.x0 - 20) if align == "right" else rect.x0
-    return False
+    return False, rect
+
+
+def insert_text(page, rect, text, fontsize=14, color=(0, 0, 0), bold=False, align="auto", family=None) -> bool:
+    return insert_text_ex(page, rect, text, fontsize, color, bold, align, family)[0]
+
+
+def text_preview(rect: fitz.Rect, text: str, fontsize: float, color, bold: bool, family: str | None,
+                 zoom: float, page_height: float = 2000):
+    """Render a text box on a transparent background. Returns (pixmap, final_rect_size (w, h))."""
+    tmp = fitz.open()
+    page = tmp.new_page(width=max(rect.width, 10), height=max(page_height, rect.height + 10))
+    ok, final = insert_text_ex(page, fitz.Rect(0, 0, rect.width, rect.height), text, fontsize, color, bold,
+                               family=family)
+    # trim to the area that actually contains text
+    bbox = fitz.Rect()
+    for b in page.get_text("blocks"):
+        bbox |= fitz.Rect(b[:4])
+    h = max(final.height if bbox.is_empty else min(final.height, bbox.y1 + 4), fontsize)
+    clip = fitz.Rect(0, 0, rect.width, h)
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=True)
+    tmp.close()
+    return pix, (rect.width, h)
 
 
 def brush_stroke(page: fitz.Page, points: list[tuple[float, float]], color=(1, 1, 1), width: float = 20.0):

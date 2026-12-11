@@ -1,15 +1,17 @@
-"""Persistent user settings (Windows registry: HKCU\\Software\\PdfScanStudio\\PdfScanStudio)."""
+"""Persistent user settings (Windows registry: HKCU\\Software\\BSMScanner\\BSMScanner)."""
 from __future__ import annotations
 
 from PySide6.QtCore import QSettings
 
-ORG = "PdfScanStudio"
-APP = "PdfScanStudio"
+ORG = "BSMScanner"
+APP = "BSMScanner"
 
 DEFAULTS = {
     "language": "ar",           # ar | en  (the installer writes this value)
     "theme": "light",           # light | dark
     "ui_scale": 100,            # percent
+    "ui_font": "",              # interface font family ("" = Windows default)
+    "sidebar_compact": False,
     "recent_files": [],
     # scanning defaults
     "scan/profile": "document",  # document | photo
@@ -21,6 +23,7 @@ DEFAULTS = {
     "scan/photo_format": "jpg",
     "scan/device": "",
     "scan/feeder": False,
+    "scan/continuous": False,
     "scan/native_ui": False,
     # editor defaults
     "editor/font_family": "Tahoma",
@@ -66,3 +69,16 @@ def add_recent(path: str, limit: int = 12) -> None:
     items = [p for p in get("recent_files") if p != path]
     items.insert(0, path)
     set("recent_files", items[:limit])
+
+
+def migrate_from_old() -> None:
+    """Copy settings saved by the previous name (PdfScanStudio) once."""
+    new = _qs()
+    if new.value("migrated_v21", False) in (True, "true"):
+        return
+    old = QSettings("PdfScanStudio", "PdfScanStudio")
+    for key in old.allKeys():
+        if key != "language" and not new.contains(key):
+            new.setValue(key, old.value(key))
+    new.setValue("migrated_v21", True)
+    new.sync()

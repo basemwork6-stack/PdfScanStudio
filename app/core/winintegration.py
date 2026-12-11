@@ -5,8 +5,8 @@ import os
 import subprocess
 import sys
 
-PROGID = "PdfScanStudio.Document"
-APP_REG_NAME = "PdfScanStudio"
+PROGID = "BSMScanner.Document"
+APP_REG_NAME = "BSMScanner"
 
 
 def exe_path() -> str:
@@ -32,7 +32,7 @@ def register_pdf_handler() -> None:
     setv(base + r"\shell\open\command", "", cmd)
     setv(r"Software\Classes\.pdf\OpenWithProgids", PROGID, "")
     caps = rf"Software\{APP_REG_NAME}\Capabilities"
-    setv(caps, "ApplicationName", "PdfScanStudio")
+    setv(caps, "ApplicationName", "BSMScanner")
     setv(caps, "ApplicationDescription", "PDF editor, scanner and printer")
     setv(caps + r"\FileAssociations", ".pdf", PROGID)
     setv(r"Software\RegisteredApplications", APP_REG_NAME, caps)

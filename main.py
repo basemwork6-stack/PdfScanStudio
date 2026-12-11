@@ -1,4 +1,4 @@
-"""PDF Scan Studio — برنامج PDF الشامل. Entry point."""
+"""BSM Scanner — برنامج PDF الشامل. Entry point."""
 import os
 import sys
 
@@ -7,7 +7,7 @@ def main():
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PdfScanStudio.App")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BSMScanner.App")
         except Exception:
             pass
     from PySide6.QtCore import Qt
@@ -16,11 +16,15 @@ def main():
     from PySide6.QtGui import QPixmap
 
     app = QApplication(sys.argv)
-    app.setOrganizationName("PdfScanStudio")
-    app.setApplicationName("PdfScanStudio")
+    app.setOrganizationName("BSMScanner")
+    app.setApplicationName("BSMScanner")
 
     from app.core import i18n, settings
     from app.core.paths import resource
+    try:
+        settings.migrate_from_old()
+    except Exception:
+        pass
     # "--lang en" (used by the installer's first launch) overrides the saved language
     if "--lang" in sys.argv:
         i = sys.argv.index("--lang")
@@ -40,7 +44,7 @@ def main():
         app.processEvents()
 
     from app.gui import theme
-    theme.apply(app, settings.get("theme"), settings.get("ui_scale"))
+    theme.apply(app, settings.get("theme"), settings.get("ui_scale"), settings.get("ui_font"))
     from app.gui.main_window import MainWindow
 
     # a file passed on the command line (double-click / "Open with") opens directly in the editor

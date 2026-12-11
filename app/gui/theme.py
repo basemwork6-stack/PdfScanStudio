@@ -13,7 +13,7 @@ PALETTES = {
                  hover="#263040", canvas="#0f1318", input="#262c36"),
 }
 
-_current = {"theme": "light", "scale": 100}
+_current = {"theme": "light", "scale": 100, "font": ""}
 
 
 def colors() -> dict:
@@ -34,8 +34,9 @@ def stylesheet() -> str:
     fs = round(10 * s, 1)
     from ..core.i18n import is_rtl
     side = "right" if is_rtl() else "left"
+    family = f'font-family: "{_current["font"]}";' if _current["font"] else ""
     return f"""
-    QWidget {{ font-size: {fs}pt; color: {c['text']}; }}
+    QWidget {{ font-size: {fs}pt; color: {c['text']}; {family} }}
     QMainWindow, QStackedWidget, QDialog {{ background: {c['bg']}; }}
     QWidget#page {{ background: {c['bg']}; }}
     QFrame#sidebar {{ background: {c['side']}; border: none; }}
@@ -79,7 +80,9 @@ def stylesheet() -> str:
     """
 
 
-def apply(app: QApplication, theme: str, scale: int) -> None:
+def apply(app: QApplication, theme: str, scale: int, font: str | None = None) -> None:
+    if font is not None:
+        _current["font"] = font
     _current["theme"] = theme if theme in PALETTES else "light"
     _current["scale"] = max(70, min(200, int(scale)))
     c = colors()
@@ -104,3 +107,7 @@ def scale() -> int:
 
 def theme() -> str:
     return _current["theme"]
+
+
+def font() -> str:
+    return _current["font"]
