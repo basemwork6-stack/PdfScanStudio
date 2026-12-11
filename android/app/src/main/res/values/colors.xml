@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#1E4FD8</color>
+    <color name="brand_dark">#0B2E8A</color>
+    <color name="accent">#00A6A6</color>
+    <color name="launcher_bg">#1E4FD8</color>
+    <color name="canvas_bg">#E7EAF0</color>
+    <color name="card_tint_1">#E8EEFF</color>
+    <color name="card_tint_2">#E3F7F5</color>
+    <color name="card_tint_3">#FFF1E6</color>
+    <color name="card_tint_4">#F3E8FF</color>
+    <color name="card_tint_5">#FFE8EE</color>
+    <color name="card_tint_6">#EAF6E4</color>
+</resources>

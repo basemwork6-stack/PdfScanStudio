@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tagline">محرر PDF • ماسح ضوئي • أدوات ذكاء اصطناعي</string>
+    <string name="developed_by">برمجة وتطوير: باسم الحمادي</string>
+    <string name="about">حول البرنامج</string>
+    <string name="about_text">BSM scanner %1$s\n\nعرض وتعديل ومسح ودمج وتحسين ملفات PDF.\n\nالمبرمج: باسم الحمادي</string>
+    <string name="settings">الإعدادات</string>
+    <string name="act_open">فتح ملف PDF</string>
+    <string name="act_open_sub">عرض، كتابة، تغطية، قص</string>
+    <string name="act_scan_doc">مسح كمستند</string>
+    <string name="act_scan_doc_sub">كل الصفحات في ملف PDF واحد</string>
+    <string name="act_scan_img">مسح كصورة</string>
+    <string name="act_scan_img_sub">حفظ الصفحات كصور</string>
+    <string name="act_merge">تجميع الصور إلى PDF</string>
+    <string name="act_merge_sub">دمج الصور وملفات PDF</string>
+    <string name="act_enhance">توضيح وتحسين الجودة</string>
+    <string name="act_enhance_sub">دقة عالية ونص أوضح</string>
+    <string name="act_print">طباعة</string>
+    <string name="act_print_sub">أي طابعة متصلة</string>
+    <string name="scan">مسح ضوئي</string>
+    <string name="recent_files">الملفات الأخيرة</string>
+    <string name="no_recent">لا توجد ملفات حديثة بعد</string>
+    <string name="clear">مسح القائمة</string>
+    <string name="drop_hint">اسحب وأفلت ملفات PDF أو الصور هنا (في وضع تقسيم الشاشة)، أو شاركها إلى BSM scanner</string>
+    <string name="remove_from_recent">إزالة من الملفات الأخيرة؟</string>
+    <string name="remove">إزالة</string>
+    <string name="cancel">إلغاء</string>
+    <string name="ok">موافق</string>
+    <string name="open">فتح</string>
+    <string name="close">إغلاق</string>
+    <string name="share">مشاركة</string>
+    <string name="save">حفظ</string>
+    <string name="save_as">حفظ باسم…</string>
+    <string name="saved">تم الحفظ</string>
+    <string name="saving">جارٍ الحفظ…</string>
+    <string name="print">طباعة</string>
+    <string name="error">خطأ</string>
+    <string name="delete">حذف</string>
+    <string name="apply">تطبيق</string>
+    <string name="reset">إعادة</string>
+    <string name="undo">تراجع</string>
+    <string name="rotate">تدوير</string>
+    <string name="rotate_left">تدوير لليسار</string>
+    <string name="discard">تجاهل</string>
+    <string name="download">تنزيل</string>
+    <string name="preview">معاينة</string>
+    <string name="scan_as">نوع المسح</string>
+    <string name="scan_as_document">مستند (ملف PDF واحد)</string>
+    <string name="scan_as_images">صور (JPEG)</string>
+    <string name="scan_saved_pdf">تم حفظ المسح في التنزيلات/BSM Scanner (%1$d صفحة في ملف واحد).</string>
+    <string name="scan_saved_images">تم حفظ %1$d صورة في الصور/BSM Scanner.</string>
+    <string name="make_pdf">تحويل إلى PDF</string>
+    <string name="scanner_unavailable">الماسح الذكي غير متوفر على هذا الجهاز، سيتم استخدام الكاميرا.</string>
+    <string name="saved_in_downloads">تم الحفظ في التنزيلات/BSM Scanner/%1$s</string>
+    <string name="page_of">%1$d / %2$d</string>
+    <string name="tool_view">عرض</string>
+    <string name="tool_text">نص</string>
+    <string name="tool_brush">تغطية</string>
+    <string name="tool_eraser">ممحاة</string>
+    <string name="tool_ai">إزالة ذكية</string>
+    <string name="tool_crop">قص</string>
+    <string name="tool_pages">الصفحات</string>
+    <string name="text_tool_hint">اضغط على الصفحة لإضافة نص. اسحب النص لتحريكه، واضغط عليه لتعديله.</string>
+    <string name="eraser_hint">تمسح التغطية والتعديلات</string>
+    <string name="brush_size">حجم الفرشاة</string>
+    <string name="choose_color">اختر اللون</string>
+    <string name="color_hex">رمز اللون (#RRGGBB)</string>
+    <string name="pick_from_page">اختيار من الملف</string>
+    <string name="tap_to_pick">اضغط على أي مكان في الصفحة لأخذ لونه</string>
+    <string name="rect_mode">وضع المستطيل</string>
+    <string name="rect_mode_on">وضع المستطيل: اسحب لرسم مربع</string>
+    <string name="free_mode_on">وضع الفرشاة الحرة</string>
+    <string name="clear_mask">مسح التحديد</string>
+    <string name="paint_mask_first">لوّن فوق الشيء المراد إزالته أولاً</string>
+    <string name="removing">جارٍ الإزالة بالذكاء الاصطناعي…</string>
+    <string name="add_text">إضافة نص</string>
+    <string name="edit_text">تعديل النص</string>
+    <string name="text_hint">النص</string>
+    <string name="font_size_value">الحجم: %1$d نقطة</string>
+    <string name="bold">عريض</string>
+    <string name="choose_font">اختر الخط</string>
+    <string name="font_default">الافتراضي</string>
+    <string name="unsaved_title">تغييرات غير محفوظة</string>
+    <string name="unsaved_msg">هل تريد حفظ التغييرات قبل الإغلاق؟</string>
+    <string name="nothing_to_undo">لا يوجد ما يمكن التراجع عنه</string>
+    <string name="rotate_page">تدوير الصفحة</string>
+    <string name="delete_page">حذف الصفحة</string>
+    <string name="delete_page_q">حذف الصفحة %1$d؟</string>
+    <string name="cannot_delete_last">يجب أن يحتوي المستند على صفحة واحدة على الأقل</string>
+    <string name="move_page_prev">نقل الصفحة للخلف</string>
+    <string name="move_page_next">نقل الصفحة للأمام</string>
+    <string name="enhance_document">تحسين الجودة…</string>
+    <string name="cannot_open">تعذّر فتح هذا الملف.</string>
+    <string name="empty_pdf">ملف PDF لا يحتوي على صفحات</string>
+    <string name="pdf_protected">هذا الملف محمي بكلمة مرور ولا يمكن فتحه.</string>
+    <string name="ai_model_title">الإزالة بالذكاء الاصطناعي</string>
+    <string name="ai_model_msg">للحصول على أفضل نتيجة، نزّل نموذج الذكاء الاصطناعي مرة واحدة (حوالي 200 ميجابايت، يُفضّل عبر Wi‑Fi). بدونه يُستخدم الملء السريع.</string>
+    <string name="quick_mode">الوضع السريع</string>
+    <string name="downloading_model">جارٍ تنزيل نموذج الذكاء الاصطناعي…</string>
+    <string name="download_failed">فشل التنزيل.</string>
+    <string name="model_ready">نموذج الذكاء الاصطناعي جاهز</string>
+    <string name="merge_empty">أضف صوراً أو ملفات PDF ثم اضغط إنشاء PDF. اسحب ≡ لإعادة الترتيب.</string>
+    <string name="add_images">إضافة صور</string>
+    <string name="add_pdf">إضافة ملفات</string>
+    <string name="page_size">حجم الصفحة</string>
+    <string name="size_fit">حسب الصورة</string>
+    <string name="margins">هوامش بيضاء</string>
+    <string name="create_pdf">إنشاء PDF</string>
+    <string name="creating_pdf">جارٍ إنشاء PDF…</string>
+    <string name="reorder">إعادة الترتيب</string>
+    <string name="item_n">#%1$d</string>
+    <string name="type_pdf">PDF</string>
+    <string name="type_image">صورة</string>
+    <string name="crop_image">قص الصورة</string>
+    <string name="choose_file">اختر ملف PDF أو صورة</string>
+    <string name="hold_to_compare">اضغط مطولاً لرؤية الأصل</string>
+    <string name="resolution">الدقة</string>
+    <string name="sharpness">الحدة</string>
+    <string name="off">إيقاف</string>
+    <string name="light">خفيفة</string>
+    <string name="strong">قوية</string>
+    <string name="auto_contrast">تباين تلقائي</string>
+    <string name="document_mode">وضع المستندات (ورق أبيض وإزالة الظلال)</string>
+    <string name="grayscale">تدرج رمادي</string>
+    <string name="black_white">أبيض وأسود</string>
+    <string name="enhance_save">تحسين وحفظ</string>
+    <string name="enhancing">جارٍ التحسين…</string>
+    <string name="enhanced_pdf_saved">تم حفظ ملف PDF المحسّن في التنزيلات/BSM Scanner.</string>
+    <string name="enhanced_img_saved">تم حفظ الصورة المحسّنة في الصور/BSM Scanner.</string>
+    <string name="pref_cat_general">عام</string>
+    <string name="pref_language">اللغة</string>
+    <string name="pref_theme">المظهر</string>
+    <string name="pref_ui_scale">حجم الواجهة (تكبير/تصغير)</string>
+    <string name="pref_default_pdf">عارض PDF الافتراضي</string>
+    <string name="pref_default_pdf_sum">فتح كل ملفات PDF ببرنامج BSM scanner</string>
+    <string name="default_pdf_help">يسمح أندرويد باختيار التطبيق الافتراضي بنفسك:\n\n1. افتح أي ملف PDF (من الملفات أو واتساب).\n2. اختر BSM scanner.\n3. اضغط \"دائماً\".\n\nإذا كان تطبيق آخر هو الافتراضي، افتح معلومات ذلك التطبيق ← الفتح بشكل افتراضي ← محو الإعدادات الافتراضية ثم كرر الخطوات.</string>
+    <string name="open_settings">فتح الإعدادات</string>
+    <string name="pref_cat_scan">المسح الضوئي</string>
+    <string name="pref_scan_default">نوع المسح الافتراضي (زر المسح)</string>
+    <string name="pref_scan_mode">ميزات الماسح</string>
+    <string name="pref_scan_pages">عدد الصفحات في كل مسح</string>
+    <string name="pref_scan_gallery">السماح بالاستيراد من المعرض</string>
+    <string name="pref_scan_open">فتح ملف PDF بعد المسح</string>
+    <string name="pref_quality">جودة الصور داخل PDF</string>
+    <string name="pref_cat_text">النص والخطوط</string>
+    <string name="pref_default_font">الخط الافتراضي</string>
+    <string name="pref_import_font">استيراد خط</string>
+    <string name="pref_import_font_sum">إضافة ملف خط ttf أو otf</string>
+    <string name="pref_default_size">حجم النص الافتراضي (نقطة)</string>
+    <string name="font_imported">تمت إضافة الخط: %1$s</string>
+    <string name="font_import_failed">هذا الملف ليس خطاً صالحاً</string>
+    <string name="pref_cat_ai">الذكاء الاصطناعي</string>
+    <string name="pref_ai">استخدام نموذج الذكاء الاصطناعي للإزالة</string>
+    <string name="pref_ai_sum">نموذج LaMa يعمل على الجهاز</string>
+    <string name="pref_ai_model">نموذج الذكاء الاصطناعي</string>
+    <string name="model_installed">مثبت (%1$d ميجابايت). اضغط للحذف.</string>
+    <string name="model_not_installed">غير منزّل. اضغط للتنزيل (~200 ميجابايت).</string>
+    <string name="delete_model_q">حذف نموذج الذكاء الاصطناعي؟ سيُستخدم الوضع السريع.</string>
+    <string-array name="language_names">
+        <item>لغة الجهاز</item>
+        <item>العربية</item>
+        <item>English</item>
+    </string-array>
+    <string-array name="theme_names">
+        <item>حسب الجهاز</item>
+        <item>فاتح</item>
+        <item>داكن</item>
+    </string-array>
+    <string-array name="ui_scale_names">
+        <item>صغير (85%)</item>
+        <item>عادي (100%)</item>
+        <item>كبير (115%)</item>
+        <item>كبير جداً (130%)</item>
+    </string-array>
+    <string-array name="scan_default_names">
+        <item>مستند (PDF)</item>
+        <item>صورة</item>
+        <item>السؤال في كل مرة</item>
+    </string-array>
+    <string-array name="scan_mode_names">
+        <item>كاملة (فلاتر، قص، تنظيف بالذكاء الاصطناعي)</item>
+        <item>فلاتر وقص</item>
+        <item>أساسية</item>
+    </string-array>
+    <string-array name="page_limit_names">
+        <item>غير محدود</item>
+        <item>1</item>
+        <item>5</item>
+        <item>10</item>
+        <item>20</item>
+    </string-array>
+    <string-array name="quality_names">
+        <item>أعلى جودة (98)</item>
+        <item>عالية (92)</item>
+        <item>متوسطة (80)</item>
+        <item>حجم صغير (65)</item>
+    </string-array>
+</resources>

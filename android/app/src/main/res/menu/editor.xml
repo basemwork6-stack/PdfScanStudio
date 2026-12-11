@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item android:id="@+id/m_save" android:icon="@drawable/ic_save" android:title="@string/save" app:showAsAction="always" />
+    <item android:id="@+id/m_share" android:icon="@drawable/ic_share" android:title="@string/share" app:showAsAction="ifRoom" />
+    <item android:id="@+id/m_save_as" android:title="@string/save_as" />
+    <item android:id="@+id/m_print" android:title="@string/print" />
+    <item android:id="@+id/m_rotate" android:title="@string/rotate_page" />
+    <item android:id="@+id/m_move_prev" android:title="@string/move_page_prev" />
+    <item android:id="@+id/m_move_next" android:title="@string/move_page_next" />
+    <item android:id="@+id/m_delete_page" android:title="@string/delete_page" />
+    <item android:id="@+id/m_enhance" android:title="@string/enhance_document" />
+</menu>

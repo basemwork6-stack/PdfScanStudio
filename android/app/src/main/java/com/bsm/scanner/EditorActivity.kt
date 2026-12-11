@@ -1,0 +1,705 @@
+package com.bsm.scanner
+
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.LruCache
+import android.view.Gravity
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.slider.Slider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class EditorActivity : BaseActivity(), PageView.Listener {
+
+    companion object {
+        const val EXTRA_URI = "uri"
+    }
+
+    private lateinit var pv: PageView
+    private lateinit var loading: CircularProgressIndicator
+    private lateinit var pageLabel: TextView
+    private lateinit var optionsBar: LinearLayout
+    private lateinit var thumbs: RecyclerView
+    private lateinit var toolsRow: LinearLayout
+    private val toolButtons = HashMap<PageView.Tool, MaterialButton>()
+
+    private var src: PdfSource? = null
+    private var srcUri: Uri? = null
+    private var docName = "document.pdf"
+    private val pages = ArrayList<PageState>()
+    private var cur = -1
+    private var dirty = false
+    private var overlayDirty = false
+    private val undo = ArrayDeque<Pair<Bitmap?, List<TextItem>>>()
+    private val thumbCache = LruCache<Int, Bitmap>(60)
+    private var pendingExport: File? = null
+
+    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        val f = pendingExport
+        if (uri != null && f != null) {
+            try {
+                contentResolver.openOutputStream(uri, "wt")!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+                srcUri = uri
+                docName = FileUtil.displayName(this, uri)
+                supportActionBar?.title = docName
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (_: Exception) {}
+                Prefs.addRecent(uri.toString())
+                dirty = false
+                toast(R.string.saved)
+                afterSave?.invoke(); afterSave = null
+            } catch (e: Exception) {
+                error(e)
+            }
+        }
+    }
+    private var afterSave: (() -> Unit)? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_editor)
+        val tb = findViewById<MaterialToolbar>(R.id.toolbar)
+        setupToolbar(tb, "")
+        pv = findViewById(R.id.pageView)
+        pv.listener = this
+        loading = findViewById(R.id.loading)
+        pageLabel = findViewById(R.id.pageLabel)
+        optionsBar = findViewById(R.id.optionsBar)
+        thumbs = findViewById(R.id.thumbs)
+        toolsRow = findViewById(R.id.toolsRow)
+        findViewById<View>(R.id.prevPage).setOnClickListener { go(cur - 1) }
+        findViewById<View>(R.id.nextPage).setOnClickListener { go(cur + 1) }
+        pv.brushColor = Color.WHITE
+        buildTools()
+        thumbs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        thumbs.adapter = ThumbAdapter()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (pv.tool == PageView.Tool.CROP) { setTool(PageView.Tool.PAN); return }
+                if (!dirty) { finish(); return }
+                MaterialAlertDialogBuilder(this@EditorActivity)
+                    .setTitle(R.string.unsaved_title)
+                    .setMessage(R.string.unsaved_msg)
+                    .setPositiveButton(R.string.save) { _, _ -> afterSave = { finish() }; save(false) }
+                    .setNegativeButton(R.string.discard) { _, _ -> finish() }
+                    .setNeutralButton(R.string.cancel, null)
+                    .show()
+            }
+        })
+
+        val uri: Uri? = intent.data ?: if (Build.VERSION.SDK_INT >= 33)
+            intent.getParcelableExtra(EXTRA_URI, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_URI)
+        if (uri == null) { finish(); return }
+        open(uri)
+    }
+
+    private fun toast(res: Int) = Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+
+    private fun error(e: Throwable) {
+        Dialogs.message(this, R.string.error, (e.message ?: e.javaClass.simpleName))
+    }
+
+    // ---------------------------------------------------------------- loading
+    private fun open(uri: Uri) {
+        srcUri = uri
+        docName = FileUtil.displayName(this, uri)
+        supportActionBar?.title = docName
+        loading.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    val f = FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
+                    val s = PdfSource(f)
+                    val sizes = (0 until s.pageCount).map { s.size(it) }
+                    Pair(s, sizes)
+                }
+                src = res.first
+                res.second.forEachIndexed { i, sz -> pages += PageState(i, sz.first, sz.second) }
+                if (uri.scheme == "content") {
+                    try {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    } catch (_: Exception) {}
+                    Prefs.addRecent(uri.toString())
+                }
+                thumbs.adapter?.notifyDataSetChanged()
+                if (pages.isEmpty()) throw RuntimeException(getString(R.string.empty_pdf))
+                showPage(0)
+            } catch (e: SecurityException) {
+                loading.visibility = View.GONE
+                MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
+                    .setMessage(R.string.pdf_protected).setPositiveButton(R.string.ok) { _, _ -> finish() }.show()
+            } catch (e: Throwable) {
+                loading.visibility = View.GONE
+                MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
+                    .setMessage(getString(R.string.cannot_open) + "\n" + (e.message ?: ""))
+                    .setPositiveButton(R.string.ok) { _, _ -> finish() }.show()
+            }
+        }
+    }
+
+    private fun go(i: Int) {
+        if (i < 0 || i >= pages.size || i == cur) return
+        showPage(i)
+    }
+
+    private fun saveOverlay() {
+        if (cur < 0 || cur >= pages.size || !overlayDirty) return
+        val ps = pages[cur]
+        val ov = pv.overlay
+        if (ov != null) {
+            val f = File(cacheDir, "ov_${ps.origIndex}.png")
+            FileUtil.saveBitmap(ov, f, png = true)
+            ps.overlayFile = f
+        }
+        overlayDirty = false
+    }
+
+    private fun showPage(i: Int) {
+        saveOverlay()
+        cur = i
+        undo.clear()
+        val ps = pages[i]
+        updateLabel()
+        loading.visibility = View.VISIBLE
+        val s = src ?: return
+        lifecycleScope.launch {
+            val (bmp, ov) = withContext(Dispatchers.IO) {
+                val b = s.render(ps.origIndex, PdfOps.RENDER_SIDE)
+                val o = ps.overlayFile?.let { f ->
+                    BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inMutable = true })
+                }
+                Pair(b, o)
+            }
+            if (cur != i) { bmp.recycle(); return@launch }
+            ps.bmpW = bmp.width; ps.bmpH = bmp.height
+            val old = pv.base
+            val crop = ps.crop?.let { RectF(it.left * bmp.width, it.top * bmp.height, it.right * bmp.width, it.bottom * bmp.height) }
+            pv.setPage(bmp, ov, ps.texts, ps.rotation, crop)
+            if (old != null && old !== bmp) old.recycle()
+            loading.visibility = View.GONE
+            (thumbs.adapter as ThumbAdapter).notifyDataSetChanged()
+            thumbs.scrollToPosition(i)
+        }
+    }
+
+    private fun updateLabel() {
+        pageLabel.text = getString(R.string.page_of, cur + 1, pages.size)
+    }
+
+    private fun pxPerPt(): Float {
+        val ps = pages[cur]
+        return if (ps.widthPt > 0 && ps.bmpW > 0) ps.bmpW / ps.widthPt else 3f
+    }
+
+    // ---------------------------------------------------------------- tools UI
+    private fun buildTools() {
+        fun add(tool: PageView.Tool?, icon: Int, label: Int, action: (() -> Unit)? = null): MaterialButton {
+            val b = MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+                setIconResource(icon)
+                iconGravity = MaterialButton.ICON_GRAVITY_TOP
+                iconPadding = Dialogs.dp(this@EditorActivity, 2f)
+                text = getString(label)
+                textSize = 11f
+                isAllCaps = false
+                minWidth = Dialogs.dp(this@EditorActivity, 64f)
+                setPadding(Dialogs.dp(context, 6f), Dialogs.dp(context, 4f), Dialogs.dp(context, 6f), Dialogs.dp(context, 4f))
+                setOnClickListener { if (tool != null) setTool(tool) else action?.invoke() }
+            }
+            toolsRow.addView(b)
+            if (tool != null) toolButtons[tool] = b
+            return b
+        }
+        add(PageView.Tool.PAN, R.drawable.ic_pan_tool, R.string.tool_view)
+        add(PageView.Tool.TEXT, R.drawable.ic_text_fields, R.string.tool_text)
+        add(PageView.Tool.BRUSH, R.drawable.ic_brush, R.string.tool_brush)
+        add(PageView.Tool.ERASER, R.drawable.ic_cleaning_services, R.string.tool_eraser)
+        add(PageView.Tool.AI, R.drawable.ic_auto_awesome, R.string.tool_ai)
+        add(PageView.Tool.CROP, R.drawable.ic_crop, R.string.tool_crop)
+        add(null, R.drawable.ic_collections, R.string.tool_pages) {
+            thumbs.visibility = if (thumbs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        add(null, R.drawable.ic_rotate_right, R.string.rotate) { rotatePage() }
+        add(null, R.drawable.ic_undo, R.string.undo) { doUndo() }
+        setTool(PageView.Tool.PAN)
+    }
+
+    private fun setTool(t: PageView.Tool) {
+        if (pv.tool == PageView.Tool.AI && t != PageView.Tool.AI) pv.clearMask()
+        pv.rectMode = false
+        pv.tool = t
+        val sel = ContextCompat.getColor(this, R.color.brand)
+        for ((tool, b) in toolButtons) {
+            val on = tool == t || (t == PageView.Tool.PICK && tool == PageView.Tool.BRUSH)
+            b.setTextColor(if (on) sel else defaultTextColor())
+            b.iconTint = ColorStateList.valueOf(if (on) sel else defaultTextColor())
+            b.setBackgroundColor(if (on) (sel and 0x00FFFFFF) or 0x22000000 else Color.TRANSPARENT)
+        }
+        buildOptions(t)
+    }
+
+    private fun defaultTextColor(): Int {
+        val ta = obtainStyledAttributes(intArrayOf(com.google.android.material.R.attr.colorOnSurfaceVariant))
+        val c = ta.getColor(0, Color.DKGRAY)
+        ta.recycle()
+        return c
+    }
+
+    private fun sizeSlider(): Slider = Slider(this).apply {
+        valueFrom = 4f; valueTo = 120f; stepSize = 1f
+        value = pv.brushSizeDp.coerceIn(4f, 120f).let { Math.round(it).toFloat() }
+        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        addOnChangeListener { _, v, _ -> pv.brushSizeDp = v }
+        contentDescription = getString(R.string.brush_size)
+    }
+
+    private fun iconBtn(icon: Int, desc: Int, click: (MaterialButton) -> Unit): MaterialButton =
+        MaterialButton(this, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
+            setIconResource(icon)
+            contentDescription = getString(desc)
+            tooltipText = getString(desc)
+            setOnClickListener { click(this) }
+        }
+
+    private fun textBtn(label: Int, filled: Boolean, click: () -> Unit): MaterialButton =
+        MaterialButton(
+            this, null,
+            if (filled) com.google.android.material.R.attr.materialButtonStyle
+            else com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = getString(label)
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = Dialogs.dp(context, 6f) }
+            setOnClickListener { click() }
+        }
+
+    private fun rectToggle(): MaterialButton = iconBtn(R.drawable.ic_crop, R.string.rect_mode) { b ->
+        pv.rectMode = !pv.rectMode
+        b.isSelected = pv.rectMode
+        b.iconTint = ColorStateList.valueOf(if (pv.rectMode) ContextCompat.getColor(this, R.color.brand) else defaultTextColor())
+        Toast.makeText(this, if (pv.rectMode) R.string.rect_mode_on else R.string.free_mode_on, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun buildOptions(t: PageView.Tool) {
+        optionsBar.removeAllViews()
+        optionsBar.visibility = View.VISIBLE
+        when (t) {
+            PageView.Tool.PAN -> optionsBar.visibility = View.GONE
+            PageView.Tool.TEXT -> {
+                optionsBar.addView(TextView(this).apply {
+                    text = getString(R.string.text_tool_hint)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+            }
+            PageView.Tool.BRUSH, PageView.Tool.PICK -> {
+                val sw = Dialogs.swatch(this, pv.brushColor, 34f)
+                sw.contentDescription = getString(R.string.choose_color)
+                sw.setOnClickListener {
+                    Dialogs.pickColor(this, pv.brushColor, { setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick) }) { c ->
+                        pv.brushColor = c; (sw.background as GradientDrawable).setColor(c)
+                    }
+                }
+                optionsBar.addView(sw)
+                optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_from_page) {
+                    setTool(PageView.Tool.PICK); toast(R.string.tap_to_pick)
+                })
+                optionsBar.addView(sizeSlider())
+                optionsBar.addView(rectToggle())
+                if (t == PageView.Tool.PICK) pv.tool = PageView.Tool.PICK
+            }
+            PageView.Tool.ERASER -> {
+                optionsBar.addView(TextView(this).apply { text = getString(R.string.eraser_hint); maxWidth = Dialogs.dp(context, 140f) })
+                optionsBar.addView(sizeSlider())
+            }
+            PageView.Tool.AI -> {
+                optionsBar.addView(sizeSlider())
+                optionsBar.addView(rectToggle())
+                optionsBar.addView(iconBtn(R.drawable.ic_close, R.string.clear_mask) { pv.clearMask() })
+                optionsBar.addView(textBtn(R.string.remove, true) { applyAi() })
+            }
+            PageView.Tool.CROP -> {
+                optionsBar.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+                optionsBar.addView(textBtn(R.string.reset, false) {
+                    pv.resetCropEdit()
+                })
+                optionsBar.addView(textBtn(R.string.cancel, false) { setTool(PageView.Tool.PAN) })
+                optionsBar.addView(textBtn(R.string.apply, true) { applyCrop() })
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- PageView.Listener
+    override fun beforeEdit() {
+        val ov = pv.overlay?.copy(Bitmap.Config.ARGB_8888, true)
+        undo.addLast(Pair(ov, pages[cur].texts.map { it.copy() }))
+        while (undo.size > 12) undo.removeFirst().first?.recycle()
+    }
+
+    override fun onEdited() {
+        dirty = true
+        overlayDirty = true
+    }
+
+    private fun doUndo() {
+        val s = undo.removeLastOrNull() ?: run { toast(R.string.nothing_to_undo); return }
+        pv.overlay = s.first
+        val ps = pages[cur]
+        ps.texts.clear(); ps.texts.addAll(s.second)
+        pv.selected = null
+        if (s.first == null) ps.overlayFile = null
+        overlayDirty = true
+        dirty = true
+        pv.invalidate()
+    }
+
+    override fun onTapEmpty(x: Float, y: Float) {
+        val k = pxPerPt()
+        Dialogs.editText(this, null, null) { r ->
+            beforeEdit()
+            val item = TextItem(r.text, x, y, r.sizePt * k, r.color, r.font, r.bold, -pages[cur].rotation.toFloat())
+            pages[cur].texts.add(item)
+            pv.selected = item
+            onEdited()
+            pv.invalidate()
+        }
+    }
+
+    override fun onTextTapped(item: TextItem) {
+        val k = pxPerPt()
+        val init = Dialogs.TextResult(item.text, item.sizePx / k, item.color, item.font, item.bold)
+        Dialogs.editText(this, init, {
+            beforeEdit()
+            pages[cur].texts.remove(item)
+            pv.selected = null
+            onEdited(); pv.invalidate()
+        }) { r ->
+            beforeEdit()
+            // undo snapshot holds copies; edit the live item
+            item.text = r.text; item.sizePx = r.sizePt * k; item.color = r.color; item.font = r.font; item.bold = r.bold
+            onEdited(); pv.invalidate()
+        }
+    }
+
+    override fun onColorPicked(color: Int) {
+        pv.brushColor = color
+        setTool(PageView.Tool.BRUSH)
+    }
+
+    override fun onSwipe(next: Boolean) = go(if (next) cur + 1 else cur - 1)
+
+    // ---------------------------------------------------------------- actions
+    private fun applyCrop() {
+        val r = pv.currentCropEdit() ?: return
+        val b = pv.base ?: return
+        val ps = pages[cur]
+        val full = r.left <= 1 && r.top <= 1 && r.right >= b.width - 1 && r.bottom >= b.height - 1
+        ps.crop = if (full) null else RectF(r.left / b.width, r.top / b.height, r.right / b.width, r.bottom / b.height)
+        pv.cropRect = if (full) null else r
+        dirty = true
+        setTool(PageView.Tool.PAN)
+    }
+
+    private fun rotatePage() {
+        if (cur < 0) return
+        val ps = pages[cur]
+        ps.rotation = (ps.rotation + 90) % 360
+        pv.pageRotation = ps.rotation
+        dirty = true
+        thumbs.adapter?.notifyItemChanged(cur)
+    }
+
+    private fun applyAi() {
+        if (!pv.hasMask()) { toast(R.string.paint_mask_first); return }
+        if (Prefs.aiEnabled && !Inpaint.modelReady(this) && !Prefs.sp.getBoolean("ai_asked", false)) {
+            Prefs.sp.edit().putBoolean("ai_asked", true).apply()
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.ai_model_title)
+                .setMessage(R.string.ai_model_msg)
+                .setPositiveButton(R.string.download) { _, _ -> downloadModel(this) { runAi() } }
+                .setNegativeButton(R.string.quick_mode) { _, _ -> runAi() }
+                .show()
+            return
+        }
+        runAi()
+    }
+
+    private fun runAi() {
+        val dlg = progressDialog(R.string.removing)
+        lifecycleScope.launch {
+            try {
+                val comp = pv.composite()
+                val mask = pv.mask!!
+                val useAi = Prefs.aiEnabled && Inpaint.modelReady(this@EditorActivity)
+                val patch = withContext(Dispatchers.Default) {
+                    try {
+                        Inpaint.run(this@EditorActivity, comp, mask, useAi)
+                    } catch (e: OutOfMemoryError) {
+                        Inpaint.run(this@EditorActivity, comp, mask, false)
+                    }
+                }
+                comp.recycle()
+                if (patch != null) {
+                    beforeEdit()
+                    Canvas(pv.ensureOverlay()).drawBitmap(patch.bitmap, patch.left.toFloat(), patch.top.toFloat(), null)
+                    patch.bitmap.recycle()
+                    onEdited()
+                }
+                pv.clearMask()
+            } catch (e: Throwable) {
+                error(e)
+            } finally {
+                dlg.dismiss()
+            }
+        }
+    }
+
+    private fun progressDialog(msg: Int): androidx.appcompat.app.AlertDialog {
+        val v = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Dialogs.dp(context, 24f), Dialogs.dp(context, 20f), Dialogs.dp(context, 24f), Dialogs.dp(context, 20f))
+            addView(CircularProgressIndicator(context).apply { isIndeterminate = true })
+            addView(TextView(context).apply {
+                text = getString(msg)
+                setPadding(Dialogs.dp(context, 16f), 0, 0, 0)
+            })
+        }
+        return MaterialAlertDialogBuilder(this).setView(v).setCancelable(false).show()
+    }
+
+    /** Exports the current state to a temp file (or returns the unmodified copy). */
+    private fun exportAsync(done: (File) -> Unit) {
+        saveOverlay()
+        val s = src ?: return
+        if (!dirty) { done(s.file); return }
+        val dlg = progressDialog(R.string.saving)
+        val snapshot = pages.toList()
+        lifecycleScope.launch {
+            try {
+                val out = File(cacheDir, "export_${System.nanoTime()}.pdf")
+                withContext(Dispatchers.IO) {
+                    PdfOps.export(s.file, snapshot, out) { ps ->
+                        val ov = ps.overlayFile?.let { f ->
+                            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inMutable = true })
+                        }
+                        val w = if (ps.bmpW > 0) ps.bmpW else ov?.width ?: 1
+                        val h = if (ps.bmpH > 0) ps.bmpH else ov?.height ?: 1
+                        val r = PdfOps.overlayWithTexts(ov, w, h, ps.texts)
+                        if (r !== ov) ov?.recycle()
+                        r
+                    }
+                }
+                dlg.dismiss()
+                done(out)
+            } catch (e: Throwable) {
+                dlg.dismiss()
+                error(e)
+            }
+        }
+    }
+
+    private fun save(forceAs: Boolean) {
+        exportAsync { f ->
+            val u = srcUri
+            if (!forceAs && u != null && u.scheme == "content") {
+                try {
+                    contentResolver.openOutputStream(u, "wt")!!.use { out -> f.inputStream().use { it.copyTo(out) } }
+                    dirty = false
+                    toast(R.string.saved)
+                    afterSave?.invoke(); afterSave = null
+                    return@exportAsync
+                } catch (_: Exception) {
+                    // not writable: fall through to "save as"
+                }
+            }
+            pendingExport = f
+            val base = docName.removeSuffix(".pdf").removeSuffix(".PDF")
+            createDoc.launch(if (forceAs || u == null) "$base.pdf" else "${base}_edited.pdf")
+        }
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.editor, menu)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (pages.isEmpty() && item.itemId != android.R.id.home) return true
+        when (item.itemId) {
+            R.id.m_save -> save(false)
+            R.id.m_save_as -> save(true)
+            R.id.m_share -> exportAsync { f ->
+                val named = File(cacheDir, docName.let { if (it.lowercase().endsWith(".pdf")) it else "$it.pdf" })
+                f.copyTo(named, overwrite = true)
+                FileUtil.shareFile(this, named, "application/pdf")
+            }
+            R.id.m_print -> exportAsync { f -> PdfOps.print(this, f, docName) }
+            R.id.m_rotate -> rotatePage()
+            R.id.m_delete_page -> deletePage()
+            R.id.m_move_prev -> movePage(-1)
+            R.id.m_move_next -> movePage(1)
+            R.id.m_enhance -> exportAsync { f ->
+                startActivity(Intent(this, EnhanceActivity::class.java).putExtra(EnhanceActivity.EXTRA_URI, Uri.fromFile(f)))
+            }
+            else -> return super.onOptionsItemSelected(item)
+        }
+        return true
+    }
+
+    private fun deletePage() {
+        if (pages.size <= 1) { toast(R.string.cannot_delete_last); return }
+        MaterialAlertDialogBuilder(this)
+            .setMessage(getString(R.string.delete_page_q, cur + 1))
+            .setPositiveButton(R.string.delete) { _, _ ->
+                overlayDirty = false
+                pages.removeAt(cur)
+                dirty = true
+                val n = cur.coerceAtMost(pages.size - 1)
+                cur = -1
+                thumbs.adapter?.notifyDataSetChanged()
+                showPage(n)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun movePage(d: Int) {
+        val j = cur + d
+        if (j < 0 || j >= pages.size) return
+        saveOverlay()
+        val p = pages.removeAt(cur)
+        pages.add(j, p)
+        cur = j
+        dirty = true
+        updateLabel()
+        thumbs.adapter?.notifyDataSetChanged()
+        thumbs.scrollToPosition(j)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        src?.close()
+        try { src?.file?.delete() } catch (_: Exception) {}
+    }
+
+    // ---------------------------------------------------------------- thumbnails
+    inner class ThumbAdapter : RecyclerView.Adapter<ThumbAdapter.VH>() {
+        inner class VH(val root: FrameLayout, val img: ImageView, val num: TextView) : RecyclerView.ViewHolder(root)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val ctx = parent.context
+            val root = FrameLayout(ctx).apply {
+                layoutParams = RecyclerView.LayoutParams(Dialogs.dp(ctx, 76f), ViewGroup.LayoutParams.MATCH_PARENT)
+                setPadding(Dialogs.dp(ctx, 4f), Dialogs.dp(ctx, 6f), Dialogs.dp(ctx, 4f), Dialogs.dp(ctx, 6f))
+            }
+            val img = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                setPadding(Dialogs.dp(ctx, 3f), Dialogs.dp(ctx, 3f), Dialogs.dp(ctx, 3f), Dialogs.dp(ctx, 3f))
+            }
+            val num = TextView(ctx).apply {
+                setBackgroundResource(R.drawable.pill_bg)
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                setPadding(Dialogs.dp(ctx, 6f), 0, Dialogs.dp(ctx, 6f), 0)
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                )
+            }
+            root.addView(img); root.addView(num)
+            return VH(root, img, num)
+        }
+
+        override fun getItemCount() = pages.size
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val ps = pages[position]
+            h.num.text = (position + 1).toString()
+            h.img.foreground = if (position == cur) ContextCompat.getDrawable(this@EditorActivity, R.drawable.thumb_sel) else null
+            h.img.rotation = ps.rotation.toFloat()
+            h.img.setBackgroundColor(Color.WHITE)
+            h.root.setOnClickListener { go(h.bindingAdapterPosition) }
+            val cached = thumbCache.get(ps.origIndex)
+            h.img.tag = ps.origIndex
+            if (cached != null) { h.img.setImageBitmap(cached); return }
+            h.img.setImageDrawable(null)
+            val s = src ?: return
+            lifecycleScope.launch {
+                val b = withContext(Dispatchers.IO) { try { s.render(ps.origIndex, 240) } catch (_: Throwable) { null } }
+                if (b != null) {
+                    thumbCache.put(ps.origIndex, b)
+                    if (h.img.tag == ps.origIndex) h.img.setImageBitmap(b)
+                }
+            }
+        }
+    }
+}
+
+/** Downloads the AI model with a progress dialog, then calls [done] on success. */
+fun downloadModel(act: BaseActivity, done: () -> Unit) {
+    val bar = LinearProgressIndicator(act).apply { max = 100; isIndeterminate = true }
+    val label = TextView(act)
+    val box = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(Dialogs.dp(act, 24f), Dialogs.dp(act, 16f), Dialogs.dp(act, 24f), 0)
+        addView(label); addView(bar)
+    }
+    var cancelled = false
+    val dlg = MaterialAlertDialogBuilder(act)
+        .setTitle(R.string.downloading_model)
+        .setView(box)
+        .setCancelable(false)
+        .setNegativeButton(R.string.cancel) { _, _ -> cancelled = true }
+        .show()
+    act.lifecycleScope.launch {
+        try {
+            withContext(Dispatchers.IO) {
+                Inpaint.download(act, { d, t ->
+                    act.runOnUiThread {
+                        if (t > 0) { bar.isIndeterminate = false; bar.progress = (d * 100 / t).toInt() }
+                        label.text = String.format("%.1f / %.1f MB", d / 1048576f, maxOf(t, d) / 1048576f)
+                    }
+                }, { cancelled })
+            }
+            dlg.dismiss()
+            Toast.makeText(act, R.string.model_ready, Toast.LENGTH_SHORT).show()
+            done()
+        } catch (e: Throwable) {
+            dlg.dismiss()
+            if (!cancelled) Dialogs.message(act, R.string.error, act.getString(R.string.download_failed) + "\n" + (e.message ?: ""))
+        }
+    }
+}

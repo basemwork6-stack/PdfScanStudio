@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory app:title="@string/pref_cat_general" app:iconSpaceReserved="false">
+        <ListPreference
+            app:key="language"
+            app:title="@string/pref_language"
+            app:icon="@drawable/ic_language"
+            app:entries="@array/language_names"
+            app:entryValues="@array/language_values"
+            app:persistent="false" />
+        <ListPreference
+            app:key="theme"
+            app:title="@string/pref_theme"
+            app:icon="@drawable/ic_dark_mode"
+            app:defaultValue="system"
+            app:entries="@array/theme_names"
+            app:entryValues="@array/theme_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="ui_scale"
+            app:title="@string/pref_ui_scale"
+            app:icon="@drawable/ic_zoom_in"
+            app:defaultValue="100"
+            app:entries="@array/ui_scale_names"
+            app:entryValues="@array/ui_scale_values"
+            app:useSimpleSummaryProvider="true" />
+        <Preference
+            app:key="default_pdf"
+            app:title="@string/pref_default_pdf"
+            app:summary="@string/pref_default_pdf_sum"
+            app:icon="@drawable/ic_open_in_new" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_cat_scan" app:iconSpaceReserved="false">
+        <ListPreference
+            app:key="scan_default"
+            app:title="@string/pref_scan_default"
+            app:icon="@drawable/ic_document_scanner"
+            app:defaultValue="document"
+            app:entries="@array/scan_default_names"
+            app:entryValues="@array/scan_default_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="scan_mode"
+            app:title="@string/pref_scan_mode"
+            app:icon="@drawable/ic_tune"
+            app:defaultValue="full"
+            app:entries="@array/scan_mode_names"
+            app:entryValues="@array/scan_mode_values"
+            app:useSimpleSummaryProvider="true" />
+        <ListPreference
+            app:key="scan_page_limit"
+            app:title="@string/pref_scan_pages"
+            app:icon="@drawable/ic_collections"
+            app:defaultValue="0"
+            app:entries="@array/page_limit_names"
+            app:entryValues="@array/page_limit_values"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:key="scan_gallery"
+            app:title="@string/pref_scan_gallery"
+            app:iconSpaceReserved="true"
+            app:defaultValue="true" />
+        <SwitchPreferenceCompat
+            app:key="scan_open_after"
+            app:title="@string/pref_scan_open"
+            app:iconSpaceReserved="true"
+            app:defaultValue="true" />
+        <ListPreference
+            app:key="jpeg_quality"
+            app:title="@string/pref_quality"
+            app:icon="@drawable/ic_image"
+            app:defaultValue="92"
+            app:entries="@array/quality_names"
+            app:entryValues="@array/quality_values"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_cat_text" app:iconSpaceReserved="false">
+        <Preference
+            app:key="default_font"
+            app:title="@string/pref_default_font"
+            app:icon="@drawable/ic_font_download" />
+        <Preference
+            app:key="import_font"
+            app:title="@string/pref_import_font"
+            app:summary="@string/pref_import_font_sum"
+            app:icon="@drawable/ic_upload_file" />
+        <SeekBarPreference
+            app:key="default_text_size"
+            app:title="@string/pref_default_size"
+            app:icon="@drawable/ic_format_size"
+            app:defaultValue="18"
+            app:min="6"
+            android:max="72"
+            app:showSeekBarValue="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_cat_ai" app:iconSpaceReserved="false">
+        <SwitchPreferenceCompat
+            app:key="ai_enabled"
+            app:title="@string/pref_ai"
+            app:summary="@string/pref_ai_sum"
+            app:icon="@drawable/ic_auto_awesome"
+            app:defaultValue="true" />
+        <Preference
+            app:key="ai_model"
+            app:title="@string/pref_ai_model"
+            app:iconSpaceReserved="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/about" app:iconSpaceReserved="false">
+        <Preference
+            app:key="about"
+            app:title="@string/app_name"
+            app:summary="@string/developed_by"
+            app:icon="@drawable/ic_info" />
+    </PreferenceCategory>
+</PreferenceScreen>
