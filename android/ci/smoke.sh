@@ -15,7 +15,7 @@ shot() {
 scroll_tools() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
   y=$(python3 -c "import re;x=open('/tmp/ui.xml',encoding='utf-8').read();m=re.search(r'resource-id=\"[^\"]*:id/toolsScroll\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',x);print((int(m.group(2))+int(m.group(4)))//2 if m else 400)")
-  echo "scroll tools at y=$y"; adb shell input swipe 150 $y 950 $y 300; sleep 1
+  echo "scroll tools at y=$y"; if [ "$1" = back ]; then adb shell input swipe 950 $y 150 $y 300; else adb shell input swipe 150 $y 950 $y 300; fi; sleep 1
 }
 tap_text() {
   rm -f /tmp/ui.xml
@@ -95,9 +95,10 @@ tap_text "الوضع السريع"; sleep 8
 shot ai_done
 scroll_tools
 tap_text "نسخ نص"; sleep 1
-adb shell input swipe 200 700 950 1400 900; sleep 3
+adb shell input swipe 200 820 950 1500 900; sleep 3
 shot copy_text
 tap_text "نسخ"; sleep 1
+scroll_tools back
 tap_text "نص"; sleep 1
 tap_text "لصق نص"; sleep 2
 shot pasted
