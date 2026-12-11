@@ -12,6 +12,11 @@ shot() {
   set -x
 }
 # tap the centre of the first node whose text or content-desc matches $1
+scroll_tools() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  y=$(python3 -c "import re;x=open('/tmp/ui.xml',encoding='utf-8').read();m=re.search(r'resource-id=\"[^\"]*:id/toolsScroll\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]',x);print((int(m.group(2))+int(m.group(4)))//2 if m else 400)")
+  echo "scroll tools at y=$y"; adb shell input swipe 150 $y 950 $y 300; sleep 1
+}
 tap_text() {
   rm -f /tmp/ui.xml
   adb shell rm -f /sdcard/ui.xml
@@ -70,17 +75,16 @@ tap_text "تغطية"; sleep 1
 adb shell input swipe 300 900 800 900 600; sleep 1
 shot brush
 tap_text "نص"; sleep 1
-adb shell input tap 400 700; sleep 2
-shot text_dialog
+adb shell input tap 400 1000; sleep 2
 adb shell input text "Hello"; sleep 1
-adb shell input keyevent KEYCODE_BACK; sleep 1
-tap_text "موافق"; sleep 2
+shot text_inline
+tap_text "تم"; sleep 2
 shot text_added
-adb shell input swipe 420 700 600 1100 800; sleep 2
+adb shell input swipe 420 1010 600 1300 800; sleep 2
 shot text_moved
 tap_text "لون النص من الملف (قطّارة)"; sleep 1
 shot text_pick_mode
-adb shell input tap 320 650; sleep 2
+adb shell input tap 320 1500; sleep 2
 shot text_color
 tap_text "إزالة ذكية"; sleep 1
 adb shell input swipe 500 1300 700 1300 500; sleep 1
@@ -89,15 +93,15 @@ tap_text "إزالة"; sleep 2
 shot ai_prompt
 tap_text "الوضع السريع"; sleep 8
 shot ai_done
-adb shell input swipe 150 2263 950 2263 300; sleep 1
+scroll_tools
 tap_text "نسخ نص"; sleep 1
-adb shell input swipe 100 510 680 620 700; sleep 3
+adb shell input swipe 60 700 1020 1400 900; sleep 3
 shot copy_text
 tap_text "نسخ"; sleep 1
 tap_text "نص"; sleep 1
 tap_text "لصق نص"; sleep 2
 shot pasted
-adb shell input swipe 150 2263 950 2263 300; sleep 1
+scroll_tools
 tap_text "قص"; sleep 2
 shot crop
 tap_text "إلغاء"; sleep 1

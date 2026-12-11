@@ -93,6 +93,17 @@
     <string name="text_color_changed">تم تغيير لون النص</string>
     <string name="default_text_color_set">تم ضبط اللون للنص الجديد</string>
     <string name="share_n_pages">مشاركة %1$d صفحة كـ</string>
+    <string name="text_tool_hint_inline">انقر على الصفحة واكتب مباشرة</string>
+    <string name="tools_header">الأدوات: %1$s</string>
+    <string name="pin_tools">تثبيت شريط الأدوات</string>
+    <string name="unpin_tools">إلغاء تثبيت شريط الأدوات</string>
+    <string name="tools_pinned">تم تثبيت شريط الأدوات</string>
+    <string name="tools_unpinned">سيُطوى شريط الأدوات بعد اختيار الأداة</string>
+    <string name="font">الخط</string>
+    <string name="smaller_text">تصغير النص</string>
+    <string name="bigger_text">تكبير النص</string>
+    <string name="done">تم</string>
+    <string name="type_here">اكتب…</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

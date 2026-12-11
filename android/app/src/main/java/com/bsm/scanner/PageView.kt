@@ -176,6 +176,21 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         return Math.hypot((v[2] - v[0]).toDouble(), (v[3] - v[1]).toDouble()).toFloat()
     }
 
+    /** Bitmap px -> view px. */
+    fun toView(x: Float, y: Float): FloatArray {
+        updateMatrix()
+        val p = floatArrayOf(x, y)
+        drawMatrix.mapPoints(p)
+        return p
+    }
+
+    /** Called on every new touch; return true to swallow the whole gesture (e.g. to close the inline text editor). */
+    var interceptDown: (() -> Boolean)? = null
+    private var swallow = false
+
+    /** Item hidden while it is being edited inline. */
+    var hiddenItem: TextItem? = null
+
     private fun toBitmap(x: Float, y: Float): FloatArray {
         updateMatrix()
         val p = floatArrayOf(x, y)
@@ -196,7 +211,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         canvas.clipRect(r)
         canvas.drawBitmap(b, 0f, 0f, bmpPaint)
         overlay?.let { canvas.drawBitmap(it, 0f, 0f, bmpPaint) }
-        for (t in texts) t.draw(canvas)
+        for (t in texts) if (t !== hiddenItem) t.draw(canvas)
         selected?.let { t ->
             canvas.save()
             canvas.translate(t.x, t.y)
@@ -315,6 +330,11 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (base == null) return false
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) swallow = interceptDown?.invoke() == true
+        if (swallow) {
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) swallow = false
+            return true
+        }
         scaleDetector.onTouchEvent(e)
         gestures.onTouchEvent(e)
         when (e.actionMasked) {

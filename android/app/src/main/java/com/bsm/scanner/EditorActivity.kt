@@ -17,6 +17,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -51,6 +52,16 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private lateinit var optionsBar: LinearLayout
     private lateinit var thumbs: RecyclerView
     private lateinit var toolsRow: LinearLayout
+    private lateinit var toolsScroll: View
+    private lateinit var currentTool: MaterialButton
+    private lateinit var pinTools: MaterialButton
+    private lateinit var canvasArea: FrameLayout
+    private val toolLabels = HashMap<PageView.Tool, Int>()
+
+    /** Inline (on-page) text editor state. */
+    private var inlineEt: EditText? = null
+    private var inlineItem: TextItem? = null
+    private var inlineIsNew = false
     private val toolButtons = HashMap<PageView.Tool, MaterialButton>()
 
     private var src: PdfSource? = null
@@ -103,6 +114,21 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         optionsBar = findViewById(R.id.optionsBar)
         thumbs = findViewById(R.id.thumbs)
         toolsRow = findViewById(R.id.toolsRow)
+        toolsScroll = findViewById(R.id.toolsScroll)
+        currentTool = findViewById(R.id.currentTool)
+        pinTools = findViewById(R.id.pinTools)
+        canvasArea = findViewById(R.id.canvasArea)
+        currentTool.setOnClickListener {
+            toolsScroll.visibility = if (toolsScroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        pinTools.setOnClickListener {
+            val v = !toolsPinned
+            Prefs.sp.edit().putBoolean("tools_pinned", v).apply()
+            updatePin()
+            toast(if (v) R.string.tools_pinned else R.string.tools_unpinned)
+        }
+        updatePin()
+        pv.interceptDown = { val had = inlineEt != null; commitInline(); had }
         findViewById<View>(R.id.prevPage).setOnClickListener { go(cur - 1) }
         findViewById<View>(R.id.nextPage).setOnClickListener { go(cur + 1) }
         pv.brushColor = Color.WHITE
@@ -112,6 +138,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (inlineEt != null) { commitInline(); return }
                 if (pv.tool == PageView.Tool.CROP) { setTool(PageView.Tool.PAN); return }
                 if (!dirty) { finish(); return }
                 MaterialAlertDialogBuilder(this@EditorActivity)
@@ -195,6 +222,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     private fun showPage(i: Int) {
+        commitInline()
         saveOverlay()
         cur = i
         undo.clear()
@@ -248,7 +276,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 setOnClickListener { if (tool != null) setTool(tool) else action?.invoke() }
             }
             toolsRow.addView(b)
-            if (tool != null) toolButtons[tool] = b
+            if (tool != null) { toolButtons[tool] = b; toolLabels[tool] = label }
             return b
         }
         add(PageView.Tool.PAN, R.drawable.ic_pan_tool, R.string.tool_view)
@@ -266,7 +294,19 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         setTool(PageView.Tool.PAN)
     }
 
+    private val toolsPinned get() = Prefs.sp.getBoolean("tools_pinned", true)
+
+    private fun updatePin() {
+        val pinned = toolsPinned
+        pinTools.iconTint = ColorStateList.valueOf(if (pinned) ContextCompat.getColor(this, R.color.brand) else defaultTextColor())
+        pinTools.alpha = if (pinned) 1f else 0.6f
+        pinTools.contentDescription = getString(if (pinned) R.string.unpin_tools else R.string.pin_tools)
+        pinTools.tooltipText = pinTools.contentDescription
+        toolsScroll.visibility = if (pinned) View.VISIBLE else View.GONE
+    }
+
     private fun setTool(t: PageView.Tool) {
+        if (t != PageView.Tool.TEXT) commitInline()
         if (pv.tool == PageView.Tool.AI && t != PageView.Tool.AI) pv.clearMask()
         pv.rectMode = false
         pv.tool = t
@@ -277,6 +317,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             b.iconTint = ColorStateList.valueOf(if (on) sel else defaultTextColor())
             b.setBackgroundColor(if (on) (sel and 0x00FFFFFF) or 0x22000000 else Color.TRANSPARENT)
         }
+        val shown = if (t == PageView.Tool.PICK && textColorPick != null) PageView.Tool.TEXT
+            else if (t == PageView.Tool.PICK) PageView.Tool.BRUSH else t
+        val lbl = toolLabels[shown]
+        currentTool.text = getString(R.string.tools_header, if (lbl != null) getString(lbl) else "")
+        if (!toolsPinned && t != PageView.Tool.PICK) toolsScroll.visibility = View.GONE
         buildOptions(t)
     }
 
@@ -328,32 +373,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         optionsBar.visibility = View.VISIBLE
         when (t) {
             PageView.Tool.PAN -> optionsBar.visibility = View.GONE
-            PageView.Tool.TEXT -> {
-                optionsBar.addView(TextView(this).apply {
-                    text = getString(R.string.text_tool_hint)
-                    textSize = 12f
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                })
-                val sw = Dialogs.swatch(this, pv.selected?.color ?: Prefs.defaultTextColor, 32f)
-                sw.contentDescription = getString(R.string.text_color)
-                fun applyTextColor(c: Int, item: TextItem?) {
-                    if (item != null) { beforeEdit(); item.color = c; onEdited(); pv.selected = item; pv.invalidate() }
-                    else Prefs.defaultTextColor = c
-                    (sw.background as GradientDrawable).setColor(c)
-                    toast(if (item != null) R.string.text_color_changed else R.string.default_text_color_set)
-                }
-                sw.setOnClickListener {
-                    val item = pv.selected
-                    Dialogs.pickColor(this, item?.color ?: Prefs.defaultTextColor,
-                        { pickTextColor { c -> applyTextColor(c, item) } }) { c -> applyTextColor(c, item) }
-                }
-                optionsBar.addView(sw)
-                optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_text_color_from_page) {
-                    val item = pv.selected
-                    pickTextColor { c -> applyTextColor(c, item) }
-                })
-                optionsBar.addView(iconBtn(R.drawable.ic_content_paste, R.string.paste_text) { pasteText() })
-            }
+            PageView.Tool.TEXT -> buildTextOptions()
             PageView.Tool.SELECT -> {
                 optionsBar.addView(TextView(this).apply {
                     text = getString(R.string.select_text_hint)
@@ -389,6 +409,215 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 optionsBar.addView(textBtn(R.string.apply, true) { applyCrop() })
             }
         }
+    }
+
+    /** The text item the text options act on: the one being typed, else the selected one. */
+    private fun textTarget(): TextItem? = inlineItem ?: pv.selected
+
+    /** Applies a style change to [item] (if any) and to the defaults for new text. */
+    private fun styleText(item: TextItem?, change: (TextItem) -> Unit) {
+        if (item != null) {
+            val placed = cur >= 0 && pages[cur].texts.contains(item)
+            if (placed) beforeEdit()
+            change(item)
+            if (placed) onEdited()
+            Prefs.defaultFont = item.font
+            Prefs.defaultTextColor = item.color
+            Prefs.defaultTextSize = Math.round(item.sizePx / pxPerPt()).coerceIn(4, 200)
+            tBold = item.bold
+            if (item === inlineItem) styleInline()
+            pv.invalidate()
+        }
+    }
+
+    private var tBold = false
+
+    private fun buildTextOptions() {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(row)
+        }
+        optionsBar.addView(scroll)
+        val target = textTarget()
+        if (target == null) {
+            row.addView(TextView(this).apply {
+                text = getString(R.string.text_tool_hint_inline)
+                textSize = 12f
+                maxWidth = Dialogs.dp(context, 150f)
+                setPadding(0, 0, Dialogs.dp(context, 6f), 0)
+            })
+        }
+        val k = if (cur >= 0) pxPerPt() else 3f
+        val color = target?.color ?: Prefs.defaultTextColor
+        val font = target?.font ?: Prefs.defaultFont
+        val sizePt = target?.let { Math.round(it.sizePx / k) } ?: Prefs.defaultTextSize
+        val bold = target?.bold ?: tBold
+
+        val sw = Dialogs.swatch(this, color, 30f)
+        sw.contentDescription = getString(R.string.text_color)
+        fun applyColor(c: Int, item: TextItem?) {
+            if (item != null) styleText(item) { it.color = c } else Prefs.defaultTextColor = c
+            (sw.background as GradientDrawable).setColor(c)
+            if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
+        }
+        sw.setOnClickListener {
+            val item = textTarget()
+            Dialogs.pickColor(this, item?.color ?: Prefs.defaultTextColor,
+                { pickTextColor { c -> applyColor(c, item) } }) { c -> applyColor(c, item) }
+        }
+        row.addView(sw)
+        row.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_text_color_from_page) {
+            val item = textTarget()
+            pickTextColor { c -> applyColor(c, item) }
+        })
+        row.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = FontUtil.displayName(context, font)
+            typeface = FontUtil.typeface(font)
+            isAllCaps = false; maxLines = 1; textSize = 12f
+            maxWidth = Dialogs.dp(context, 130f)
+            setPadding(Dialogs.dp(context, 10f), 0, Dialogs.dp(context, 10f), 0)
+            contentDescription = getString(R.string.font)
+            setOnClickListener {
+                val item = textTarget()
+                Dialogs.pickFont(this@EditorActivity) { f ->
+                    if (item != null) styleText(item) { it.font = f } else Prefs.defaultFont = f
+                    buildOptions(PageView.Tool.TEXT)
+                    inlineEt?.requestFocus()
+                }
+            }
+        })
+        val sizeLabel = TextView(this).apply {
+            text = sizePt.toString(); textSize = 13f; gravity = Gravity.CENTER
+            minWidth = Dialogs.dp(context, 26f)
+        }
+        fun bump(d: Int) {
+            val item = textTarget()
+            if (item != null) {
+                val pt = (Math.round(item.sizePx / pxPerPt()) + d).coerceIn(4, 200)
+                styleText(item) { it.sizePx = pt * pxPerPt() }
+                sizeLabel.text = pt.toString()
+            } else {
+                val pt = (Prefs.defaultTextSize + d).coerceIn(4, 200)
+                Prefs.defaultTextSize = pt; sizeLabel.text = pt.toString()
+            }
+        }
+        row.addView(iconBtn(R.drawable.ic_remove, R.string.smaller_text) { bump(-2) })
+        row.addView(sizeLabel)
+        row.addView(iconBtn(R.drawable.ic_add, R.string.bigger_text) { bump(2) })
+        row.addView(iconBtn(R.drawable.ic_format_bold, R.string.bold) { b ->
+            val item = textTarget()
+            val nb = !(item?.bold ?: tBold)
+            if (item != null) styleText(item) { it.bold = nb } else tBold = nb
+            b.iconTint = ColorStateList.valueOf(if (nb) ContextCompat.getColor(this, R.color.brand) else defaultTextColor())
+        }.apply {
+            iconTint = ColorStateList.valueOf(if (bold) ContextCompat.getColor(this@EditorActivity, R.color.brand) else defaultTextColor())
+        })
+        row.addView(iconBtn(R.drawable.ic_content_paste, R.string.paste_text) { pasteText() })
+        if (target != null) {
+            row.addView(iconBtn(R.drawable.ic_delete, R.string.delete) { deleteText() })
+        }
+        if (inlineEt != null) {
+            optionsBar.addView(iconBtn(R.drawable.ic_check, R.string.done) { commitInline() })
+        }
+    }
+
+    private fun deleteText() {
+        val item = textTarget() ?: return
+        if (item === inlineItem) {
+            inlineEt?.setText("")
+            commitInline()
+            return
+        }
+        beforeEdit()
+        pages[cur].texts.remove(item)
+        pv.selected = null
+        onEdited(); pv.invalidate()
+        buildOptions(PageView.Tool.TEXT)
+    }
+
+    // ---------------------------------------------------------------- inline text editor
+    /** Opens a text box right on the page, at the position of [item] (new or existing). */
+    private fun startInline(item: TextItem, isNew: Boolean) {
+        commitInline()
+        if (cur < 0) return
+        val et = android.widget.EditText(this).apply {
+            setText(item.text)
+            setSelection(item.text.length)
+            setPadding(Dialogs.dp(context, 2f), 0, Dialogs.dp(context, 2f), 0)
+            minWidth = Dialogs.dp(context, 48f)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            isSingleLine = false
+            gravity = Gravity.TOP or Gravity.START
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = GradientDrawable().apply {
+                setColor(0x22FFFFFF)
+                setStroke(Dialogs.dp(context, 1.5f), ContextCompat.getColor(context, R.color.brand),
+                    Dialogs.dp(context, 5f).toFloat(), Dialogs.dp(context, 3f).toFloat())
+            }
+            hint = getString(R.string.type_here)
+        }
+        inlineEt = et
+        inlineItem = item
+        inlineIsNew = isNew
+        styleInline()
+        val p = pv.toView(item.x, item.y)
+        val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.LEFT).apply {
+            leftMargin = p[0].toInt().coerceIn(0, maxOf(0, canvasArea.width - Dialogs.dp(this@EditorActivity, 48f)))
+            topMargin = p[1].toInt().coerceIn(0, maxOf(0, canvasArea.height - Dialogs.dp(this@EditorActivity, 30f)))
+        }
+        et.maxWidth = maxOf(Dialogs.dp(this, 80f), canvasArea.width - lp.leftMargin)
+        canvasArea.addView(et, lp)
+        pv.hiddenItem = item
+        pv.selected = null
+        pv.invalidate()
+        et.requestFocus()
+        et.post {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            imm.showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
+        if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
+    }
+
+    /** Copies the style of the inline item onto the on-page editor. */
+    private fun styleInline() {
+        val et = inlineEt ?: return
+        val item = inlineItem ?: return
+        et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, maxOf(8f, item.sizePx * pv.currentScale()))
+        et.typeface = FontUtil.typeface(item.font, item.bold)
+        et.setTextColor(item.color)
+        et.setHintTextColor((item.color and 0x00FFFFFF) or 0x66000000)
+    }
+
+    /** Closes the inline editor and stores its text on the page. */
+    private fun commitInline() {
+        val et = inlineEt ?: return
+        val item = inlineItem ?: return
+        inlineEt = null
+        inlineItem = null
+        pv.hiddenItem = null
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        imm.hideSoftInputFromWindow(et.windowToken, 0)
+        canvasArea.removeView(et)
+        val t = et.text.toString().trimEnd()
+        if (cur >= 0) {
+            val list = pages[cur].texts
+            when {
+                inlineIsNew && t.isNotBlank() -> {
+                    beforeEdit(); item.text = t; list.add(item); pv.selected = item; onEdited()
+                }
+                inlineIsNew -> {}
+                t.isBlank() -> { beforeEdit(); list.remove(item); pv.selected = null; onEdited() }
+                t != item.text -> { beforeEdit(); item.text = t; pv.selected = item; onEdited() }
+                else -> pv.selected = item
+            }
+        }
+        pv.invalidate()
+        if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
     }
 
     private fun buildBrushOptions(t: PageView.Tool) {
@@ -432,37 +661,17 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         pv.invalidate()
     }
 
-    override fun onTapEmpty(x: Float, y: Float) = newTextDialog(x, y, null)
-
-    private fun newTextDialog(x: Float, y: Float, initial: Dialogs.TextResult?) {
+    override fun onTapEmpty(x: Float, y: Float) {
+        if (cur < 0) return
         val k = pxPerPt()
-        Dialogs.editText(this, initial, null, { st -> pickTextColor { c -> newTextDialog(x, y, st.withColor(c)) } }) { r ->
-            beforeEdit()
-            val item = TextItem(r.text, x, y, r.sizePt * k, r.color, r.font, r.bold, -pages[cur].rotation.toFloat())
-            pages[cur].texts.add(item)
-            pv.selected = item
-            onEdited()
-            pv.invalidate()
-        }
+        val item = TextItem("", x, y, Prefs.defaultTextSize * k, Prefs.defaultTextColor, Prefs.defaultFont, tBold,
+            -pages[cur].rotation.toFloat())
+        startInline(item, true)
     }
 
     override fun onTextTapped(item: TextItem) {
-        val k = pxPerPt()
-        editTextDialog(item, Dialogs.TextResult(item.text, item.sizePx / k, item.color, item.font, item.bold))
-    }
-
-    private fun editTextDialog(item: TextItem, init: Dialogs.TextResult) {
-        val k = pxPerPt()
-        Dialogs.editText(this, init, {
-            beforeEdit()
-            pages[cur].texts.remove(item)
-            pv.selected = null
-            onEdited(); pv.invalidate()
-        }, { st -> pickTextColor { c -> editTextDialog(item, st.withColor(c)) } }) { r ->
-            beforeEdit()
-            item.text = r.text; item.sizePx = r.sizePt * k; item.color = r.color; item.font = r.font; item.bold = r.bold
-            onEdited(); pv.invalidate()
-        }
+        if (pv.tool != PageView.Tool.TEXT) setTool(PageView.Tool.TEXT)
+        startInline(item, false)
     }
 
     /** Switch to the eyedropper; [then] gets the colour tapped on the page. */
@@ -509,14 +718,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                         }.getText(doc)
                     } else {
                         val (w, h) = PdfOps.displaySize(page)
-                        val st = com.tom_roush.pdfbox.text.PDFTextStripperByArea().apply { sortByPosition = true }
-                        // PDFBox matches text by its baseline, which sits at the bottom of the letters:
-                        // extend the box downwards a little so text the user framed is not missed
-                        val top = region.top * h; val bottom = region.bottom * h
-                        val extra = maxOf(8f, (bottom - top) * 0.35f)
-                        st.addRegion("r", RectF(region.left * w - 2f, top, region.right * w + 2f, bottom + extra))
-                        st.extractRegions(page)
-                        st.getTextForRegion("r")
+                        WordCollector.textIn(doc, ps.origIndex, RectF(region.left * w, region.top * h, region.right * w, region.bottom * h))
                     }
                 }.trim()
             } catch (e: Throwable) {
@@ -654,6 +856,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     /** Exports the current state to a temp file (or returns the unmodified copy). */
     private fun exportAsync(done: (File) -> Unit) {
+        commitInline()
         saveOverlay()
         val s = src ?: return
         if (!dirty) { done(s.file); return }
