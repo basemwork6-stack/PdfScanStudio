@@ -122,5 +122,5 @@ shot settings
 echo "=====CRASHES"
 crashes
 echo "=====ERRORS"
-adb logcat -d | grep -E " E (AndroidRuntime|BSM|PdfBox|System.err)" | tail -40
+adb logcat -d | grep -E " [EW] (AndroidRuntime|BSM|PdfBox|PDFBox|System.err)" | tail -40
 echo "=====DONE"

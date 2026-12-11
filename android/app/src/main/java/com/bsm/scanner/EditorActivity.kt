@@ -492,6 +492,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     private var textDoc: com.tom_roush.pdfbox.pdmodel.PDDocument? = null
+    private var lastTextError: String? = null
 
     /** Extracts the PDF text of the current page (or of a normalised region of it) and offers to copy it. */
     private fun copyText(region: RectF?) {
@@ -514,9 +515,14 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                         st.getTextForRegion("r")
                     }
                 }.trim()
-            } catch (e: Throwable) { "" }
+            } catch (e: Throwable) {
+                android.util.Log.e("BSM", "text extraction failed", e)
+                lastTextError = e.toString(); ""
+            }
             if (text.isEmpty()) {
-                Dialogs.message(this@EditorActivity, R.string.copy_text, getString(R.string.no_text_found))
+                Dialogs.message(this@EditorActivity, R.string.copy_text,
+                    getString(R.string.no_text_found) + (lastTextError?.let { "\n\n($it)" } ?: ""))
+                lastTextError = null
                 return@launch
             }
             val et = android.widget.EditText(this@EditorActivity).apply {
