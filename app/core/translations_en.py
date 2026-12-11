@@ -396,4 +396,13 @@ EN = {
     'نسخ': 'Copy',
     'نسخ الملفات': 'Copy files',
     'نسخ نص الصفحة كاملة': 'Copy all page text',
+    'انقر في أي مكان واكتب مباشرة. انقر خارج النص أو Ctrl+Enter للإنهاء، Esc للإلغاء.': 'Click anywhere and type directly. Click outside the text or press Ctrl+Enter to finish, Esc to cancel.',
+    'تثبيت': 'Pin',
+    'تثبيت شريط الأدوات كاملاً أو طيّه في قائمة منسدلة': 'Pin the full tools bar, or fold it into a drop-down menu',
+    'تم التعرف على النص ونسخه ({n} حرف) — الصقه بـ Ctrl+V': 'Text recognised and copied ({n} characters), paste it with Ctrl+V',
+    'خيارات النص...': 'Text options...',
+    'قطارة': 'Eyedropper',
+    'مثبّت': 'Pinned',
+    'هذه الصفحة صورة ممسوحة ولا تحتوي نصاً. التعرف على النص (OCR) يحتاج ويندوز 10 أو 11.': 'This page is a scanned image with no text. Text recognition (OCR) needs Windows 10 or 11.',
+    'لم يتم التعرف على نص في هذه المنطقة. للعربية أضف اللغة العربية من إعدادات ويندوز ← الوقت واللغة.': 'No text was recognised here. For Arabic, add the Arabic language in Windows Settings > Time & language.',
 }

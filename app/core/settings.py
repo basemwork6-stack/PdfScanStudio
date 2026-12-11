@@ -10,7 +10,7 @@ DEFAULTS = {
     "language": "ar",           # ar | en  (the installer writes this value)
     "theme": "light",           # light | dark
     "ui_scale": 100,            # percent
-    "ui_font": "BSM Naskh",  # interface font family ("" = Windows default)
+    "ui_font": "Markazi Text",  # interface font family ("" = Windows default)
     "sidebar_compact": False,
     "printer/default": "",
     "recent_files": [],
@@ -30,6 +30,7 @@ DEFAULTS = {
     "editor/font_family": "Tahoma",
     "editor/font_size": 14.0,
     "editor/brush_size": 20,
+    "editor/pin_tools": False,
 }
 
 
@@ -75,6 +76,10 @@ def add_recent(path: str, limit: int = 12) -> None:
 def migrate_from_old() -> None:
     """Copy settings saved by the previous name (PdfScanStudio) once."""
     new = _qs()
+    # v2.3-2.5 "BSM Naskh" font was replaced by Markazi Text (its text copies correctly from PDFs)
+    for key in ("ui_font", "editor/font_family"):
+        if new.value(key) == "BSM Naskh":
+            new.setValue(key, "Markazi Text")
     if new.value("migrated_v21", False) in (True, "true"):
         return
     old = QSettings("PdfScanStudio", "PdfScanStudio")

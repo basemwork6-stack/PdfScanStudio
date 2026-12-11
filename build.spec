@@ -36,7 +36,10 @@ a = Analysis(
     ["main.py"],
     pathex=["."],
     datas=datas,
-    hiddenimports=["win32com", "win32com.client", "pythoncom", "pywintypes", "onnxruntime", "app.core.translations_en"],
+    hiddenimports=["win32com", "win32com.client", "pythoncom", "pywintypes", "onnxruntime", "app.core.translations_en",
+                   "segno", "winrt.system", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
+                   "winrt.windows.globalization", "winrt.windows.foundation", "winrt.windows.foundation.collections",
+                   "winrt.windows.storage.streams"],
     excludes=excluded,
     noarchive=False,
 )

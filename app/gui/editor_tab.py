@@ -15,7 +15,7 @@ from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, 
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFontComboBox, QFormLayout, QHBoxLayout, QGraphicsEllipseItem, QGraphicsPathItem,
-                               QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
+                               QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsTextItem, QGraphicsView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QMenu, QPlainTextEdit, QSlider, QSpinBox, QSplitter, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
@@ -114,11 +114,77 @@ class TextItem(QGraphicsPixmapItem):
     def contextMenuEvent(self, e):
         m = QMenu()
         m.addAction(theme.icon("mdi6.pencil-outline"), tr("تعديل النص"), lambda: self.editor.edit_text_obj(self.obj))
+        m.addAction(theme.icon("mdi6.format-font"), tr("خيارات النص..."), lambda: self.editor.edit_text_dialog(self.obj))
+        m.addAction(theme.icon("mdi6.content-copy"), tr("نسخ"),
+                    lambda: QApplication.clipboard().setText(self.obj.text))
         m.addAction(theme.icon("mdi6.eyedropper"), tr("لون النص من الملف (قطارة)"),
                     lambda: self.editor.recolor_text_from_page(self.obj))
         m.addAction(theme.icon("mdi6.palette-outline"), tr("لون النص..."), lambda: self.editor.recolor_text_dialog(self.obj))
         m.addAction(theme.icon("mdi6.delete-outline"), tr("حذف النص"), lambda: self.editor.delete_text_obj(self.obj))
         m.exec(e.screenPos())
+
+
+class InlineText(QGraphicsTextItem):
+    """Type directly on the page; committed into a movable text box when done."""
+
+    def __init__(self, editor: "EditorTab", scene_pt: QPointF, obj: TextObj | None = None):
+        super().__init__()
+        self.editor = editor
+        self.obj = obj
+        self.anchor = QPointF(scene_pt)
+        self.setTextInteractionFlags(Qt.TextEditorInteraction)
+        self.document().setDocumentMargin(2)
+        self.setZValue(60)
+        if obj is not None:
+            self.setPlainText(obj.text)
+        self.apply_style()
+        self.document().contentsChanged.connect(self._reposition)
+        self._reposition()
+
+    def apply_style(self):
+        e = self.editor
+        fam, size, bold = e.font_family, e.font_size, e.bold
+        color = QColor.fromRgbF(*self.obj.color) if self.obj is not None else e.color
+        f = QFont(fam)
+        f.setPixelSize(max(4, round(size * e.zoom)))
+        f.setBold(bold)
+        self.setFont(f)
+        self.setDefaultTextColor(color)
+        self._reposition()
+
+    def is_rtl_text(self):
+        t = self.toPlainText()
+        return pdf_ops._has_arabic(t) if t.strip() else is_rtl()
+
+    def _reposition(self):
+        if self.obj is not None:
+            return  # editing an existing box: keep its place
+        w = self.boundingRect().width()
+        h = self.font().pixelSize()
+        y = self.anchor.y() - h * 0.8
+        self.setPos(self.anchor.x() - w if self.is_rtl_text() else self.anchor.x(), y)
+
+    def paint(self, painter, option, widget=None):
+        painter.setPen(QPen(QColor("#1e88e5"), 1, Qt.DashLine))
+        painter.drawRect(self.boundingRect().adjusted(0, 0, -1, -1))
+        super().paint(painter, option, widget)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.editor.cancel_inline()
+            return
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter) and e.modifiers() & Qt.ControlModifier:
+            self.editor.commit_inline()
+            return
+        super().keyPressEvent(e)
+
+
+def _clean_text(text: str) -> str:
+    """PDF text -> normal text: Arabic presentation forms/ligatures back to letters, no odd spaces."""
+    import unicodedata
+    text = unicodedata.normalize("NFKC", text).replace("\xa0", " ")
+    lines = [" ".join(line.split()) for line in text.splitlines()]
+    return "\n".join(line for line in lines if line).strip()
 
 
 def _swatch(color: QColor) -> QIcon:
@@ -234,6 +300,8 @@ class PageView(QGraphicsView):
         self.setOptimizationFlag(QGraphicsView.DontSavePainterState, True)
         self.setRenderHint(QPainter.SmoothPixmapTransform, True)
         self.pick_once = None  # callback(QPointF) for a one-shot eyedropper
+        self.inline_active = None  # callables set by the editor
+        self.finish_inline = None
 
     def set_image(self, img):
         self.scene().clear()
@@ -279,7 +347,14 @@ class PageView(QGraphicsView):
             cb, self.pick_once = self.pick_once, None
             cb(self.mapToScene(e.position().toPoint()))
             return
-        if not self._is_stroke_tool() and isinstance(self.itemAt(e.position().toPoint()), TextItem):
+        hit = self.itemAt(e.position().toPoint())
+        if isinstance(hit, InlineText):
+            return super().mousePressEvent(e)
+        if self.inline_active is not None and self.inline_active():
+            self.finish_inline()
+            if self.tool == "text":
+                return  # the click only ends the current text
+        if not self._is_stroke_tool() and isinstance(hit, TextItem):
             return super().mousePressEvent(e)
         if self.tool == "browse" or self.page_item is None or e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
@@ -372,6 +447,9 @@ class EditorTab(QWidget):
         self.view.path_drawn.connect(self.on_path)
         self.view.clicked.connect(self.on_click)
         self.view.stroke_started.connect(self.on_stroke_start)
+        self._inline = None
+        self.view.inline_active = lambda: self._inline is not None
+        self.view.finish_inline = self.commit_inline
         self.view.wheel_zoom.connect(lambda d: self.set_zoom(self.zoom * (1.15 if d > 0 else 1 / 1.15)))
 
         self.thumbs = QListWidget()
@@ -493,52 +571,136 @@ class EditorTab(QWidget):
             self.tool_actions[key] = a
         self.tool_actions["browse"].setChecked(True)
         self.tool_actions["ai_erase"].setIcon(theme.icon("mdi6.auto-fix", color="#e53935"))
+        self.tools_bar = tools_tb
         self.props_bar = tb = QToolBar()
+        tb.setIconSize(QSize(20, 20))
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self._prop_groups: dict[str, list] = {}
 
-        self.color_btn = QToolButton()
-        self.color_btn.setText(tr("لون النص والقلم"))
+        def add(group, w):
+            self._prop_groups.setdefault(group, []).append(tb.addWidget(w))
+            return w
+
+        # tools as a drop-down + pin button (pinned = full tools row always shown)
+        self.tool_menu_btn = QToolButton()
+        self.tool_menu_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.tool_menu_btn.setPopupMode(QToolButton.InstantPopup)
+        self.tool_menu_btn.setObjectName("toolMenu")
+        menu = QMenu(self)
+        for key, _, _ in TOOLS:
+            menu.addAction(self.tool_actions[key])
+        self.tool_menu_btn.setMenu(menu)
+        self._tool_menu_action = tb.addWidget(self.tool_menu_btn)
+        self.pin_btn = QToolButton()
+        self.pin_btn.setCheckable(True)
+        self.pin_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.pin_btn.setToolTip(tr("تثبيت شريط الأدوات كاملاً أو طيّه في قائمة منسدلة"))
+        self.pin_btn.toggled.connect(self.set_tools_pinned)
+        tb.addWidget(self.pin_btn)
+        tb.addSeparator()
+
+        # colour (text / pen)
+        self.color_btn = add("color", QToolButton())
+        self.color_btn.setText(tr("اللون"))
         self.color_btn.setToolTip(tr("لون الكتابة الجديدة والقلم، ويتغير لون النص المحدد أيضاً"))
         self.color_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.color_btn.clicked.connect(self.pick_color)
-        tb.addWidget(self.color_btn)
-        self.text_drop_btn = QToolButton()
+        self.text_drop_btn = add("color", QToolButton())
         self.text_drop_btn.setIcon(theme.icon("mdi6.eyedropper"))
-        self.text_drop_btn.setText(tr("قطارة للنص"))
+        self.text_drop_btn.setText(tr("قطارة"))
         self.text_drop_btn.setToolTip(tr("خذ لون النص من أي مكان في الملف. إذا كان هناك نص محدد يتغير لونه مباشرة"))
         self.text_drop_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.text_drop_btn.clicked.connect(self.pick_text_color_from_page)
-        tb.addWidget(self.text_drop_btn)
-        self.cover_btn = QToolButton()
+
+        # font (text tool)
+        self.font_box = add("font", QFontComboBox())
+        self.font_box.setCurrentFont(QFont(self.font_family))
+        self.font_box.setMaximumWidth(200)
+        self.font_box.currentFontChanged.connect(self._font_props_changed)
+        self.size_box = add("font", QDoubleSpinBox())
+        self.size_box.setRange(4, 200)
+        self.size_box.setValue(self.font_size)
+        self.size_box.setSuffix(" pt")
+        self.size_box.valueChanged.connect(self._font_props_changed)
+        self.bold_btn = add("font", QToolButton())
+        self.bold_btn.setIcon(theme.icon("mdi6.format-bold"))
+        self.bold_btn.setCheckable(True)
+        self.bold_btn.setToolTip(tr("غامق"))
+        self.bold_btn.toggled.connect(self._font_props_changed)
+
+        # cover / brush
+        self.cover_btn = add("cover", QToolButton())
         self.cover_btn.setText(tr("لون التغطية"))
         self.cover_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.cover_btn.clicked.connect(self.pick_cover_color)
-        tb.addWidget(self.cover_btn)
-        self.auto_color = QCheckBox(tr("لون تلقائي من الملف"))
+        self.auto_color = add("auto", QCheckBox(tr("لون تلقائي من الملف")))
         self.auto_color.setToolTip(tr("تأخذ الفرشاة لون المكان الذي تبدأ منه الرسم تلقائياً"))
         self.auto_color.setChecked(True)
-        tb.addWidget(self.auto_color)
-        tb.addWidget(QLabel("  " + tr("حجم الفرشاة:") + " "))
-        self.brush_size = QSpinBox()
+        add("brush", QLabel("  " + tr("حجم الفرشاة:") + " "))
+        self.brush_size = add("brush", QSpinBox())
         self.brush_size.setRange(2, 200)
         self.brush_size.setValue(settings.get("editor/brush_size"))
         self.brush_size.setSuffix(" pt")
         self.brush_size.valueChanged.connect(self._update_stroke_view)
-        tb.addWidget(self.brush_size)
         for size in (5, 10, 20, 40, 80):
-            b = QToolButton()
+            b = add("brush", QToolButton())
             b.setText(str(size))
             b.setToolTip(tr("حجم الفرشاة") + f" {size}")
             b.clicked.connect(lambda _=False, s=size: self.brush_size.setValue(s))
-            tb.addWidget(b)
-        tb.addWidget(QLabel("  " + tr("سُمك القلم:") + " "))
-        self.width_spin = QDoubleSpinBox()
+        add("width", QLabel("  " + tr("سُمك القلم:") + " "))
+        self.width_spin = add("width", QDoubleSpinBox())
         self.width_spin.setRange(0.5, 20)
         self.width_spin.setValue(2)
         self.width_spin.valueChanged.connect(self._update_stroke_view)
-        tb.addWidget(self.width_spin)
+        self.hint_lbl = add("hint", QLabel())
+        self.hint_lbl.setObjectName("subtitle")
         self._paint_colors()
+        self.pin_btn.setChecked(bool(settings.get("editor/pin_tools")))
+        self.set_tools_pinned(self.pin_btn.isChecked())
+        self._update_props("browse")
         return tools_tb
+
+    PROPS_FOR_TOOL = {
+        "browse": [], "select_text": [], "text": ["font", "color"], "pen": ["color", "width"],
+        "highlight": [], "rect": ["color", "width"], "brush": ["cover", "auto", "brush"],
+        "cover": ["cover"], "picker": ["color", "cover"], "ai_erase": ["brush"], "image": [], "crop": [],
+    }
+
+    def _update_props(self, tool):
+        show = set(self.PROPS_FOR_TOOL.get(tool, [])) | {"hint"}
+        for group, actions in self._prop_groups.items():
+            for a in actions:
+                a.setVisible(group in show)
+        a = self.tool_actions.get(tool)
+        if a is not None:
+            self.tool_menu_btn.setIcon(a.icon())
+            self.tool_menu_btn.setText(a.text())
+
+    def set_tools_pinned(self, pinned: bool):
+        settings.set("editor/pin_tools", bool(pinned))
+        self.tools_bar.setVisible(pinned)
+        self._tool_menu_action.setVisible(not pinned)
+        self.pin_btn.setIcon(theme.icon("mdi6.pin" if pinned else "mdi6.pin-outline"))
+        self.pin_btn.setText(tr("مثبّت") if pinned else tr("تثبيت"))
+
+    def _font_props_changed(self, *a):
+        if not hasattr(self, "bold_btn"):
+            return
+        self.font_family = self.font_box.currentFont().family()
+        self.font_size = self.size_box.value()
+        self.bold = self.bold_btn.isChecked()
+        settings.set("editor/font_family", self.font_family)
+        settings.set("editor/font_size", self.font_size)
+        if getattr(self, "_inline", None) is not None:
+            self._inline.apply_style()
+            return
+        sel = self._selected_text_obj() if self.doc else None
+        if sel is not None and (sel.family, sel.size, sel.bold) != (self.font_family, self.font_size, self.bold):
+            self._snapshot(doc_changes=False)
+            sel.family, sel.size, sel.bold = self.font_family, self.font_size, self.bold
+            self._fit_obj(sel)
+            self.dirty = True
+            self.render()
 
     def _build_ai_bar(self):
         bar = QToolBar()
@@ -607,6 +769,8 @@ class EditorTab(QWidget):
         if c.isValid():
             self.color = c
             self._paint_colors()
+            if self._inline_color(c):
+                return
             if sel is not None:
                 self._apply_text_color(sel, c)
 
@@ -617,6 +781,8 @@ class EditorTab(QWidget):
             return
         self.color = c
         self._paint_colors()
+        if self._inline_color(c):
+            return
         if sel is not None:
             self._apply_text_color(sel, c)
         else:
@@ -643,7 +809,7 @@ class EditorTab(QWidget):
         self._update_stroke_view()
         hints = {
             "browse": "اسحب للتنقل داخل الصفحة. Ctrl + عجلة الفأرة للتكبير والتصغير.",
-            "text": "انقر في مكان الكتابة أو ارسم مربعاً للنص.",
+            "text": "انقر في أي مكان واكتب مباشرة. انقر خارج النص أو Ctrl+Enter للإنهاء، Esc للإلغاء.",
             "pen": "ارسم بالفأرة مباشرة على الصفحة.",
             "highlight": "ارسم مربعاً حول النص المراد تظليله.",
             "rect": "ارسم مستطيلاً.",
@@ -656,6 +822,9 @@ class EditorTab(QWidget):
             "crop": "ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به.",
         }
         self.status.emit(tr(hints.get(key, "")))
+        if hasattr(self, "hint_lbl"):
+            self._update_props(key)
+            self.hint_lbl.setText("  " + tr(hints.get(key, "")))
 
     # ------------------------------------------------------------ drag & drop to open
     def dragEnterEvent(self, e):
@@ -828,6 +997,8 @@ class EditorTab(QWidget):
     def render(self):
         if not self.doc:
             return
+        if getattr(self, "_inline", None) is not None:
+            self.commit_inline(rerender=False)
         self.page_no = max(0, min(self.page_no, len(self.doc) - 1))
         page = self.doc[self.page_no]
         dpr = self.devicePixelRatioF()
@@ -977,7 +1148,93 @@ class EditorTab(QWidget):
         self.dirty = True
         self.status.emit(tr("تم تحريك النص"))
 
+    # ------------------------------------------------------------ direct (inline) typing
+    def start_inline(self, scene_pt: QPointF, obj: TextObj | None = None):
+        self.commit_inline()
+        item = InlineText(self, scene_pt, obj)
+        if obj is not None:
+            item.setPos(obj.rect[0] * self.zoom, obj.rect[1] * self.zoom)
+            for it in self.view.scene().items():
+                if isinstance(it, TextItem) and it.obj is obj:
+                    it.setVisible(False)
+            self.font_box.blockSignals(True)
+            self.size_box.blockSignals(True)
+            self.bold_btn.blockSignals(True)
+            self.font_box.setCurrentFont(QFont(obj.family))
+            self.size_box.setValue(obj.size)
+            self.bold_btn.setChecked(obj.bold)
+            self.font_box.blockSignals(False)
+            self.size_box.blockSignals(False)
+            self.bold_btn.blockSignals(False)
+            self.font_family, self.font_size, self.bold = obj.family, obj.size, obj.bold
+            item.apply_style()
+        self.view.scene().addItem(item)
+        self._inline = item
+        item.setFocus()
+        self.view.setFocus()
+        if obj is not None:
+            cur = item.textCursor()
+            cur.movePosition(cur.MoveOperation.End)
+            item.setTextCursor(cur)
+
+    def cancel_inline(self):
+        item, self._inline = getattr(self, "_inline", None), None
+        if item is not None:
+            try:
+                self.view.scene().removeItem(item)
+            except RuntimeError:
+                pass
+            if item.obj is not None:
+                self.render()
+
+    def commit_inline(self, rerender=True):
+        item, self._inline = getattr(self, "_inline", None), None
+        if item is None:
+            return
+        try:
+            text = item.toPlainText().strip()
+            rtl = item.is_rtl_text()
+            pos, width = item.pos(), item.boundingRect().width()
+            fsize = item.font().pixelSize()
+            self.view.scene().removeItem(item)
+        except RuntimeError:  # the scene was cleared under us
+            return
+        obj = item.obj
+        if obj is not None:
+            if text != obj.text or (obj.family, obj.size, obj.bold) != (self.font_family, self.font_size, self.bold):
+                self._snapshot(doc_changes=False)
+                if text:
+                    obj.text = text
+                    obj.family, obj.size, obj.bold = self.font_family, self.font_size, self.bold
+                    x0, y0, x1, y1 = obj.rect
+                    page_w = self.doc[obj.page].rect.width
+                    need = min(page_w - 10, width / self.zoom + obj.size * 1.5)
+                    if need > x1 - x0:
+                        if rtl:
+                            x0 = max(5, x1 - need)
+                        else:
+                            x1 = min(page_w - 5, x0 + need)
+                    obj.rect = (x0, y0, x1, y1)
+                    self._fit_obj(obj)
+                else:
+                    self.text_objs.remove(obj)
+                self.dirty = True
+            if rerender:
+                self.render()
+            return
+        if not text:
+            return
+        x = (pos.x() + width) if rtl else pos.x()
+        y = pos.y() + fsize * 0.8
+        self.insert_text_at(None, text, anchor_click=self._to_pdf_point(QPointF(x, y)))
+
     def edit_text_obj(self, obj: TextObj):
+        if obj.page == self.page_no and not self.doc[obj.page].rotation:
+            self.start_inline(QPointF(obj.rect[0] * self.zoom, obj.rect[1] * self.zoom), obj)
+        else:
+            self.edit_text_dialog(obj)
+
+    def edit_text_dialog(self, obj: TextObj):
         dlg = TextDialog(self, obj.family, obj.size, QColor.fromRgbF(*obj.color), obj.bold)
         dlg.edit.setPlainText(obj.text)
         dlg.setWindowTitle(tr("تعديل النص"))
@@ -1011,6 +1268,7 @@ class EditorTab(QWidget):
 
     def burned_copy(self) -> fitz.Document:
         """A copy of the document with the movable text boxes written into the pages."""
+        self.commit_inline()
         out = fitz.open("pdf", self.doc.tobytes())
         for obj in self.text_objs:
             if 0 <= obj.page < len(out):
@@ -1052,6 +1310,19 @@ class EditorTab(QWidget):
         self.view.viewport().setCursor(old_cursor)
         return result["c"]
 
+    def _inline_color(self, c: QColor) -> bool:
+        """While typing, a new colour applies to the text being typed."""
+        item = getattr(self, "_inline", None)
+        if item is None:
+            return False
+        if item.obj is not None:
+            self._snapshot(doc_changes=False)
+            item.obj.color = (c.redF(), c.greenF(), c.blueF())
+            self.dirty = True
+        item.apply_style()
+        item.setFocus()
+        return True
+
     def _apply_text_color(self, obj: TextObj, c: QColor):
         self._snapshot(doc_changes=False)
         obj.color = (c.redF(), c.greenF(), c.blueF())
@@ -1086,12 +1357,12 @@ class EditorTab(QWidget):
         page = self.doc[self.page_no]
         words = [w for w in page.get_text("words") if fitz.Rect(w[:4]).intersects(rect)]
         if not words:
-            self.status.emit(tr("لا يوجد نص قابل للنسخ هنا (قد تكون الصفحة صورة ممسوحة)"))
+            self._ocr_copy(rect)
             return
         clip = fitz.Rect()
         for w in words:
             clip |= fitz.Rect(w[:4])
-        text = page.get_text("text", clip=clip + (-1, -1, 1, 1)).strip()
+        text = _clean_text(page.get_text("text", clip=clip + (-1, -1, 1, 1)))
         mat = page.rotation_matrix * fitz.Matrix(self.zoom, self.zoom)
         for w in words:
             r = fitz.Rect(w[:4]) * mat
@@ -1103,7 +1374,47 @@ class EditorTab(QWidget):
             self._sel_items.append(item)
         self._sel_text = text
         QApplication.clipboard().setText(text)
-        self.status.emit(tr("تم نسخ النص ({n} حرف) — الصقه في أي مكان بـ Ctrl+V", n=len(text)))
+        self._toast(tr("تم نسخ النص ({n} حرف) — الصقه في أي مكان بـ Ctrl+V", n=len(text)))
+
+    def _ocr_copy(self, rect: fitz.Rect | None = None):
+        """No text layer (scanned page): read the area with Windows OCR and copy the result."""
+        from ..core import ocr
+        page = self.doc[self.page_no]
+        clip = (rect & page.rect) if rect is not None else page.rect
+        if clip.is_empty:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            zoom = min(4.0, max(2.0, 1200 / max(1.0, max(clip.width, clip.height))))
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=clip, alpha=False)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+            text = ocr.recognize(arr[:, :, ::-1].copy() if pix.n >= 3 else arr.copy())
+        finally:
+            QApplication.restoreOverrideCursor()
+        if text is None:
+            self._toast(tr("هذه الصفحة صورة ممسوحة ولا تحتوي نصاً. التعرف على النص (OCR) يحتاج ويندوز 10 أو 11."))
+            return
+        if not text.strip():
+            self._toast(tr("لم يتم التعرف على نص في هذه المنطقة. للعربية أضف اللغة العربية من إعدادات ويندوز ← الوقت واللغة."))
+            return
+        QApplication.clipboard().setText(text)
+        self._sel_text = text
+        if rect is not None:
+            r = rect * page.rotation_matrix * fitz.Matrix(self.zoom, self.zoom)
+            item = QGraphicsRectItem(QRectF(r.x0, r.y0, r.width, r.height))
+            item.setPen(QPen(QColor("#1e88e5"), 1, Qt.DashLine))
+            item.setBrush(QBrush(QColor(30, 136, 229, 50)))
+            item.setZValue(40)
+            self.view.scene().addItem(item)
+            self._sel_items.append(item)
+        self._toast(tr("تم التعرف على النص ونسخه ({n} حرف) — الصقه بـ Ctrl+V", n=len(text)))
+
+    def _toast(self, msg: str):
+        """Show a message near the mouse (and in the status bar) so it is not missed."""
+        from PySide6.QtGui import QCursor
+        from PySide6.QtWidgets import QToolTip
+        self.status.emit(msg)
+        QToolTip.showText(QCursor.pos(), msg, self.view, self.view.rect(), 4000)
 
     def copy_text(self):
         sel = self._selected_text_obj()
@@ -1119,7 +1430,11 @@ class EditorTab(QWidget):
     def copy_page_text(self):
         if not self.doc:
             return
-        text = self.doc[self.page_no].get_text("text").strip()
+        text = _clean_text(self.doc[self.page_no].get_text("text"))
+        if not text:
+            self._sel_items = getattr(self, "_sel_items", [])
+            self._ocr_copy(None)
+            return
         QApplication.clipboard().setText(text)
         self.status.emit(tr("تم نسخ النص ({n} حرف) — الصقه في أي مكان بـ Ctrl+V", n=len(text)) if text
                          else tr("لا يوجد نص قابل للنسخ هنا (قد تكون الصفحة صورة ممسوحة)"))
@@ -1182,8 +1497,11 @@ class EditorTab(QWidget):
         if not self.doc:
             return
         if self.view.tool == "text":
-            pt = self._to_pdf_point(p)
-            self.write_text(fitz.Rect(pt.x, pt.y, pt.x + 200, pt.y + 60), anchor_click=pt)
+            if self.doc[self.page_no].rotation:
+                pt = self._to_pdf_point(p)
+                self.write_text(fitz.Rect(pt.x, pt.y, pt.x + 200, pt.y + 60), anchor_click=pt)
+            else:
+                self.start_inline(p)
         elif self.view.tool == "picker":
             c = self._sample_color(p)
             sel = self._selected_text_obj()
@@ -1206,7 +1524,10 @@ class EditorTab(QWidget):
         rect = self._to_pdf_rect(r)
         page = self.doc[self.page_no]
         if tool == "text":
-            self.write_text(rect)
+            if self.doc[self.page_no].rotation:
+                self.write_text(rect)
+            else:
+                self.start_inline(r.topLeft() if not is_rtl() else r.topRight())
         elif tool == "select_text":
             self.select_text_in(rect)
         elif tool == "highlight":

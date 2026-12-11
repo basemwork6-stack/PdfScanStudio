@@ -1,4 +1,3 @@
-import tempfile
 """Quick self-test of the core features (no GUI)."""
 import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -50,4 +49,16 @@ assert urllib.request.urlopen(u + "f/0/share_test.txt", timeout=10).read() == b"
 assert len(share.qr_png(u)) > 100
 srv.stop()
 print("share server OK")
+
+# Windows built-in OCR (for copying text from scanned pages)
+from app.core import ocr
+print("OCR available:", ocr.available(), ocr.languages())
+if ocr.available():
+    import cv2, numpy as np
+    img = np.full((160, 900, 3), 255, np.uint8)
+    cv2.putText(img, "Hello OCR test 2026", (20, 100), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (0, 0, 0), 4)
+    t0 = time.time()
+    txt = ocr.recognize(img)
+    print("OCR result:", repr(txt), f"{time.time() - t0:.2f}s")
+    assert txt and "OCR" in txt.upper(), "OCR failed"
 print("SMOKE TEST OK")

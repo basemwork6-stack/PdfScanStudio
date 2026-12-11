@@ -62,12 +62,14 @@ BUNDLED = {
     "tajawal bold": "Tajawal-Bold.ttf",
     "ibm plex sans arabic": "IBMPlexSansArabic-Regular.ttf",
     "ibm plex sans arabic bold": "IBMPlexSansArabic-Bold.ttf",
-    "bsm naskh": "BSMNaskh-Regular.ttf",
-    "bsm naskh bold": "BSMNaskh-Bold.ttf",
+    "markazi text": "MarkaziText-Regular.ttf",
+    "markazi text bold": "MarkaziText-Bold.ttf",
 }
 
 # Closest free match to the font Claude's chat shows (naskh serif, Arabic + Latin).
-CLAUDE_FONT = "BSM Naskh"  # renamed Noto Naskh Arabic (OFL, no reserved name)
+# Markazi Text (OFL): serif Arabic + Latin, and text written with it can be copied back from the PDF.
+CLAUDE_FONT = "Markazi Text"
+OLD_CLAUDE_FONTS = ("BSM Naskh",)
 
 
 def bundled_font_files() -> list[str]:
