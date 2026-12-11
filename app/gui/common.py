@@ -132,6 +132,18 @@ class FileListWidget(QListWidget):
             import time
             copied = []
             for p in paths:
+                if p.lower().endswith(".pdf"):  # documents become editable page images
+                    try:
+                        doc = fitz.open(p)
+                        base = os.path.splitext(os.path.basename(p))[0]
+                        for page in doc:
+                            dst = os.path.join(self.copy_dir, f"{int(time.time() * 1000)}_{base}_{page.number + 1}.png")
+                            page.get_pixmap(dpi=200, alpha=False).save(dst)
+                            copied.append(dst)
+                        doc.close()
+                    except Exception:
+                        pass
+                    continue
                 if os.path.splitext(p)[1].lower() in IMAGE_EXTS and not os.path.abspath(p).startswith(
                         os.path.abspath(self.copy_dir)) and "pdf_scan_studio" not in p:
                     dst = os.path.join(self.copy_dir, f"{int(time.time() * 1000)}_{os.path.basename(p)}")
@@ -212,6 +224,12 @@ def print_pdf(parent: QWidget, doc: fitz.Document, title: str = tr("مستند")
         return False
     printer = QPrinter(QPrinter.HighResolution)
     printer.setDocName(title)
+    from ..core import settings
+    preferred = settings.get("printer/default")
+    if preferred:
+        from PySide6.QtPrintSupport import QPrinterInfo
+        if preferred in QPrinterInfo.availablePrinterNames():
+            printer.setPrinterName(preferred)
     printer.setFromTo(1, len(doc))
     dlg = QPrintDialog(printer, parent)
     dlg.setWindowTitle(tr("طباعة"))

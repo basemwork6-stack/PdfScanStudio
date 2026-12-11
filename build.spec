@@ -29,6 +29,7 @@ def keep(entry):
 # the LaMa model (~200 MB) is NOT bundled: the app downloads it on first use to keep the installer small
 datas = [(f, "models") for f in glob.glob("models/*.pb")]
 datas += [("assets/icon.ico", "assets"), ("assets/splash.png", "assets")]
+datas += [(f, "assets/fonts") for f in glob.glob("assets/fonts/*")]
 datas += collect_data_files("qtawesome")
 
 a = Analysis(

@@ -43,6 +43,11 @@ def main():
         splash.show()
         app.processEvents()
 
+    # fonts shipped with the app (Cairo, Tajawal, IBM Plex Sans Arabic) become available everywhere
+    from PySide6.QtGui import QFontDatabase
+    from app.core.fonts import bundled_font_files
+    for f in bundled_font_files():
+        QFontDatabase.addApplicationFont(f)
     from app.gui import theme
     theme.apply(app, settings.get("theme"), settings.get("ui_scale"), settings.get("ui_font"))
     from app.gui.main_window import MainWindow

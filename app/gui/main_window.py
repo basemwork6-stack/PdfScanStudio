@@ -13,12 +13,13 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFontCom
 from ..core import settings, winintegration
 from ..core.i18n import is_rtl, language, tr
 from . import theme
+from .devices_page import DevicesPage
 from .editor_tab import EditorTab
 from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "2.2"
+VERSION = "2.3"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -219,6 +220,7 @@ class MainWindow(QMainWindow):
         ("merge", "تحويل ودمج", "mdi6.file-multiple-outline"),
         ("scan", "المسح الضوئي", "mdi6.scanner"),
         ("enhance", "تحسين الجودة", "mdi6.image-auto-adjust"),
+        ("devices", "الطابعات والماسحات", "mdi6.printer-check"),
         ("settings", "الإعدادات", "mdi6.cog-outline"),
     ]
 
@@ -234,10 +236,13 @@ class MainWindow(QMainWindow):
         self.merge = MergeTab()
         self.scan = ScanTab()
         self.enh = EnhanceTab()
+        self.devices = DevicesPage()
+        self.devices.go_scan.connect(lambda: (self.go("scan"), self.scan.do_scan()))
         self.home = HomePage(self)
         self.settings_page = SettingsPage(self)
         self.pages = {"home": self.home, "editor": self.editor, "merge": self.merge, "scan": self.scan,
-                      "enhance": self.enh, "settings": self.settings_page}
+                      "enhance": self.enh, "devices": self.devices,
+                      "settings": self.settings_page}
 
         self.stack = QStackedWidget()
         for key, _, _ in self.PAGES:
@@ -314,7 +319,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(right, 1)
         self.setCentralWidget(central)
 
-        for t in (self.editor, self.merge, self.scan, self.enh):
+        for t in (self.editor, self.merge, self.scan, self.enh, self.devices):
             t.status.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
         self.merge.open_in_editor.connect(self.open_in_editor)
         self.scan.open_in_editor.connect(self.open_in_editor)

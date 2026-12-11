@@ -55,9 +55,30 @@ def _from_registry() -> dict[str, list[tuple[str, str]]]:
     return out
 
 
+BUNDLED = {
+    "cairo": "Cairo.ttf",
+    "cairo bold": "Cairo.ttf",
+    "tajawal": "Tajawal-Regular.ttf",
+    "tajawal bold": "Tajawal-Bold.ttf",
+    "ibm plex sans arabic": "IBMPlexSansArabic-Regular.ttf",
+    "ibm plex sans arabic bold": "IBMPlexSansArabic-Bold.ttf",
+}
+
+
+def bundled_font_files() -> list[str]:
+    from .paths import resource
+    d = resource("assets", "fonts")
+    return [os.path.join(d, f) for f in sorted(set(BUNDLED.values())) if os.path.isfile(os.path.join(d, f))]
+
+
 def font_file(family: str) -> str | None:
     """Best (regular-weight) font file for a family name, or None."""
     global _cache
+    if family.lower() in BUNDLED:
+        from .paths import resource
+        p = resource("assets", "fonts", BUNDLED[family.lower()])
+        if os.path.isfile(p):
+            return p
     if _cache is None:
         _cache = {}
     key = family.lower()

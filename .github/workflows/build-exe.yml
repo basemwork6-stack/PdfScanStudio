@@ -69,6 +69,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "BSM Scanner" --notes "Windows installer and portable version."
-          gh release edit latest --title "BSM Scanner 2.2" --notes "حمّل BSMScanner-Setup.exe وثبّته (اختر العربية أو الإنجليزية أثناء التثبيت). النسخة المحمولة: BSMScanner-Portable.zip"
+          gh release edit latest --title "BSM Scanner 2.3" --notes "حمّل BSMScanner-Setup.exe وثبّته (اختر العربية أو الإنجليزية أثناء التثبيت). النسخة المحمولة: BSMScanner-Portable.zip"
           gh release upload latest installer_output/BSMScanner-Setup.exe installer_output/BSMScanner-Portable.zip --clobber
           for a in PdfScanStudio.exe PdfScanStudio-Setup.exe PdfScanStudio-Portable.zip; do gh release delete-asset latest $a -y || true; done

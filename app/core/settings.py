@@ -12,6 +12,7 @@ DEFAULTS = {
     "ui_scale": 100,            # percent
     "ui_font": "",              # interface font family ("" = Windows default)
     "sidebar_compact": False,
+    "printer/default": "",
     "recent_files": [],
     # scanning defaults
     "scan/profile": "document",  # document | photo

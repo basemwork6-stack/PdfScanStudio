@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPen, QPixmap, QBrush, QImage
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
                                QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QGroupBox,
                                QHBoxLayout, QLabel, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
                                QSlider, QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget)
@@ -17,10 +17,135 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 from ..core import enhance, pdf_ops, scanner, settings
 from ..core.i18n import tr
 from . import theme
-from .common import (IMAGE_FILTER, PDF_FILTER, FileListWidget, bgr_to_qimage, print_files, run_with_progress,
+from .common import (OPEN_FILTER_ALL, IMAGE_FILTER, PDF_FILTER, FileListWidget, bgr_to_qimage, print_files, run_with_progress,
                      thumbnail_for)
 
 DPIS = (100, 150, 200, 300, 400, 600, 1200)
+
+
+def save_pages(files, target, fmt, single, dpi=300, progress=None) -> int:
+    """Save page images as one file (PDF / multi-page TIFF / one long image) or as separate files."""
+    import pymupdf as fitz
+
+    def load(p):
+        img = enhance.read_image(p)
+        if img.ndim == 2:
+            img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        elif img.shape[2] == 4:
+            img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        return img
+
+    def pdf_page(doc, img):
+        ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        h, w = img.shape[:2]
+        page = doc.new_page(width=w * 72 / dpi, height=h * 72 / dpi)
+        page.insert_image(page.rect, stream=buf.tobytes())
+
+    total = len(files)
+    if single:
+        if fmt == "pdf":
+            doc = fitz.open()
+            for i, p in enumerate(files):
+                pdf_page(doc, load(p))
+                if progress:
+                    progress(i + 1, total)
+            doc.save(target, garbage=3, deflate=True)
+        elif fmt == "tif":
+            imgs = [load(p) for p in files]
+            ok, buf = cv2.imencodemulti(".tif", imgs) if hasattr(cv2, "imencodemulti") else (False, None)
+            if ok:
+                buf.tofile(target)
+            else:  # fallback via a temporary path (cv2 can't write unicode paths on Windows)
+                tmp = os.path.join(tempfile.gettempdir(), "bsm_multi.tif")
+                cv2.imwritemulti(tmp, imgs)
+                shutil.move(tmp, target)
+        else:  # one long image, pages stacked vertically
+            imgs = [load(p) for p in files]
+            w = max(i.shape[1] for i in imgs)
+            imgs = [cv2.copyMakeBorder(i, 0, 10, 0, w - i.shape[1], cv2.BORDER_CONSTANT, value=(255, 255, 255))
+                    for i in imgs]
+            enhance.write_image(target, np.vstack(imgs), quality=92)
+        return total
+    for i, p in enumerate(files, 1):
+        name = os.path.join(target, f"scan_{i:03d}")
+        if fmt == "pdf":
+            doc = fitz.open()
+            pdf_page(doc, load(p))
+            doc.save(name + ".pdf", garbage=3, deflate=True)
+        else:
+            enhance.write_image(name + "." + fmt, load(p), quality=95)
+        if progress:
+            progress(i, total)
+    return total
+
+
+class SaveScansDialog(QDialog):
+    def __init__(self, parent, n_selected, n_total, default_fmt="pdf"):
+        super().__init__(parent)
+        self.setWindowTitle(tr("حفظ الصفحات الممسوحة"))
+        self.setLayoutDirection(parent.layoutDirection())
+        lay = QVBoxLayout(self)
+        g1 = QGroupBox(tr("ماذا تريد أن تحفظ؟"))
+        l1 = QVBoxLayout(g1)
+        self.rb_sel = QRadioButton(tr("الصفحات المحددة فقط ({n})", n=n_selected))
+        self.rb_all = QRadioButton(tr("كل الصفحات ({n})", n=n_total))
+        self.rb_sel.setEnabled(n_selected > 0)
+        (self.rb_sel if n_selected > 1 else self.rb_all).setChecked(True)
+        l1.addWidget(self.rb_sel)
+        l1.addWidget(self.rb_all)
+        g2 = QGroupBox(tr("طريقة الحفظ"))
+        l2 = QVBoxLayout(g2)
+        self.rb_one = QRadioButton(tr("ملف واحد يجمع كل الصفحات"))
+        self.rb_sep = QRadioButton(tr("كل صفحة في ملف منفصل"))
+        self.rb_one.setChecked(True)
+        l2.addWidget(self.rb_one)
+        l2.addWidget(self.rb_sep)
+        g3 = QGroupBox(tr("الصيغة"))
+        l3 = QVBoxLayout(g3)
+        self.fmt_combo = QComboBox()
+        for label, key in [(tr("PDF (مستند)"), "pdf"), (tr("JPG (صورة)"), "jpg"), (tr("PNG (صورة بجودة كاملة)"), "png"),
+                           (tr("TIFF (صورة متعددة الصفحات)"), "tif")]:
+            self.fmt_combo.addItem(label, key)
+        i = self.fmt_combo.findData(default_fmt)
+        self.fmt_combo.setCurrentIndex(max(0, i))
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        self.hint.setObjectName("subtitle")
+        l3.addWidget(self.fmt_combo)
+        l3.addWidget(self.hint)
+        for w in (self.rb_one, self.rb_sep):
+            w.toggled.connect(self._hint)
+        self.fmt_combo.currentIndexChanged.connect(self._hint)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText(tr("حفظ"))
+        bb.button(QDialogButtonBox.Cancel).setText(tr("إلغاء"))
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        for w in (g1, g2, g3, bb):
+            lay.addWidget(w)
+        self.resize(420, 0)
+        self._hint()
+
+    def _hint(self, *a):
+        f, one = self.fmt(), self.single()
+        if one and f in ("jpg", "png"):
+            t = tr("ستُدمج الصفحات في صورة واحدة طويلة (الصفحات تحت بعضها).")
+        elif one and f == "tif":
+            t = tr("ملف TIFF واحد يحتوي كل الصفحات.")
+        elif one:
+            t = tr("ملف PDF واحد يحتوي كل الصفحات.")
+        else:
+            t = tr("ستختار مجلداً، وتُحفظ كل صفحة باسم scan_001، scan_002 ...")
+        self.hint.setText(t)
+
+    def only_selected(self):
+        return self.rb_sel.isChecked()
+
+    def single(self):
+        return self.rb_one.isChecked()
+
+    def fmt(self):
+        return self.fmt_combo.currentData()
 
 
 class PagePreview(QGraphicsView):
@@ -173,10 +298,10 @@ class ScanTab(QWidget):
         scan_btn.setObjectName("primary")
         scan_btn.setMinimumHeight(54)
         scan_btn.clicked.connect(self.do_scan)
-        import_btn = QPushButton(theme.icon("mdi6.image-multiple-outline"), tr("استيراد صور"))
+        import_btn = QPushButton(theme.icon("mdi6.file-import-outline"), tr("استيراد صور أو PDF"))
         import_btn.clicked.connect(self.import_images)
 
-        self.list = FileListWidget(accept_pdf=False)
+        self.list = FileListWidget(accept_pdf=True)
         # vertical strip of pages next to a large preview
         self.list.setFlow(QListWidget.TopToBottom)
         self.list.setWrapping(False)
@@ -260,8 +385,6 @@ class ScanTab(QWidget):
         self.settings_panel = QWidget()
         sp = QVBoxLayout(self.settings_panel)
         sp.setContentsMargins(0, 0, 0, 0)
-        sp.addWidget(scan_btn)
-        sp.addWidget(import_btn)
         sp.addWidget(prof_box)
         sp.addWidget(box)
         sp.addStretch()
@@ -274,25 +397,41 @@ class ScanTab(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.settings_scroll = scroll
 
-        toggle = QPushButton(theme.icon("mdi6.tune-vertical"), tr("إظهار/إخفاء الإعدادات"))
-        toggle.clicked.connect(lambda: scroll.setVisible(not scroll.isVisible()))
-
-        bottom = QHBoxLayout()
-        bottom.addWidget(toggle)
-        self.count_lbl = QLabel()
-        bottom.addWidget(self.count_lbl)
-        bottom.addStretch()
-        for icon_name, text, slot in [
-                ("mdi6.image-move", tr("حفظ كصور"), self.save_images),
-                ("mdi6.printer-outline", tr("طباعة"), lambda: print_files(self, self.list.files())),
-                ("mdi6.file-document-edit-outline", tr("فتح الكل في المحرر"), self.to_editor)]:
+        # ---- action bar above the scanned pages
+        toggle = QPushButton(theme.icon("mdi6.tune-vertical"), tr("الإعدادات"))
+        toggle.setCheckable(True)
+        toggle.setChecked(True)
+        toggle.setToolTip(tr("إظهار/إخفاء الإعدادات"))
+        toggle.toggled.connect(scroll.setVisible)
+        scan_btn.setMinimumHeight(40)
+        scan_btn.setMinimumWidth(150)
+        top = QHBoxLayout()
+        top.addWidget(scan_btn)
+        top.addWidget(import_btn)
+        top.addSpacing(12)
+        for icon_name, text, slot in [("mdi6.select-all", tr("تحديد الكل"), self.list.selectAll),
+                                      ("mdi6.select-off", tr("إلغاء التحديد"), self.list.clearSelection)]:
             b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
-            bottom.addWidget(b)
-        save_pdf = QPushButton(theme.icon("mdi6.file-pdf-box", color="white"), tr("حفظ الكل كملف PDF واحد"))
-        save_pdf.setObjectName("primary")
-        save_pdf.clicked.connect(self.save_pdf)
-        bottom.addWidget(save_pdf)
+            top.addWidget(b)
+        self.sel_lbl = QLabel()
+        self.sel_lbl.setObjectName("subtitle")
+        top.addWidget(self.sel_lbl)
+        top.addStretch()
+        for icon_name, text, slot in [
+                ("mdi6.printer-outline", tr("طباعة"), self.print_selected),
+                ("mdi6.file-document-edit-outline", tr("فتح في المحرر"), self.to_editor)]:
+            b = QPushButton(theme.icon(icon_name), text)
+            b.clicked.connect(slot)
+            top.addWidget(b)
+        save_btn = QPushButton(theme.icon("mdi6.content-save-all-outline", color="white"), tr("حفظ..."))
+        save_btn.setObjectName("primary")
+        save_btn.setToolTip(tr("حفظ المحدد أو الكل: ملف واحد أو ملفات منفصلة، PDF أو صور"))
+        save_btn.clicked.connect(self.save_dialog)
+        top.addWidget(save_btn)
+        top.addWidget(toggle)
+        self.count_lbl = QLabel()
+        self.list.itemSelectionChanged.connect(self._update_selection)
 
         main = QHBoxLayout()
         main.addWidget(scroll)
@@ -300,8 +439,8 @@ class ScanTab(QWidget):
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 8)
+        lay.addLayout(top)
         lay.addLayout(main, 1)
-        lay.addLayout(bottom)
         self._loaded = False
         self._history: dict[str, list[bytes]] = {}
         self.work_dir = os.path.join(tempfile.gettempdir(), "bsm_scanner_scans")
@@ -450,9 +589,66 @@ class ScanTab(QWidget):
         self.list.add_files(saved)
         self.status.emit(tr("تم حفظ الصورة:") + f" {dst}")
 
+    # ---------------------------------------------------------- selection & saving
+    def _update_selection(self):
+        n = len(self.list.selectedItems())
+        self.sel_lbl.setText(tr("محدد: {n} من {t}", n=n, t=self.list.count()) if self.list.count() else "")
+
+    def selected_files(self) -> list[str]:
+        rows = sorted(self.list.row(i) for i in self.list.selectedItems())
+        return [self.list.item(r).data(Qt.UserRole) for r in rows]
+
+    def print_selected(self):
+        files = self.selected_files() if len(self.list.selectedItems()) > 1 else self.list.files()
+        print_files(self, files)
+
+    def save_dialog(self):
+        if not self._need_pages():
+            return
+        dlg = SaveScansDialog(self, len(self.list.selectedItems()), self.list.count(),
+                              default_fmt="pdf" if self.profile() == "document" else (self.fmt.currentData() or "jpg"))
+        if dlg.exec() != QDialog.Accepted:
+            return
+        files = self.selected_files() if dlg.only_selected() else self.list.files()
+        if not files:
+            return
+        fmt, single = dlg.fmt(), dlg.single()
+        if single:
+            ext = {"pdf": ".pdf", "jpg": ".jpg", "png": ".png", "tif": ".tif"}[fmt]
+            filters = {"pdf": "PDF (*.pdf)", "jpg": "JPEG (*.jpg)", "png": "PNG (*.png)", "tif": "TIFF (*.tif)"}
+            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ"), "scan" + ext, filters[fmt])
+            if not dst:
+                return
+            if not dst.lower().endswith(ext):
+                dst += ext
+            target = dst
+        else:
+            target = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"))
+            if not target:
+                return
+        dpi = self.dpi.currentData() or 300
+
+        def job(progress=None):
+            return save_pages(files, target, fmt, single, dpi, progress)
+
+        def done(n):
+            if single:
+                settings.add_recent(target)
+            self.status.emit(tr("تم الحفظ:") + f" {target}")
+            msg = tr("تم حفظ {n} صفحة في:", n=len(files)) + f"\n{target}"
+            if single and fmt == "pdf":
+                if QMessageBox.question(self, tr("تم"), msg + "\n\n" + tr("هل تريد فتحه في المحرر؟")) == QMessageBox.Yes:
+                    self.open_in_editor.emit(target)
+            else:
+                QMessageBox.information(self, tr("تم"), msg)
+
+        run_with_progress(self, tr("جارٍ الحفظ..."), job, on_done=done)
+
     # ---------------------------------------------------------- page preview & editing
     def _update_count(self):
         n = self.list.count()
+        if hasattr(self, "sel_lbl"):
+            self._update_selection()
         for i in range(n):  # show page numbers instead of temporary file names
             self.list.item(i).setText(str(i + 1))
         self.count_lbl.setText(tr("{n} صفحة", n=n))
@@ -553,7 +749,7 @@ class ScanTab(QWidget):
             self.open_in_editor.emit(p)
 
     def import_images(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, tr("استيراد صور"), "", IMAGE_FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("استيراد صور أو PDF"), "", OPEN_FILTER_ALL)
         if paths:
             self.list.add_files(paths)
             self.list.setCurrentRow(self.list.count() - 1)
@@ -618,5 +814,6 @@ class ScanTab(QWidget):
         if not self._need_pages():
             return
         tmp = os.path.join(tempfile.gettempdir(), "pdf_scan_studio_scan.pdf")
-        pdf_ops.merge_to_pdf(self.list.files(), tmp, page_size="A4")
+        files = self.selected_files() if len(self.list.selectedItems()) > 1 else self.list.files()
+        pdf_ops.merge_to_pdf(files, tmp, page_size="A4")
         self.open_in_editor.emit(tmp)
