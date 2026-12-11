@@ -142,29 +142,38 @@ class ScanReviewActivity : BaseActivity() {
 
     // ---------------------------------------------------------------- scanning
     private fun scan() {
-        val b = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(Prefs.scanGallery)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(
-                when (Prefs.scanMode) {
-                    "base" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
-                    "filter" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
-                    else -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
+        try {
+            val b = GmsDocumentScannerOptions.Builder()
+                .setGalleryImportAllowed(Prefs.scanGallery)
+                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+                .setScannerMode(
+                    when (Prefs.scanMode) {
+                        "base" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE
+                        "filter" -> GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
+                        else -> GmsDocumentScannerOptions.SCANNER_MODE_FULL
+                    }
+                )
+            if (Prefs.scanPageLimit > 0) b.setPageLimit(Prefs.scanPageLimit)
+            GmsDocumentScanning.getClient(b.build()).getStartScanIntent(this)
+                .addOnSuccessListener { sender ->
+                    try { scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) } catch (_: Throwable) { cameraScan() }
                 }
-            )
-        if (Prefs.scanPageLimit > 0) b.setPageLimit(Prefs.scanPageLimit)
-        GmsDocumentScanning.getClient(b.build()).getStartScanIntent(this)
-            .addOnSuccessListener { sender -> scanLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
-            .addOnFailureListener {
-                Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
-                val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
-                cameraFile = f
-                try {
-                    takePicture.launch(FileProvider.getUriForFile(this, "$packageName.files", f))
-                } catch (e: Exception) {
-                    Dialogs.message(this, R.string.error, e.message ?: e.toString())
-                }
-            }
+                .addOnFailureListener { cameraScan() }
+        } catch (_: Throwable) {
+            // phones without Google Play services (e.g. new Honor/Huawei)
+            cameraScan()
+        }
+    }
+
+    private fun cameraScan() {
+        Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
+        val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
+        cameraFile = f
+        try {
+            takePicture.launch(FileProvider.getUriForFile(this, "$packageName.files", f))
+        } catch (e: Exception) {
+            Dialogs.message(this, R.string.error, e.message ?: e.toString())
+        }
     }
 
     private fun addPages(uris: List<Uri>) {
