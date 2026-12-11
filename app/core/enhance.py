@@ -5,7 +5,7 @@ from .i18n import tr
 import os
 from dataclasses import dataclass
 
-import cv2
+from .lazy import cv2
 import pymupdf as fitz  # PyMuPDF
 import numpy as np
 
@@ -62,8 +62,11 @@ def _ai_model(scale: int):
     return model
 
 
-def ai_available() -> bool:
-    return _ai_model(2) is not None
+def ai_available(load: bool = False) -> bool:
+    """True if the AI upscaler model ships with the app (load=True also checks it can be loaded)."""
+    if load:
+        return _ai_model(2) is not None
+    return os.path.isfile(resource("models", "FSRCNN_x2.pb"))
 
 
 def _upscale(img: np.ndarray, scale: int, use_ai: bool) -> np.ndarray:

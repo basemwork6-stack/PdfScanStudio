@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-import cv2
+from ..core.lazy import cv2
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
                                QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget, QFormLayout)

@@ -7,7 +7,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 
-import cv2
+from ..core.lazy import cv2
 import numpy as np
 import pymupdf as fitz  # PyMuPDF
 from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, Signal

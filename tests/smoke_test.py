@@ -21,7 +21,7 @@ doc.save(os.path.join(d, "t.pdf"))
 print("font file for Arial:", fonts.font_file("Arial"), "| Tahoma:", fonts.font_file("Tahoma"))
 r = enhance.enhance_array(img, enhance.EnhanceOptions(scale=2))
 assert r.shape[:2] == (1200, 900), r.shape
-print("AI upscaler available:", enhance.ai_available())
+print("AI upscaler available:", enhance.ai_available(load=True))
 print("LaMa model available:", inpaint.ai_available())
 # object removal: a black square on a gradient must disappear
 bg = np.tile(np.linspace(80, 200, 640, dtype=np.uint8)[None, :, None], (480, 1, 3))
@@ -32,7 +32,7 @@ err = float(np.abs(res[200:260, 300:360].astype(int) - bg[200:260, 300:360].asty
 print(f"object removal error: {err:.1f} (took {time.time()-t:.1f}s, model session: {inpaint._session is not None})")
 assert err < 25, err
 if os.environ.get("CI"):
-    assert enhance.ai_available() and inpaint.ai_available() and inpaint._session is not None, "AI models missing in CI build"
+    assert enhance.ai_available(load=True) and inpaint.ai_available() and inpaint._session is not None, "AI models missing in CI build"
 print("scanner backend available:", scanner.available())
 assert len(EN) > 200
 print("SMOKE TEST OK")

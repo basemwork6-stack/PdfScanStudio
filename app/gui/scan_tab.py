@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 
-import cv2
+from ..core.lazy import cv2
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPen, QPixmap, QBrush, QImage

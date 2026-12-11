@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 
-import cv2
+from .lazy import cv2
 import numpy as np
 
 from .paths import resource
