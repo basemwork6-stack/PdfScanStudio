@@ -350,4 +350,12 @@ EN = {
     'جارٍ الحفظ...': 'Saving...',
     "خط كلاود": "Claude font",
     "خط نسخ عربي مشابه للخط الذي تقرأ به في Claude، للواجهة والكتابة": "Arabic naskh font similar to the one you read in Claude, for the interface and writing",
+    'اسحب لتحريك النص — الأسهم للتحريك الدقيق — انقر مرتين للتعديل — Delete للحذف': 'Drag to move the text, arrow keys for fine moves, double-click to edit, Delete to remove',
+    'لون النص من الملف (قطارة)': 'Text colour from the file (eyedropper)',
+    'لون النص...': 'Text colour...',
+    'من الملف': 'From file',
+    'خذ لون النص من أي مكان في الملف بالقطارة': 'Pick the text colour from anywhere in the file with the eyedropper',
+    'انقر على أي مكان في الملف لأخذ لونه (Esc للإلغاء)': 'Click anywhere in the file to pick its colour (Esc to cancel)',
+    'تم تغيير لون النص': 'Text colour changed',
+    'انقر على أي مكان في الملف لأخذ لونه للنص والتغطية. لتلوين نص موجود: حدده أولاً ثم انقر على اللون.': 'Click anywhere in the file to take its colour for text and cover. To recolour existing text, select it first, then click the colour.',
 }

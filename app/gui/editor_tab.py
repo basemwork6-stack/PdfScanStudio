@@ -10,11 +10,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 import pymupdf as fitz  # PyMuPDF
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainterPath,
-                           QPen, QPixmap)
+from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
+                           QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-                               QFontComboBox, QFormLayout, QGraphicsEllipseItem, QGraphicsPathItem,
+                               QFontComboBox, QFormLayout, QHBoxLayout, QGraphicsEllipseItem, QGraphicsPathItem,
                                QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QMenu, QPlainTextEdit, QSlider, QSpinBox, QSplitter, QToolBar, QToolButton, QVBoxLayout,
@@ -62,7 +62,12 @@ class TextItem(QGraphicsPixmapItem):
         self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsFocusable)
         self.setCursor(Qt.SizeAllCursor)
         self.setZValue(50)
-        self.setToolTip(tr("اسحب لتحريك النص — انقر مرتين للتعديل — Delete للحذف"))
+        # grab anywhere inside the box (not only on the letters) and keep dragging cheap
+        self.setShapeMode(QGraphicsPixmapItem.ShapeMode.BoundingRectShape)
+        self.setCacheMode(QGraphicsItem.DeviceCoordinateCache)
+        self.setTransformationMode(Qt.SmoothTransformation)
+        self._press_pos = None
+        self.setToolTip(tr("اسحب لتحريك النص — الأسهم للتحريك الدقيق — انقر مرتين للتعديل — Delete للحذف"))
 
     def paint(self, painter, option, widget=None):
         super().paint(painter, option, widget)
@@ -74,8 +79,20 @@ class TextItem(QGraphicsPixmapItem):
         self.update()
         super().hoverEnterEvent(e)
 
+    def mousePressEvent(self, e):
+        self._press_pos = self.pos()
+        self.setCursor(Qt.ClosedHandCursor)
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        super().mouseMoveEvent(e)
+        # keep the page in view while dragging near the edges
+        view = self.editor.view
+        view.ensureVisible(QRectF(e.scenePos(), e.scenePos()).adjusted(-20, -20, 20, 20), 10, 10)
+
     def mouseReleaseEvent(self, e):
         super().mouseReleaseEvent(e)
+        self.setCursor(Qt.SizeAllCursor)
         self.editor.text_moved(self)
 
     def mouseDoubleClickEvent(self, e):
@@ -84,12 +101,21 @@ class TextItem(QGraphicsPixmapItem):
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.editor.delete_text_obj(self.obj)
+        elif e.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            step = (10 if e.modifiers() & Qt.ShiftModifier else 1) * self.editor.zoom
+            dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(e.key(), 0)
+            dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(e.key(), 0)
+            self.moveBy(dx, dy)
+            self.editor.text_moved(self)
         else:
             super().keyPressEvent(e)
 
     def contextMenuEvent(self, e):
         m = QMenu()
         m.addAction(theme.icon("mdi6.pencil-outline"), tr("تعديل النص"), lambda: self.editor.edit_text_obj(self.obj))
+        m.addAction(theme.icon("mdi6.eyedropper"), tr("لون النص من الملف (قطارة)"),
+                    lambda: self.editor.recolor_text_from_page(self.obj))
+        m.addAction(theme.icon("mdi6.palette-outline"), tr("لون النص..."), lambda: self.editor.recolor_text_dialog(self.obj))
         m.addAction(theme.icon("mdi6.delete-outline"), tr("حذف النص"), lambda: self.editor.delete_text_obj(self.obj))
         m.exec(e.screenPos())
 
@@ -103,6 +129,7 @@ def _swatch(color: QColor) -> QIcon:
 class TextDialog(QDialog):
     def __init__(self, parent, family, size, color, bold):
         super().__init__(parent)
+        self.editor = parent
         self.setWindowTitle(tr("كتابة نص"))
         self.setLayoutDirection(Qt.RightToLeft if is_rtl() else Qt.LeftToRight)
         self.edit = QPlainTextEdit()
@@ -120,6 +147,17 @@ class TextDialog(QDialog):
         self.color_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.color_btn.setIcon(_swatch(self.color))
         self.color_btn.clicked.connect(self.pick)
+        self.drop_btn = QToolButton()
+        self.drop_btn.setIcon(theme.icon("mdi6.eyedropper"))
+        self.drop_btn.setText(tr("من الملف"))
+        self.drop_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.drop_btn.setToolTip(tr("خذ لون النص من أي مكان في الملف بالقطارة"))
+        self.drop_btn.clicked.connect(self.pick_from_page)
+        self.drop_btn.setVisible(hasattr(parent, "pick_from_page"))
+        color_row = QHBoxLayout()
+        color_row.addWidget(self.color_btn)
+        color_row.addWidget(self.drop_btn)
+        color_row.addStretch()
         self.font.currentFontChanged.connect(self._preview)
         self.size.valueChanged.connect(self._preview)
         self.bold.toggled.connect(self._preview)
@@ -127,7 +165,7 @@ class TextDialog(QDialog):
         form.addRow(tr("نوع الخط:"), self.font)
         form.addRow(tr("حجم الخط:"), self.size)
         form.addRow("", self.bold)
-        form.addRow(tr("لون النص:"), self.color_btn)
+        form.addRow(tr("لون النص:"), color_row)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText(tr("إدراج"))
         bb.button(QDialogButtonBox.Cancel).setText(tr("إلغاء"))
@@ -150,9 +188,21 @@ class TextDialog(QDialog):
     def pick(self):
         c = QColorDialog.getColor(self.color, self, tr("اختر اللون"))
         if c.isValid():
-            self.color = c
-            self.color_btn.setIcon(_swatch(c))
-            self._preview()
+            self._set_color(c)
+
+    def _set_color(self, c):
+        self.color = c
+        self.color_btn.setIcon(_swatch(c))
+        self._preview()
+
+    def pick_from_page(self):
+        self.hide()
+        c = self.editor.pick_from_page()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if c is not None:
+            self._set_color(c)
 
 
 class PageView(QGraphicsView):
@@ -179,6 +229,10 @@ class PageView(QGraphicsView):
         self.page_item = None
         self.setDragMode(QGraphicsView.ScrollHandDrag)
         self.setMouseTracking(True)
+        self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
+        self.setOptimizationFlag(QGraphicsView.DontSavePainterState, True)
+        self.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        self.pick_once = None  # callback(QPointF) for a one-shot eyedropper
 
     def set_image(self, img):
         self.scene().clear()
@@ -220,7 +274,11 @@ class PageView(QGraphicsView):
         self._cursor_ring.setVisible(True)
 
     def mousePressEvent(self, e):
-        if self.tool in ("browse", "text", "picker") and isinstance(self.itemAt(e.position().toPoint()), TextItem):
+        if self.pick_once is not None and e.button() == Qt.LeftButton:
+            cb, self.pick_once = self.pick_once, None
+            cb(self.mapToScene(e.position().toPoint()))
+            return
+        if not self._is_stroke_tool() and isinstance(self.itemAt(e.position().toPoint()), TextItem):
             return super().mousePressEvent(e)
         if self.tool == "browse" or self.page_item is None or e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
@@ -556,7 +614,7 @@ class EditorTab(QWidget):
             "rect": "ارسم مستطيلاً.",
             "brush": "امسح أو غطِّ بالفرشاة. اللون يُؤخذ تلقائياً من مكان البدء، أو اختره بالقطارة.",
             "cover": "ارسم مربعاً لتغطيته بلون التغطية.",
-            "picker": "انقر على أي مكان في الملف لأخذ لونه كلون للتغطية.",
+            "picker": "انقر على أي مكان في الملف لأخذ لونه للنص والتغطية. لتلوين نص موجود: حدده أولاً ثم انقر على اللون.",
             "ai_erase": "لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».",
             "image": "ارسم مربعاً لوضع صورة أو توقيع فيه.",
             "crop": "ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به.",
@@ -931,6 +989,56 @@ class EditorTab(QWidget):
                 self.cover_color = c
                 self._paint_colors()
 
+    # ------------------------------------------------------------ eyedropper for text colour
+    def pick_from_page(self) -> QColor | None:
+        """Let the user click anywhere on the page and return that colour (Esc cancels)."""
+        if not self.doc:
+            return None
+        result = {"c": None}
+        loop = QEventLoop()
+        old_cursor = self.view.viewport().cursor()
+        self.view.viewport().setCursor(Qt.CrossCursor)
+        self.status.emit(tr("انقر على أي مكان في الملف لأخذ لونه (Esc للإلغاء)"))
+
+        def done(p):
+            result["c"] = self._sample_color(p)
+            loop.quit()
+
+        esc = QShortcut(QKeySequence(Qt.Key_Escape), self.window())
+        esc.activated.connect(lambda: (setattr(self.view, "pick_once", None), loop.quit()))
+        self.view.pick_once = done
+        self.window().raise_()
+        self.window().activateWindow()
+        loop.exec()
+        esc.setEnabled(False)
+        esc.deleteLater()
+        self.view.pick_once = None
+        self.view.viewport().setCursor(old_cursor)
+        return result["c"]
+
+    def _apply_text_color(self, obj: TextObj, c: QColor):
+        self._snapshot(doc_changes=False)
+        obj.color = (c.redF(), c.greenF(), c.blueF())
+        self.dirty = True
+        self.render()
+        self.status.emit(tr("تم تغيير لون النص") + f" {c.name()}")
+
+    def recolor_text_from_page(self, obj: TextObj):
+        c = self.pick_from_page()
+        if c is not None:
+            self._apply_text_color(obj, c)
+
+    def recolor_text_dialog(self, obj: TextObj):
+        c = QColorDialog.getColor(QColor.fromRgbF(*obj.color), self, tr("لون النص..."))
+        if c.isValid():
+            self._apply_text_color(obj, c)
+
+    def _selected_text_obj(self):
+        for it in self.view.scene().selectedItems():
+            if isinstance(it, TextItem):
+                return it.obj
+        return None
+
     def on_click(self, p: QPointF):
         if not self.doc:
             return
@@ -939,7 +1047,12 @@ class EditorTab(QWidget):
             self.write_text(fitz.Rect(pt.x, pt.y, pt.x + 200, pt.y + 60), anchor_click=pt)
         elif self.view.tool == "picker":
             c = self._sample_color(p)
+            sel = self._selected_text_obj()
+            if c is not None and sel is not None:
+                self._apply_text_color(sel, c)
+                return
             if c is not None:
+                self.color = c  # also the text / pen colour
                 self.cover_color = c
                 self.auto_color.setChecked(False)
                 self._paint_colors()
