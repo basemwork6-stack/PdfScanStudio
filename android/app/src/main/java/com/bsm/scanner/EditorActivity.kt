@@ -271,7 +271,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         pv.tool = t
         val sel = ContextCompat.getColor(this, R.color.brand)
         for ((tool, b) in toolButtons) {
-            val on = tool == t || (t == PageView.Tool.PICK && tool == PageView.Tool.BRUSH)
+            val on = tool == t || (t == PageView.Tool.PICK && tool == (if (textColorPick != null) PageView.Tool.TEXT else PageView.Tool.BRUSH))
             b.setTextColor(if (on) sel else defaultTextColor())
             b.iconTint = ColorStateList.valueOf(if (on) sel else defaultTextColor())
             b.setBackgroundColor(if (on) (sel and 0x00FFFFFF) or 0x22000000 else Color.TRANSPARENT)
