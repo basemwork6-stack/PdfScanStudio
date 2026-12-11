@@ -420,6 +420,7 @@ class ScanTab(QWidget):
         top.addStretch()
         for icon_name, text, slot in [
                 ("mdi6.printer-outline", tr("طباعة"), self.print_selected),
+                ("mdi6.share-variant-outline", tr("مشاركة"), self.share_selected),
                 ("mdi6.file-document-edit-outline", tr("فتح في المحرر"), self.to_editor)]:
             b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
@@ -601,6 +602,25 @@ class ScanTab(QWidget):
     def print_selected(self):
         files = self.selected_files() if len(self.list.selectedItems()) > 1 else self.list.files()
         print_files(self, files)
+
+    def share_selected(self):
+        """Share the selected scans (or all) with a phone / other apps: one PDF plus the page images."""
+        import tempfile
+        from .share_dialog import ShareDialog
+        files = self.selected_files() if self.list.selectedItems() else self.list.files()
+        shared = []
+        if files:
+            d = tempfile.mkdtemp(prefix="bsm_share_")
+            pdf = os.path.join(d, "scans.pdf")
+            try:
+                save_pages(files, pdf, "pdf", True)
+                shared.append(pdf)
+            except Exception:
+                pass
+            shared += files
+        dlg = ShareDialog(self, shared)
+        dlg.open_file.connect(lambda p: self.list.add_files([p]))
+        dlg.exec()
 
     def save_dialog(self):
         if not self._need_pages():

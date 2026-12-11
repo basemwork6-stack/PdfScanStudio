@@ -1,3 +1,4 @@
+import tempfile
 """Quick self-test of the core features (no GUI)."""
 import os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -35,4 +36,18 @@ if os.environ.get("CI"):
     assert enhance.ai_available(load=True) and inpaint.ai_available() and inpaint._session is not None, "AI models missing in CI build"
 print("scanner backend available:", scanner.available())
 assert len(EN) > 200
+
+# phone sharing server: page, download, bad token
+import urllib.request
+from app.core import share
+_tmpf = os.path.join(tempfile.gettempdir(), "share_test.txt")
+open(_tmpf, "w").write("hello")
+srv = share.ShareServer([_tmpf])
+srv.start()
+u = srv.url("127.0.0.1")
+assert "share_test.txt" in urllib.request.urlopen(u, timeout=10).read().decode()
+assert urllib.request.urlopen(u + "f/0/share_test.txt", timeout=10).read() == b"hello"
+assert len(share.qr_png(u)) > 100
+srv.stop()
+print("share server OK")
 print("SMOKE TEST OK")

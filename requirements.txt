@@ -5,3 +5,4 @@ numpy
 pywin32; sys_platform == "win32"
 onnxruntime
 qtawesome
+segno

@@ -13,7 +13,7 @@ import pymupdf as fitz  # PyMuPDF
 from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
-from PySide6.QtWidgets import (QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFontComboBox, QFormLayout, QHBoxLayout, QGraphicsEllipseItem, QGraphicsPathItem,
                                QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
@@ -29,6 +29,7 @@ from .common import (IMAGE_FILTER, OPEN_FILTER_ALL, PDF_FILTER, fitz_pixmap_to_q
 # key, label, icon
 TOOLS = [
     ("browse", "تصفح", "mdi6.hand-back-right-outline"),
+    ("select_text", "تحديد ونسخ نص", "mdi6.cursor-text"),
     ("text", "كتابة نص", "mdi6.format-text"),
     ("pen", "قلم حر", "mdi6.draw"),
     ("highlight", "تظليل", "mdi6.marker"),
@@ -245,7 +246,7 @@ class PageView(QGraphicsView):
     def set_tool(self, tool):
         self.tool = tool
         self.setDragMode(QGraphicsView.ScrollHandDrag if tool == "browse" else QGraphicsView.NoDrag)
-        cur = {"browse": Qt.OpenHandCursor, "text": Qt.IBeamCursor, "picker": Qt.PointingHandCursor}
+        cur = {"browse": Qt.OpenHandCursor, "text": Qt.IBeamCursor, "select_text": Qt.IBeamCursor, "picker": Qt.PointingHandCursor}
         self.viewport().setCursor(cur.get(tool, Qt.CrossCursor))
         if self._cursor_ring is not None:
             self._cursor_ring.setVisible(False)
@@ -426,9 +427,15 @@ class EditorTab(QWidget):
         self._act(tb, "حفظ", "mdi6.content-save-outline", self.save, "Ctrl+S")
         self._act(tb, "حفظ باسم", "mdi6.content-save-edit-outline", self.save_as, "Ctrl+Shift+S")
         self._act(tb, "طباعة", "mdi6.printer-outline", self.print_doc, "Ctrl+P")
+        self._act(tb, "مشاركة", "mdi6.share-variant-outline", self.share)
         tb.addSeparator()
         self._act(tb, "تراجع", "mdi6.undo", self.undo, "Ctrl+Z")
         self._act(tb, "إعادة", "mdi6.redo", self.redo, "Ctrl+Y")
+        for a in (self._act(tb, "نسخ", "mdi6.content-copy", self.copy_text, "Ctrl+C"),
+                  self._act(tb, "لصق", "mdi6.content-paste", self.paste, "Ctrl+V")):
+            w = tb.widgetForAction(a)
+            if w is not None:
+                w.setToolButtonStyle(Qt.ToolButtonIconOnly)
         tb.addSeparator()
         prev_icon, next_icon = (("mdi6.chevron-right", "mdi6.chevron-left") if is_rtl()
                                 else ("mdi6.chevron-left", "mdi6.chevron-right"))
@@ -456,7 +463,8 @@ class EditorTab(QWidget):
                                       ("حذف الصفحة", "mdi6.file-remove-outline", self.delete_page),
                                       ("إضافة صفحة فارغة", "mdi6.file-plus-outline", self.add_blank),
                                       ("إلحاق ملفات أو صور", "mdi6.paperclip", self.append_files),
-                                      ("استخراج صفحات", "mdi6.file-export-outline", self.extract_pages)]:
+                                      ("استخراج صفحات", "mdi6.file-export-outline", self.extract_pages),
+                                      ("نسخ نص الصفحة كاملة", "mdi6.content-copy", self.copy_page_text)]:
             self.page_menu.addAction(theme.icon(icon_name), tr(text), slot)
         pb = QToolButton()
         pb.setText(tr("الصفحات"))
@@ -489,10 +497,18 @@ class EditorTab(QWidget):
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
 
         self.color_btn = QToolButton()
-        self.color_btn.setText(tr("لون القلم"))
+        self.color_btn.setText(tr("لون النص والقلم"))
+        self.color_btn.setToolTip(tr("لون الكتابة الجديدة والقلم، ويتغير لون النص المحدد أيضاً"))
         self.color_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.color_btn.clicked.connect(self.pick_color)
         tb.addWidget(self.color_btn)
+        self.text_drop_btn = QToolButton()
+        self.text_drop_btn.setIcon(theme.icon("mdi6.eyedropper"))
+        self.text_drop_btn.setText(tr("قطارة للنص"))
+        self.text_drop_btn.setToolTip(tr("خذ لون النص من أي مكان في الملف. إذا كان هناك نص محدد يتغير لونه مباشرة"))
+        self.text_drop_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.text_drop_btn.clicked.connect(self.pick_text_color_from_page)
+        tb.addWidget(self.text_drop_btn)
         self.cover_btn = QToolButton()
         self.cover_btn.setText(tr("لون التغطية"))
         self.cover_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -586,10 +602,25 @@ class EditorTab(QWidget):
             self.view.stroke_alpha = 255
 
     def pick_color(self):
+        sel = self._selected_text_obj()
         c = QColorDialog.getColor(self.color, self, tr("اختر اللون"))
         if c.isValid():
             self.color = c
             self._paint_colors()
+            if sel is not None:
+                self._apply_text_color(sel, c)
+
+    def pick_text_color_from_page(self):
+        sel = self._selected_text_obj()
+        c = self.pick_from_page()
+        if c is None:
+            return
+        self.color = c
+        self._paint_colors()
+        if sel is not None:
+            self._apply_text_color(sel, c)
+        else:
+            self.status.emit(tr("لون النص الجديد") + f" {c.name()} — " + tr("اكتب نصاً أو حدد نصاً لتلوينه"))
 
     def pick_cover_color(self):
         c = QColorDialog.getColor(self.cover_color, self, tr("اختر لون التغطية"))
@@ -599,6 +630,10 @@ class EditorTab(QWidget):
             self._paint_colors()
 
     def set_tool(self, key):
+        if key == "picker" and self.view.tool != "picker":
+            self._tool_before_picker = self.view.tool
+        if key != "select_text":
+            self._clear_text_selection()
         if key in self.tool_actions:
             self.tool_actions[key].setChecked(True)
         self.view.set_tool(key)
@@ -615,6 +650,7 @@ class EditorTab(QWidget):
             "brush": "امسح أو غطِّ بالفرشاة. اللون يُؤخذ تلقائياً من مكان البدء، أو اختره بالقطارة.",
             "cover": "ارسم مربعاً لتغطيته بلون التغطية.",
             "picker": "انقر على أي مكان في الملف لأخذ لونه للنص والتغطية. لتلوين نص موجود: حدده أولاً ثم انقر على اللون.",
+            "select_text": "اسحب فوق نص الملف لتحديده ونسخه (Ctrl+C). Ctrl+V يلصق نصاً أو صورة.",
             "ai_erase": "لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».",
             "image": "ارسم مربعاً لوضع صورة أو توقيع فيه.",
             "crop": "ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به.",
@@ -1033,6 +1069,109 @@ class EditorTab(QWidget):
         if c.isValid():
             self._apply_text_color(obj, c)
 
+    # ------------------------------------------------------------ copy / paste / share
+    def _clear_text_selection(self):
+        for it in getattr(self, "_sel_items", []):
+            try:
+                if it.scene() is not None:
+                    it.scene().removeItem(it)
+            except RuntimeError:  # already deleted with the page
+                pass
+        self._sel_items = []
+        self._sel_text = ""
+
+    def select_text_in(self, rect: fitz.Rect):
+        """Select the words of the page inside `rect`, highlight them and copy them."""
+        self._clear_text_selection()
+        page = self.doc[self.page_no]
+        words = [w for w in page.get_text("words") if fitz.Rect(w[:4]).intersects(rect)]
+        if not words:
+            self.status.emit(tr("لا يوجد نص قابل للنسخ هنا (قد تكون الصفحة صورة ممسوحة)"))
+            return
+        clip = fitz.Rect()
+        for w in words:
+            clip |= fitz.Rect(w[:4])
+        text = page.get_text("text", clip=clip + (-1, -1, 1, 1)).strip()
+        mat = page.rotation_matrix * fitz.Matrix(self.zoom, self.zoom)
+        for w in words:
+            r = fitz.Rect(w[:4]) * mat
+            item = QGraphicsRectItem(QRectF(r.x0, r.y0, r.width, r.height))
+            item.setPen(QPen(Qt.NoPen))
+            item.setBrush(QBrush(QColor(30, 136, 229, 70)))
+            item.setZValue(40)
+            self.view.scene().addItem(item)
+            self._sel_items.append(item)
+        self._sel_text = text
+        QApplication.clipboard().setText(text)
+        self.status.emit(tr("تم نسخ النص ({n} حرف) — الصقه في أي مكان بـ Ctrl+V", n=len(text)))
+
+    def copy_text(self):
+        sel = self._selected_text_obj()
+        if sel is not None:
+            QApplication.clipboard().setText(sel.text)
+            self.status.emit(tr("تم نسخ النص"))
+        elif getattr(self, "_sel_text", ""):
+            QApplication.clipboard().setText(self._sel_text)
+            self.status.emit(tr("تم نسخ النص"))
+        else:
+            self.status.emit(tr("اختر أداة «تحديد ونسخ نص» واسحب فوق النص لنسخه"))
+
+    def copy_page_text(self):
+        if not self.doc:
+            return
+        text = self.doc[self.page_no].get_text("text").strip()
+        QApplication.clipboard().setText(text)
+        self.status.emit(tr("تم نسخ النص ({n} حرف) — الصقه في أي مكان بـ Ctrl+V", n=len(text)) if text
+                         else tr("لا يوجد نص قابل للنسخ هنا (قد تكون الصفحة صورة ممسوحة)"))
+
+    def _view_center_pdf(self) -> fitz.Point:
+        c = self.view.mapToScene(self.view.viewport().rect().center())
+        return self._to_pdf_point(c)
+
+    def paste(self):
+        if not self.doc:
+            return
+        md = QApplication.clipboard().mimeData()
+        page = self.doc[self.page_no]
+        center = self._view_center_pdf()
+        if md.hasImage():
+            img = QApplication.clipboard().image()
+            if img.isNull():
+                return
+            tmp = os.path.join(tempfile.gettempdir(), "bsm_paste.png")
+            img.save(tmp, "PNG")
+            w = min(page.rect.width * 0.5, img.width() * 0.75)
+            h = w * img.height() / max(1, img.width())
+            rect = fitz.Rect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2)
+            self._snapshot()
+            pdf_ops.insert_image(page, rect, tmp)
+            self._changed()
+            self.status.emit(tr("تم لصق الصورة"))
+        elif md.hasText() and md.text().strip():
+            text = md.text().strip()
+            pdf_ops_has_ar = pdf_ops._has_arabic(text)
+            x = center.x + 100 if pdf_ops_has_ar else center.x - 100
+            self.insert_text_at(None, text, anchor_click=fitz.Point(x, center.y))
+            self.status.emit(tr("تم لصق النص — اسحبه إلى المكان المطلوب"))
+
+    def share(self):
+        from .share_dialog import ShareDialog
+        files = []
+        if self.doc:
+            name = os.path.splitext(os.path.basename(self.path or "document"))[0] or "document"
+            d = tempfile.mkdtemp(prefix="bsm_share_")
+            out = os.path.join(d, name + ".pdf")
+            try:
+                doc = self.burned_copy()
+                doc.save(out, garbage=3, deflate=True)
+                doc.close()
+                files.append(out)
+            except Exception as e:
+                QMessageBox.warning(self, tr("تنبيه"), str(e))
+        dlg = ShareDialog(self, files)
+        dlg.open_file.connect(self.open_file)
+        dlg.exec()
+
     def _selected_text_obj(self):
         for it in self.view.scene().selectedItems():
             if isinstance(it, TextItem):
@@ -1056,7 +1195,8 @@ class EditorTab(QWidget):
                 self.cover_color = c
                 self.auto_color.setChecked(False)
                 self._paint_colors()
-                self.set_tool("brush")
+                back = getattr(self, "_tool_before_picker", "text")
+                self.set_tool(back if back not in ("picker", "browse", "select_text") else "text")
                 self.status.emit(tr("تم اختيار اللون") + f" {c.name()}")
 
     def on_rect(self, r: QRectF):
@@ -1067,6 +1207,8 @@ class EditorTab(QWidget):
         page = self.doc[self.page_no]
         if tool == "text":
             self.write_text(rect)
+        elif tool == "select_text":
+            self.select_text_in(rect)
         elif tool == "highlight":
             self._snapshot()
             pdf_ops.add_highlight_rect(page, rect, color=(1, 1, 0))
