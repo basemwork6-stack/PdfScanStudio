@@ -81,7 +81,7 @@ object PdfOps {
         }
     }
 
-    private fun displaySize(page: PDPage): Pair<Float, Float> {
+    fun displaySize(page: PDPage): Pair<Float, Float> {
         val cb = page.cropBox
         return if (norm(page.rotation) % 180 == 90) Pair(cb.height, cb.width) else Pair(cb.width, cb.height)
     }

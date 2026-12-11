@@ -179,9 +179,15 @@ class MainActivity : BaseActivity() {
             })
             row.setOnClickListener { openEditor(uri) }
             row.setOnLongClickListener {
-                MaterialAlertDialogBuilder(this).setMessage(R.string.remove_from_recent)
-                    .setPositiveButton(R.string.remove) { _, _ -> Prefs.removeRecent(s); refreshRecent() }
-                    .setNegativeButton(R.string.cancel, null).show()
+                MaterialAlertDialogBuilder(this).setTitle(FileUtil.displayName(this, uri))
+                    .setItems(arrayOf(getString(R.string.open), getString(R.string.share), getString(R.string.print), getString(R.string.remove_from_recent))) { _, w ->
+                        when (w) {
+                            0 -> openEditor(uri)
+                            1 -> try { FileUtil.shareUri(this, uri, "application/pdf") } catch (_: Exception) {}
+                            2 -> printUri(uri)
+                            else -> { Prefs.removeRecent(s); refreshRecent() }
+                        }
+                    }.show()
                 true
             }
             list.addView(row)

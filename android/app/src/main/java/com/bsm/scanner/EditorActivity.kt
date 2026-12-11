@@ -256,6 +256,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         add(PageView.Tool.BRUSH, R.drawable.ic_brush, R.string.tool_brush)
         add(PageView.Tool.ERASER, R.drawable.ic_cleaning_services, R.string.tool_eraser)
         add(PageView.Tool.AI, R.drawable.ic_auto_awesome, R.string.tool_ai)
+        add(PageView.Tool.SELECT, R.drawable.ic_highlight_alt, R.string.tool_select_text)
         add(PageView.Tool.CROP, R.drawable.ic_crop, R.string.tool_crop)
         add(null, R.drawable.ic_collections, R.string.tool_pages) {
             thumbs.visibility = if (thumbs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -330,13 +331,36 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             PageView.Tool.TEXT -> {
                 optionsBar.addView(TextView(this).apply {
                     text = getString(R.string.text_tool_hint)
+                    textSize = 12f
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
+                val sw = Dialogs.swatch(this, pv.selected?.color ?: Prefs.defaultTextColor, 32f)
+                sw.contentDescription = getString(R.string.text_color)
+                fun applyTextColor(c: Int, item: TextItem?) {
+                    if (item != null) { beforeEdit(); item.color = c; onEdited(); pv.selected = item; pv.invalidate() }
+                    else Prefs.defaultTextColor = c
+                    (sw.background as GradientDrawable).setColor(c)
+                    toast(if (item != null) R.string.text_color_changed else R.string.default_text_color_set)
+                }
+                sw.setOnClickListener {
+                    val item = pv.selected
+                    Dialogs.pickColor(this, item?.color ?: Prefs.defaultTextColor,
+                        { pickTextColor { c -> applyTextColor(c, item) } }) { c -> applyTextColor(c, item) }
+                }
+                optionsBar.addView(sw)
                 optionsBar.addView(iconBtn(R.drawable.ic_colorize, R.string.pick_text_color_from_page) {
                     val item = pv.selected
-                    if (item == null) { toast(R.string.select_text_first); return@iconBtn }
-                    pickTextColor { c -> beforeEdit(); item.color = c; onEdited(); pv.selected = item; pv.invalidate() }
+                    pickTextColor { c -> applyTextColor(c, item) }
                 })
+                optionsBar.addView(iconBtn(R.drawable.ic_content_paste, R.string.paste_text) { pasteText() })
+            }
+            PageView.Tool.SELECT -> {
+                optionsBar.addView(TextView(this).apply {
+                    text = getString(R.string.select_text_hint)
+                    textSize = 12f
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                optionsBar.addView(textBtn(R.string.copy_page_text, false) { copyText(null) })
             }
             PageView.Tool.PICK -> if (textColorPick != null) {
                 optionsBar.addView(TextView(this).apply {
@@ -461,6 +485,82 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     override fun onSwipe(next: Boolean) = go(if (next) cur + 1 else cur - 1)
+
+    override fun onSelectRegion(r: RectF) {
+        val b = pv.base ?: return
+        copyText(RectF(r.left / b.width, r.top / b.height, r.right / b.width, r.bottom / b.height))
+    }
+
+    private var textDoc: com.tom_roush.pdfbox.pdmodel.PDDocument? = null
+
+    /** Extracts the PDF text of the current page (or of a normalised region of it) and offers to copy it. */
+    private fun copyText(region: RectF?) {
+        val s = src ?: return
+        val ps = pages[cur]
+        lifecycleScope.launch {
+            val text = try {
+                withContext(Dispatchers.IO) {
+                    val doc = textDoc ?: com.tom_roush.pdfbox.pdmodel.PDDocument.load(s.file).also { textDoc = it }
+                    val page = doc.getPage(ps.origIndex)
+                    if (region == null) {
+                        com.tom_roush.pdfbox.text.PDFTextStripper().apply {
+                            sortByPosition = true; startPage = ps.origIndex + 1; endPage = ps.origIndex + 1
+                        }.getText(doc)
+                    } else {
+                        val (w, h) = PdfOps.displaySize(page)
+                        val st = com.tom_roush.pdfbox.text.PDFTextStripperByArea().apply { sortByPosition = true }
+                        st.addRegion("r", RectF(region.left * w, region.top * h, region.right * w, region.bottom * h))
+                        st.extractRegions(page)
+                        st.getTextForRegion("r")
+                    }
+                }.trim()
+            } catch (e: Throwable) { "" }
+            if (text.isEmpty()) {
+                Dialogs.message(this@EditorActivity, R.string.copy_text, getString(R.string.no_text_found))
+                return@launch
+            }
+            val et = android.widget.EditText(this@EditorActivity).apply {
+                setText(text); setTextIsSelectable(true); minLines = 3; maxLines = 12
+                setPadding(Dialogs.dp(context, 20f), Dialogs.dp(context, 8f), Dialogs.dp(context, 20f), Dialogs.dp(context, 8f))
+            }
+            MaterialAlertDialogBuilder(this@EditorActivity)
+                .setTitle(R.string.copy_text)
+                .setView(et)
+                .setPositiveButton(R.string.copy) { _, _ ->
+                    val sel = if (et.hasSelection()) et.text.substring(et.selectionStart, et.selectionEnd) else et.text.toString()
+                    copyToClipboard(sel)
+                }
+                .setNeutralButton(R.string.share) { _, _ ->
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"; putExtra(Intent.EXTRA_TEXT, et.text.toString())
+                    }, getString(R.string.share)))
+                }
+                .setNegativeButton(R.string.close, null).show()
+        }
+    }
+
+    private fun copyToClipboard(t: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("BSM scanner", t))
+        toast(R.string.copied)
+    }
+
+    /** Pastes the clipboard text onto the page as a movable text box. */
+    private fun pasteText() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        if (t.isNullOrEmpty()) { toast(R.string.clipboard_empty); return }
+        val b = pv.base ?: return
+        val k = pxPerPt()
+        val item = TextItem(t, b.width * 0.1f, b.height * 0.4f, Prefs.defaultTextSize * k, Prefs.defaultTextColor,
+            Prefs.defaultFont, false, -pages[cur].rotation.toFloat())
+        beforeEdit()
+        pages[cur].texts.add(item)
+        pv.selected = item
+        onEdited()
+        pv.invalidate()
+        toast(R.string.pasted_drag)
+    }
 
     // ---------------------------------------------------------------- actions
     private fun applyCrop() {
@@ -654,6 +754,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        try { textDoc?.close() } catch (_: Exception) {}
         src?.close()
         try { src?.file?.delete() } catch (_: Exception) {}
     }

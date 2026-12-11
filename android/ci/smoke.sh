@@ -89,6 +89,15 @@ tap_text "إزالة"; sleep 2
 shot ai_prompt
 tap_text "الوضع السريع"; sleep 8
 shot ai_done
+adb shell input swipe 150 2263 950 2263 300; sleep 1
+tap_text "نسخ نص"; sleep 1
+adb shell input swipe 100 510 680 620 700; sleep 3
+shot copy_text
+tap_text "نسخ"; sleep 1
+tap_text "نص"; sleep 1
+tap_text "لصق نص"; sleep 2
+shot pasted
+adb shell input swipe 150 2263 950 2263 300; sleep 1
 tap_text "قص"; sleep 2
 shot crop
 tap_text "إلغاء"; sleep 1

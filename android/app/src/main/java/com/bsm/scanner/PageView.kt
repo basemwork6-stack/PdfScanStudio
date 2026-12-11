@@ -26,13 +26,14 @@ import kotlin.math.min
  */
 class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
-    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP }
+    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP, SELECT }
 
     interface Listener {
         fun onTapEmpty(x: Float, y: Float) {}
         fun onTextTapped(item: TextItem) {}
         fun onColorPicked(color: Int) {}
         fun onSwipe(next: Boolean) {}
+        fun onSelectRegion(r: RectF) {}
         fun beforeEdit() {}          // push undo snapshot
         fun onEdited() {}            // content changed
     }
@@ -207,7 +208,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         mask?.let { if (tool == Tool.AI) canvas.drawBitmap(it, 0f, 0f, maskPaint) }
         rectStart?.let { s ->
             rectEnd?.let { e ->
-                previewPaint.color = if (tool == Tool.AI) 0x88FF2020.toInt() else brushColor
+                previewPaint.color = when (tool) { Tool.AI -> 0x88FF2020.toInt(); Tool.SELECT -> 0x442196F3; else -> brushColor }
                 canvas.drawRect(min(s[0], e[0]), min(s[1], e[1]), max(s[0], e[0]), max(s[1], e[1]), previewPaint)
             }
         }
@@ -398,6 +399,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 }
             }
             Tool.PICK -> {}
+            Tool.SELECT -> { rectStart = p; rectEnd = p }
             Tool.CROP -> {
                 val e = editCrop ?: return
                 val tol = 24 * density / currentScale()
@@ -459,6 +461,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 invalidate()
             }
             Tool.PICK -> {}
+            Tool.SELECT -> { if (rectStart != null) { rectEnd = p; invalidate() } }
         }
     }
 
@@ -504,6 +507,15 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 pickColor(p)?.let { listener?.onColorPicked(it) }
             }
             Tool.CROP -> cropHandle = 0
+            Tool.SELECT -> {
+                val s0 = rectStart; val e0 = rectEnd
+                if (s0 != null && e0 != null) {
+                    val r = RectF(min(s0[0], e0[0]), min(s0[1], e0[1]), max(s0[0], e0[0]), max(s0[1], e0[1]))
+                    if (r.width() > 4 && r.height() > 4) listener?.onSelectRegion(r)
+                }
+                rectStart = null; rectEnd = null
+                invalidate()
+            }
         }
     }
 

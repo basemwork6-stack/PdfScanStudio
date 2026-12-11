@@ -389,6 +389,29 @@ class ScanReviewActivity : BaseActivity() {
         }
     }
 
+    /** Share the selected (or all) pages as one PDF or as images. */
+    private fun shareDialog() {
+        if (pages.isEmpty()) return
+        MaterialAlertDialogBuilder(this).setTitle(getString(R.string.share_n_pages, targets().size))
+            .setItems(arrayOf(getString(R.string.save_one_pdf), getString(R.string.save_as_images))) { _, w ->
+                if (w == 0) lifecycleScope.launch {
+                    try {
+                        val f = withContext(Dispatchers.IO) { File(cacheDir, "Scan_${FileUtil.stamp()}.pdf").also { buildPdf(it) } }
+                        FileUtil.shareFile(this@ScanReviewActivity, f, "application/pdf")
+                    } catch (e: Throwable) {
+                        Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
+                    }
+                } else {
+                    val uris = ArrayList(targets().map { FileProvider.getUriForFile(this, "$packageName.files", it) })
+                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                        type = "image/jpeg"
+                        putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }, getString(R.string.share)))
+                }
+            }.show()
+    }
+
     private fun printAll() {
         if (pages.isEmpty()) return
         lifecycleScope.launch {
@@ -405,6 +428,8 @@ class ScanReviewActivity : BaseActivity() {
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, R.string.view_size).setIcon(R.drawable.ic_zoom_in)
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 3, 0, R.string.share).setIcon(R.drawable.ic_share)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 2, 0, R.string.open_in_editor)
         return true
     }
@@ -418,6 +443,7 @@ class ScanReviewActivity : BaseActivity() {
                 adapter.notifyDataSetChanged()
             }
             2 -> savePdf(open = true)
+            3 -> shareDialog()
             else -> return super.onOptionsItemSelected(item)
         }
         return true
