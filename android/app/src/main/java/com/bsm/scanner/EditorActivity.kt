@@ -510,7 +510,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                     } else {
                         val (w, h) = PdfOps.displaySize(page)
                         val st = com.tom_roush.pdfbox.text.PDFTextStripperByArea().apply { sortByPosition = true }
-                        st.addRegion("r", RectF(region.left * w, region.top * h, region.right * w, region.bottom * h))
+                        // PDFBox matches text by its baseline, which sits at the bottom of the letters:
+                        // extend the box downwards a little so text the user framed is not missed
+                        val top = region.top * h; val bottom = region.bottom * h
+                        val extra = maxOf(8f, (bottom - top) * 0.35f)
+                        st.addRegion("r", RectF(region.left * w - 2f, top, region.right * w + 2f, bottom + extra))
                         st.extractRegions(page)
                         st.getTextForRegion("r")
                     }
