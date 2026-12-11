@@ -48,6 +48,9 @@ class ScanReviewActivity : BaseActivity() {
     }
 
     private val pages = ArrayList<File>()
+    private val selected = HashSet<File>()
+    private lateinit var saveBtn: MaterialButton
+    private lateinit var selectAllBtn: MaterialButton
     private lateinit var grid: RecyclerView
     private lateinit var empty: View
     private val adapter = Adapter()
@@ -97,21 +100,15 @@ class ScanReviewActivity : BaseActivity() {
         grid.adapter = adapter
         drag.attachToRecyclerView(grid)
 
-        val savePdf = findViewById<MaterialButton>(R.id.savePdf)
-        val saveImg = findViewById<MaterialButton>(R.id.saveImages)
-        savePdf.setOnClickListener { savePdf(open = false) }
-        saveImg.setOnClickListener { saveImages() }
+        saveBtn = findViewById(R.id.savePdf)
+        selectAllBtn = findViewById(R.id.selectAll)
+        saveBtn.setOnClickListener { chooseSave() }
+        selectAllBtn.setOnClickListener {
+            if (selected.size == pages.size) selected.clear() else { selected.clear(); selected.addAll(pages) }
+            adapter.notifyDataSetChanged(); update()
+        }
         findViewById<View>(R.id.print).setOnClickListener { printAll() }
         findViewById<View>(R.id.scanMore).setOnClickListener { scan() }
-        if (!asDocument) {
-            // the "image" default: make saving images the main action
-            savePdf.text = getString(R.string.save_as_images)
-            savePdf.setIconResource(R.drawable.ic_image)
-            savePdf.setOnClickListener { saveImages() }
-            saveImg.text = getString(R.string.one_pdf_short)
-            saveImg.setIconResource(R.drawable.ic_picture_as_pdf)
-            saveImg.setOnClickListener { savePdf(open = false) }
-        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -135,7 +132,12 @@ class ScanReviewActivity : BaseActivity() {
 
     private fun update() {
         empty.visibility = if (pages.isEmpty()) View.VISIBLE else View.GONE
+        selected.retainAll(pages.toSet())
         supportActionBar?.subtitle = if (pages.isEmpty()) null else getString(R.string.n_pages, pages.size)
+        if (::saveBtn.isInitialized) {
+            saveBtn.text = if (selected.isEmpty()) getString(R.string.save_all) else getString(R.string.save_selected, selected.size)
+            selectAllBtn.text = getString(if (selected.size == pages.size && pages.isNotEmpty()) R.string.select_none else R.string.select_all)
+        }
     }
 
     // ---------------------------------------------------------------- scanning
@@ -277,8 +279,53 @@ class ScanReviewActivity : BaseActivity() {
     }
 
     // ---------------------------------------------------------------- output
+    private fun targets(): List<File> = if (selected.isEmpty()) pages.toList() else pages.filter { it in selected }
+
+    /** Save dialog: one PDF, separate PDFs, or images — for the selected pages (or all). */
+    private fun chooseSave() {
+        if (pages.isEmpty()) return
+        val opts = arrayOf(getString(R.string.save_one_pdf), getString(R.string.save_separate_pdfs), getString(R.string.save_as_images))
+        val first = if (asDocument) 0 else 2
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.save_n_pages, targets().size))
+            .setSingleChoiceItems(opts, first, null)
+            .setPositiveButton(R.string.save) { d, _ ->
+                when ((d as androidx.appcompat.app.AlertDialog).listView.checkedItemPosition) {
+                    0 -> savePdf(open = false)
+                    1 -> saveSeparatePdfs()
+                    else -> saveImages()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun saveSeparatePdfs() {
+        val list = targets()
+        val stamp = FileUtil.stamp()
+        val dlg = MaterialAlertDialogBuilder(this).setMessage(R.string.creating_pdf).setCancelable(false).show()
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    list.forEachIndexed { i, f ->
+                        val out = File(cacheDir, "Scan_${stamp}_${i + 1}.pdf")
+                        PdfOps.merge(this@ScanReviewActivity, listOf(PdfOps.MergeItem.Image(Uri.fromFile(f))), out, PdfOps.PageSize.FIT, 0f, Prefs.jpegQuality) {}
+                        val u = FileUtil.saveToPublic(this@ScanReviewActivity, out, out.name, "application/pdf")
+                        out.delete()
+                        Prefs.addRecent(u.toString())
+                    }
+                }
+                dlg.dismiss()
+                saved = true
+                Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.separate_pdfs_saved, list.size))
+            } catch (e: Throwable) {
+                dlg.dismiss()
+                Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
+            }
+        }
+    }
+
     private fun buildPdf(out: File) {
-        PdfOps.merge(this, pages.map { PdfOps.MergeItem.Image(Uri.fromFile(it)) }, out, PdfOps.PageSize.FIT, 0f, Prefs.jpegQuality) {}
+        PdfOps.merge(this, targets().map { PdfOps.MergeItem.Image(Uri.fromFile(it)) }, out, PdfOps.PageSize.FIT, 0f, Prefs.jpegQuality) {}
     }
 
     private fun savePdf(open: Boolean, finishAfter: Boolean = false) {
@@ -298,7 +345,7 @@ class ScanReviewActivity : BaseActivity() {
                 if (finishAfter) { Toast.makeText(this@ScanReviewActivity, R.string.saved, Toast.LENGTH_SHORT).show(); finish(); return@launch }
                 if (open) { openEditor(uri); return@launch }
                 MaterialAlertDialogBuilder(this@ScanReviewActivity).setTitle(R.string.saved)
-                    .setMessage(getString(R.string.scan_saved_pdf, pages.size))
+                    .setMessage(getString(R.string.scan_saved_pdf, targets().size))
                     .setPositiveButton(R.string.open_in_editor) { _, _ -> openEditor(uri) }
                     .setNeutralButton(R.string.share) { _, _ -> FileUtil.shareUri(this@ScanReviewActivity, uri, "application/pdf") }
                     .setNegativeButton(R.string.close, null).show()
@@ -316,13 +363,14 @@ class ScanReviewActivity : BaseActivity() {
     private fun saveImages() {
         if (pages.isEmpty()) return
         val stamp = FileUtil.stamp()
+        val list = targets()
         lifecycleScope.launch {
             try {
                 val n = withContext(Dispatchers.IO) {
-                    pages.forEachIndexed { i, f ->
+                    list.forEachIndexed { i, f ->
                         FileUtil.saveToPublic(this@ScanReviewActivity, f, "Scan_${stamp}_${i + 1}.jpg", "image/jpeg")
                     }
-                    pages.size
+                    list.size
                 }
                 saved = true
                 Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.scan_saved_images, n))
@@ -388,6 +436,7 @@ class ScanReviewActivity : BaseActivity() {
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
             val img: ImageView = v.findViewById(R.id.img)
             val num: TextView = v.findViewById(R.id.num)
+            val check: com.google.android.material.checkbox.MaterialCheckBox = v.findViewById(R.id.check)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -398,6 +447,14 @@ class ScanReviewActivity : BaseActivity() {
             v.findViewById<View>(R.id.enhance).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { clarify(it) } }
             v.findViewById<View>(R.id.delete).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { delete(it) } }
             h.img.setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { preview(it) } }
+            h.check.setOnClickListener {
+                val p = h.bindingAdapterPosition
+                if (p >= 0) {
+                    val f = pages[p]
+                    if (h.check.isChecked) selected.add(f) else selected.remove(f)
+                    update()
+                }
+            }
             return h
         }
 
@@ -406,6 +463,7 @@ class ScanReviewActivity : BaseActivity() {
         override fun onBindViewHolder(h: VH, position: Int) {
             h.num.text = (position + 1).toString()
             val f = pages[position]
+            h.check.isChecked = f in selected
             val key = f.path
             h.img.tag = key
             val c = cache.get(key)

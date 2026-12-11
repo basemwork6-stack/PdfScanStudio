@@ -60,12 +60,10 @@ adb shell am start -n $PKG/.MainActivity; sleep 6
 shot lang
 tap_text "العربية"; sleep 3
 shot home_ar
-adb shell input swipe 500 1500 500 500 400; sleep 1
-shot home_scrolled
 # editor
-adb shell mkdir -p /sdcard/Android/data/$PKG/files
-adb push sample.pdf /sdcard/Android/data/$PKG/files/sample.pdf
-adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Android/data/$PKG/files/sample.pdf -t application/pdf -n $PKG/.EditorActivity
+adb push sample.pdf /data/local/tmp/sample.pdf
+adb shell chmod 644 /data/local/tmp/sample.pdf
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity
 sleep 6
 shot editor
 tap_text "تغطية"; sleep 1

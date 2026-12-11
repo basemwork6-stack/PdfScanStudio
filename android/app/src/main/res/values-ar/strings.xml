@@ -64,6 +64,15 @@
     <string name="n_pages">%1$d صفحة</string>
     <string name="open_in_editor">فتح في المحرر</string>
     <string name="view_size">حجم العرض: كبير / متوسط</string>
+    <string name="select">تحديد</string>
+    <string name="select_all">تحديد الكل</string>
+    <string name="select_none">إلغاء التحديد</string>
+    <string name="save_all">حفظ الكل…</string>
+    <string name="save_selected">حفظ المحدد (%1$d)…</string>
+    <string name="save_n_pages">حفظ %1$d صفحة كـ</string>
+    <string name="save_one_pdf">ملف PDF واحد</string>
+    <string name="save_separate_pdfs">ملفات PDF منفصلة (ملف لكل صفحة)</string>
+    <string name="separate_pdfs_saved">تم حفظ %1$d ملف PDF في التنزيلات/BSM Scanner.</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

@@ -71,15 +71,15 @@
                 app:icon="@drawable/ic_add" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/saveImages"
+                android:id="@+id/selectAll"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:text="@string/save_as_images"
+                android:text="@string/select_all"
                 android:textSize="12sp"
-                app:icon="@drawable/ic_image" />
+                app:icon="@drawable/ic_check" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/print"
@@ -98,7 +98,7 @@
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:layout_marginTop="4dp"
-            android:text="@string/save_all_one_pdf"
-            app:icon="@drawable/ic_picture_as_pdf" />
+            android:text="@string/save_all"
+            app:icon="@drawable/ic_save" />
     </LinearLayout>
 </LinearLayout>
