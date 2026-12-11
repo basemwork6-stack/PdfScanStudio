@@ -1,0 +1,88 @@
+#!/bin/bash
+# End-to-end smoke test on an emulator. Prints screenshots as base64 between markers and any crash.
+set -x
+PKG=com.bsm.scanner
+shot() {
+  adb exec-out screencap -p > /tmp/s.png
+  convert /tmp/s.png -resize 40% -quality 60 /tmp/s.jpg
+  echo "=====SHOT $1 BEGIN"; base64 -w 0 /tmp/s.jpg; echo; echo "=====SHOT $1 END"
+}
+# tap the centre of the first node whose text or content-desc matches $1
+tap_text() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  python3 - "$1" <<'PY'
+import re,sys,subprocess
+t=sys.argv[1]
+x=open('/tmp/ui.xml',encoding='utf-8').read()
+for m in re.finditer(r'<node [^>]*>',x):
+    n=m.group(0)
+    tx=re.search(r' text="([^"]*)"',n).group(1); cd=re.search(r'content-desc="([^"]*)"',n).group(1)
+    if tx==t or cd==t:
+        b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1))))
+        cx=(b[0]+b[2])//2; cy=(b[1]+b[3])//2
+        print("tap",t,cx,cy); subprocess.run(["adb","shell","input","tap",str(cx),str(cy)]); sys.exit(0)
+print("NOT FOUND:",t)
+PY
+  sleep 2
+}
+crashes() { adb logcat -d -b crash | tail -60; }
+
+adb install -r BSM-scanner.apk
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity; sleep 6
+shot lang
+tap_text "العربية"; sleep 3
+shot home_ar
+adb shell input swipe 500 1500 500 500 400; sleep 1
+shot home_scrolled
+# editor
+adb shell mkdir -p /sdcard/Android/data/$PKG/files
+adb push sample.pdf /sdcard/Android/data/$PKG/files/sample.pdf
+adb shell am start -a android.intent.action.VIEW -d file:///sdcard/Android/data/$PKG/files/sample.pdf -t application/pdf -n $PKG/.EditorActivity
+sleep 6
+shot editor
+tap_text "تغطية"; sleep 1
+adb shell input swipe 300 900 800 900 600; sleep 1
+shot brush
+tap_text "نص"; sleep 1
+adb shell input tap 400 700; sleep 2
+shot text_dialog
+adb shell input text "Hello"; sleep 1
+tap_text "موافق"; sleep 2
+shot text_added
+adb shell input swipe 420 700 600 1100 800; sleep 2
+shot text_moved
+tap_text "إزالة ذكية"; sleep 1
+adb shell input swipe 500 1300 700 1300 500; sleep 1
+shot ai_mask
+tap_text "إزالة"; sleep 2
+shot ai_prompt
+tap_text "الوضع السريع"; sleep 8
+shot ai_done
+tap_text "قص"; sleep 2
+shot crop
+tap_text "إلغاء"; sleep 1
+tap_text "الصفحات"; sleep 3
+shot pages
+tap_text "حفظ"; sleep 5
+shot save
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell input keyevent KEYCODE_BACK; sleep 2
+shot unsaved
+tap_text "تجاهل"; sleep 2
+# merge screen
+adb shell am start -n $PKG/.MainActivity; sleep 3
+tap_text "تجميع الصور إلى PDF"; sleep 3
+shot merge
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "توضيح وتحسين الجودة"; sleep 3
+shot enhance
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "الإعدادات"; sleep 3
+shot settings
+echo "=====CRASHES"
+crashes
+echo "=====ERRORS"
+adb logcat -d | grep -E " E (AndroidRuntime|BSM|PdfBox|System.err)" | tail -40
+echo "=====DONE"

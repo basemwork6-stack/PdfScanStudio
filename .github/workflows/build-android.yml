@@ -68,3 +68,30 @@ jobs:
           gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --target "$GITHUB_SHA" --title "BSM scanner for Android" --notes "Android APK"
           gh release edit android-latest --title "BSM scanner – Android (build $GITHUB_RUN_NUMBER)" --notes "حمّل BSM-scanner.apk على هاتفك وثبّته (اسمح بالتثبيت من مصادر غير معروفة عند الطلب). المبرمج: باسم الحمادي"
           gh release upload android-latest out/BSM-scanner.apk --clobber
+
+  smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: BSM-scanner-android
+          path: android/ci
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run app on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android/ci
+          script: bash smoke.sh
