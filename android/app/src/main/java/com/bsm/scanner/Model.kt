@@ -68,7 +68,7 @@ class TextItem(
 }
 
 /** Editing state of one page of the open document. */
-class PageState(val origIndex: Int, val widthPt: Float, val heightPt: Float) {
+class PageState(val origIndex: Int, var widthPt: Float = 0f, var heightPt: Float = 0f) {
     var rotation = 0                 // extra rotation (degrees, clockwise) applied on save
     var crop: RectF? = null          // normalised (0..1) crop rect in the rendered page space
     val texts = ArrayList<TextItem>()

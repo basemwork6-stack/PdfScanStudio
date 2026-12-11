@@ -63,6 +63,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private val undo = ArrayDeque<Pair<Bitmap?, List<TextItem>>>()
     private val thumbCache = LruCache<Int, Bitmap>(60)
     private var pendingExport: File? = null
+    private val pendingWrites = ArrayList<kotlinx.coroutines.Job>()
 
     private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         val f = pendingExport
@@ -146,11 +147,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 val res = withContext(Dispatchers.IO) {
                     val f = FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
                     val s = PdfSource(f)
-                    val sizes = (0 until s.pageCount).map { s.size(it) }
-                    Pair(s, sizes)
+                    Pair(s, s.pageCount)
                 }
                 src = res.first
-                res.second.forEachIndexed { i, sz -> pages += PageState(i, sz.first, sz.second) }
+                // page sizes are read lazily when a page is shown: big files open instantly
+                for (i in 0 until res.second) pages += PageState(i)
                 if (uri.scheme == "content") {
                     try {
                         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -184,8 +185,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         val ov = pv.overlay
         if (ov != null) {
             val f = File(cacheDir, "ov_${ps.origIndex}.png")
-            FileUtil.saveBitmap(ov, f, png = true)
             ps.overlayFile = f
+            // write in the background so page changes stay instant
+            val snap = ov.copy(Bitmap.Config.ARGB_8888, false)
+            val job = lifecycleScope.launch(Dispatchers.IO) { FileUtil.saveBitmap(snap, f, png = true); snap.recycle() }
+            pendingWrites += job
         }
         overlayDirty = false
     }
@@ -200,7 +204,9 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         val s = src ?: return
         lifecycleScope.launch {
             val (bmp, ov) = withContext(Dispatchers.IO) {
+                if (ps.widthPt <= 0f) s.size(ps.origIndex).let { ps.widthPt = it.first; ps.heightPt = it.second }
                 val b = s.render(ps.origIndex, PdfOps.RENDER_SIDE)
+                pendingWrites.toList().forEach { it.join() }
                 val o = ps.overlayFile?.let { f ->
                     BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inMutable = true })
                 }
@@ -546,6 +552,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         lifecycleScope.launch {
             try {
                 val out = File(cacheDir, "export_${System.nanoTime()}.pdf")
+                pendingWrites.toList().forEach { it.join() }
+                pendingWrites.clear()
                 withContext(Dispatchers.IO) {
                     PdfOps.export(s.file, snapshot, out) { ps ->
                         val ov = ps.overlayFile?.let { f ->
