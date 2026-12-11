@@ -19,7 +19,8 @@ DROP = ("opengl32sw", "d3dcompiler", "qt6quick", "qt6qml", "qt6pdf", "qt6network
         "qt6virtualkeyboard", "qt6webengine", "qt6multimedia", "qt6charts", "qt6designer", "qt6dbus",
         "/translations/", "qtvirtualkeyboard", "qwebgl", "qminimal", "qoffscreen",
         "qdirect2d", "qnetworklistmanager", "qtuiotouchplugin", "qsvg", "qpdf", "qtiff", "qwebp", "qicns",
-        "qtga", "qwbmp", "qcertonly", "qschannel", "qopensslbackend")
+        "qtga", "qwbmp", "qcertonly", "qschannel", "qopensslbackend",
+        "opencv_videoio_ffmpeg", "pymupdf/layout/resources", "pymupdf/mupdf-devel")
 
 
 def keep(entry):
