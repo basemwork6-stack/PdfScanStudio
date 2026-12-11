@@ -60,6 +60,18 @@ jobs:
           cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk out/BSM-scanner-old-phones.apk
           cp app/build/outputs/apk/release/app-x86_64-release.apk out/BSM-scanner-x86_64.apk
           ls -la out
+      - name: Check 16 KB page alignment (Android 15+ phones)
+        run: |
+          mkdir -p /tmp/so && cd /tmp/so && unzip -o -q $GITHUB_WORKSPACE/android/out/BSM-scanner.apk 'lib/*'
+          bad=0
+          for f in $(find lib -name '*.so'); do
+            a=$(readelf -lW "$f" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$f: $a"
+            for x in $a; do [ $((x)) -lt 16384 ] && bad=1; done
+          done
+          zipalign_bin=$(ls $ANDROID_HOME/build-tools/*/zipalign | tail -1)
+          $zipalign_bin -c -P 16 -v 4 $GITHUB_WORKSPACE/android/out/BSM-scanner.apk | tail -3 || bad=1
+          echo "16KB-ALIGNMENT-BAD=$bad"
       - uses: actions/upload-artifact@v4
         with:
           name: BSM-scanner-android
@@ -76,6 +88,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -94,7 +110,7 @@ jobs:
       - name: Run app on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: ${{ matrix.api }}
           ram-size: 4096M
           cores: 4
           disk-size: 4096M
