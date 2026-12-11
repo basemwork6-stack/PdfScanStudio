@@ -4,13 +4,19 @@ set -x
 PKG=com.bsm.scanner
 shot() {
   adb exec-out screencap -p > /tmp/s.png
-  convert /tmp/s.png -resize 40% -quality 60 /tmp/s.jpg
+  python3 -c "from PIL import Image; im=Image.open('/tmp/s.png').convert('RGB'); im=im.resize((im.width*2//5, im.height*2//5)); im.save('/tmp/s.jpg', quality=60)"
   echo "=====SHOT $1 BEGIN"; base64 -w 0 /tmp/s.jpg; echo; echo "=====SHOT $1 END"
 }
 # tap the centre of the first node whose text or content-desc matches $1
 tap_text() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  rm -f /tmp/ui.xml
+  adb shell rm -f /sdcard/ui.xml
+  for i in 1 2 3; do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+    adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 && break
+    sleep 1
+  done
+  [ -f /tmp/ui.xml ] || { echo "NO UI DUMP for $1"; return; }
   python3 - "$1" <<'PY'
 import re,sys,subprocess
 t=sys.argv[1]
@@ -22,7 +28,7 @@ for m in re.finditer(r'<node [^>]*>',x):
         b=list(map(int,re.findall(r'\d+',re.search(r'bounds="([^"]*)"',n).group(1))))
         cx=(b[0]+b[2])//2; cy=(b[1]+b[3])//2
         print("tap",t,cx,cy); subprocess.run(["adb","shell","input","tap",str(cx),str(cy)]); sys.exit(0)
-print("NOT FOUND:",t)
+print("NOT FOUND:",t, "| texts:", [a for a in re.findall(r' text="([^"]+)"',x)][:40])
 PY
   sleep 2
 }
