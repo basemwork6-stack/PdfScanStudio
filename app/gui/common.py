@@ -124,7 +124,22 @@ class FileListWidget(QListWidget):
         self.setWordWrap(True)
         self.model().rowsMoved.connect(lambda *a: self.changed.emit())
 
+    copy_dir: str | None = None  # when set, files are copied here first (so edits never touch originals)
+
     def add_files(self, paths):
+        if self.copy_dir:
+            import shutil
+            import time
+            copied = []
+            for p in paths:
+                if os.path.splitext(p)[1].lower() in IMAGE_EXTS and not os.path.abspath(p).startswith(
+                        os.path.abspath(self.copy_dir)) and "pdf_scan_studio" not in p:
+                    dst = os.path.join(self.copy_dir, f"{int(time.time() * 1000)}_{os.path.basename(p)}")
+                    shutil.copy(p, dst)
+                    copied.append(dst)
+                else:
+                    copied.append(p)
+            paths = copied
         for p in paths:
             ext = os.path.splitext(p)[1].lower()
             if ext in IMAGE_EXTS or (self.accept_pdf and ext == ".pdf"):

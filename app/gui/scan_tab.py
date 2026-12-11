@@ -6,17 +6,103 @@ import shutil
 import tempfile
 
 import cv2
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                               QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QRadioButton,
-                               QVBoxLayout, QWidget)
+import numpy as np
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QColor, QKeySequence, QPen, QPixmap, QBrush, QImage
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame,
+                               QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QGroupBox,
+                               QHBoxLayout, QLabel, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
+                               QSlider, QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from ..core import enhance, pdf_ops, scanner, settings
 from ..core.i18n import tr
 from . import theme
-from .common import IMAGE_FILTER, PDF_FILTER, FileListWidget, print_files, run_with_progress
+from .common import (IMAGE_FILTER, PDF_FILTER, FileListWidget, bgr_to_qimage, print_files, run_with_progress,
+                     thumbnail_for)
 
 DPIS = (100, 150, 200, 300, 400, 600, 1200)
+
+
+class PagePreview(QGraphicsView):
+    """Large zoomable preview of one scanned page; in crop mode the user draws the area to keep."""
+    crop_selected = Signal(QRectF)  # in image pixel coordinates
+
+    def __init__(self):
+        super().__init__()
+        self.setScene(QGraphicsScene(self))
+        self.setBackgroundBrush(QColor(theme.colors()["canvas"]))
+        self.setAlignment(Qt.AlignCenter)
+        self.setLayoutDirection(Qt.LeftToRight)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.item = None
+        self.crop_mode = False
+        self._start = None
+        self._band = None
+        self._fit_mode = True
+
+    def set_image(self, qimg):
+        self.scene().clear()
+        self._band = None
+        if qimg is None:
+            self.item = None
+            return
+        self.item = QGraphicsPixmapItem(QPixmap.fromImage(qimg))
+        self.item.setTransformationMode(Qt.SmoothTransformation)
+        self.scene().addItem(self.item)
+        self.scene().setSceneRect(self.item.boundingRect())
+        if self._fit_mode:
+            self.fit()
+
+    def fit(self):
+        if self.item is not None:
+            self._fit_mode = True
+            self.fitInView(self.item, Qt.KeepAspectRatio)
+
+    def zoom_by(self, f):
+        self._fit_mode = False
+        self.scale(f, f)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._fit_mode:
+            self.fit()
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier:
+            self.zoom_by(1.15 if e.angleDelta().y() > 0 else 1 / 1.15)
+        else:
+            super().wheelEvent(e)
+
+    def set_crop_mode(self, on):
+        self.crop_mode = on
+        self.setDragMode(QGraphicsView.NoDrag if on else QGraphicsView.ScrollHandDrag)
+        self.viewport().setCursor(Qt.CrossCursor if on else Qt.OpenHandCursor)
+
+    def mousePressEvent(self, e):
+        if not self.crop_mode or self.item is None or e.button() != Qt.LeftButton:
+            return super().mousePressEvent(e)
+        self._start = self.mapToScene(e.position().toPoint())
+        if self._band is None:
+            self._band = QGraphicsRectItem()
+            pen = QPen(QColor("#1e88e5"), 2, Qt.DashLine)
+            pen.setCosmetic(True)
+            self._band.setPen(pen)
+            self._band.setBrush(QBrush(QColor(30, 136, 229, 40)))
+            self.scene().addItem(self._band)
+        self._band.setRect(QRectF(self._start, self._start))
+
+    def mouseMoveEvent(self, e):
+        if self._start is None:
+            return super().mouseMoveEvent(e)
+        self._band.setRect(QRectF(self._start, self.mapToScene(e.position().toPoint())).normalized())
+
+    def mouseReleaseEvent(self, e):
+        if self._start is None:
+            return super().mouseReleaseEvent(e)
+        r = QRectF(self._start, self.mapToScene(e.position().toPoint())).normalized() & self.item.boundingRect()
+        self._start = None
+        if r.width() > 10 and r.height() > 10:
+            self.crop_selected.emit(r)
 
 
 class ScanTab(QWidget):
@@ -28,7 +114,8 @@ class ScanTab(QWidget):
         self.setObjectName("page")
 
         prof_box = QGroupBox(tr("نوع المسح"))
-        pl = QHBoxLayout(prof_box)
+        pl = QVBoxLayout(prof_box)
+        prof_box.setSizePolicy(prof_box.sizePolicy().horizontalPolicy(), prof_box.sizePolicy().Policy.Maximum)
         self.rb_doc = QRadioButton(tr("مستند (يُحفظ PDF)"))
         self.rb_doc.setIcon(theme.icon("mdi6.file-document-outline"))
         self.rb_photo = QRadioButton(tr("صورة (تُحفظ JPG/PNG)"))
@@ -42,10 +129,13 @@ class ScanTab(QWidget):
 
         box = QGroupBox(tr("إعدادات الماسح الضوئي"))
         form = QFormLayout(box)
+        form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         row = QHBoxLayout()
         self.devices = QComboBox()
-        self.devices.setMinimumWidth(320)
-        refresh = QPushButton(theme.icon("mdi6.refresh"), tr("تحديث"))
+        self.devices.setMinimumWidth(180)
+        refresh = QToolButton()
+        refresh.setIcon(theme.icon("mdi6.refresh"))
+        refresh.setToolTip(tr("تحديث"))
         refresh.clicked.connect(self.refresh_devices)
         row.addWidget(self.devices, 1)
         row.addWidget(refresh)
@@ -63,10 +153,14 @@ class ScanTab(QWidget):
         self.fmt.addItem("PNG", "png")
         self.fmt_lbl = QLabel(tr("صيغة الصورة:"))
         form.addRow(self.fmt_lbl, self.fmt)
-        self.feeder = QCheckBox(tr("مسح عدة صفحات من وحدة التغذية (ADF)"))
-        self.native_ui = QCheckBox(tr("استخدام نافذة الماسح الأصلية (معاينة وقص)"))
-        self.continuous = QCheckBox(tr("مسح متتابع: يسألك عن الصفحة التالية ثم يحفظ كل الصفحات في ملف واحد"))
-        self.auto_enh = QCheckBox(tr("تحسين المستند تلقائياً بعد المسح (تبييض الخلفية وتوضيح الكتابة)"))
+        self.feeder = QCheckBox(tr("وحدة التغذية ADF (عدة صفحات)"))
+        self.feeder.setToolTip(tr("مسح عدة صفحات من وحدة التغذية (ADF)"))
+        self.native_ui = QCheckBox(tr("نافذة الماسح الأصلية"))
+        self.native_ui.setToolTip(tr("استخدام نافذة الماسح الأصلية (معاينة وقص)"))
+        self.continuous = QCheckBox(tr("مسح متتابع في ملف واحد"))
+        self.continuous.setToolTip(tr("مسح متتابع: يسألك عن الصفحة التالية ثم يحفظ كل الصفحات في ملف واحد"))
+        self.auto_enh = QCheckBox(tr("تحسين تلقائي بعد المسح"))
+        self.auto_enh.setToolTip(tr("تحسين المستند تلقائياً بعد المسح (تبييض الخلفية وتوضيح الكتابة)"))
         form.addRow(self.feeder)
         form.addRow(self.native_ui)
         form.addRow(self.continuous)
@@ -83,21 +177,115 @@ class ScanTab(QWidget):
         import_btn.clicked.connect(self.import_images)
 
         self.list = FileListWidget(accept_pdf=False)
+        # vertical strip of pages next to a large preview
+        self.list.setFlow(QListWidget.TopToBottom)
+        self.list.setWrapping(False)
+        self.list.setMinimumWidth(150)
+        self.list.setIconSize(QSize(130, 165))
+        self.list.setGridSize(QSize(155, 195))
+        self.list.currentItemChanged.connect(lambda *a: self.show_current())
+        self.list.itemDoubleClicked.connect(lambda it: self.open_page_in_editor())
+        self.list.changed.connect(self._update_count)
+
+        self.preview = PagePreview()
+        self.preview.crop_selected.connect(self.crop_current)
+
+        ptb = QToolBar()
+        ptb.setIconSize(QSize(20, 20))
+        ptb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
+        def act(text, icon_name, slot, shortcut=None, checkable=False, icon_only=False):
+            a = QAction(theme.icon(icon_name), tr(text), self)
+            if icon_only:
+                a.setToolTip(tr(text))
+                a.setIconText("")
+            a.triggered.connect(slot)
+            a.setCheckable(checkable)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            ptb.addAction(a)
+            return a
+
+        act("تدوير لليسار", "mdi6.rotate-left", lambda: self.rotate_current(-90), icon_only=True)
+        act("تدوير لليمين", "mdi6.rotate-right", lambda: self.rotate_current(90), icon_only=True)
+        self.crop_act = act("قص", "mdi6.crop", self.toggle_crop, checkable=True)
+        act("تحسين المستند", "mdi6.auto-fix", self.enhance_current)
+        act("تراجع", "mdi6.undo", self.undo_current, "Ctrl+Z")
+        ptb.addSeparator()
+        act("تصغير", "mdi6.magnify-minus-outline", lambda: self.preview.zoom_by(1 / 1.25), icon_only=True)
+        act("تكبير", "mdi6.magnify-plus-outline", lambda: self.preview.zoom_by(1.25), icon_only=True)
+        act("ملاءمة", "mdi6.fit-to-page-outline", self.preview.fit, icon_only=True)
+        ptb.addSeparator()
+        act("فتح في المحرر", "mdi6.pencil-outline", self.open_page_in_editor)
+        act("حذف الصفحة", "mdi6.delete-outline", self.delete_current, "Delete")
+        self.page_lbl = QLabel()
+        self.page_lbl.setObjectName("subtitle")
+
+        prev_box = QWidget()
+        pv = QVBoxLayout(prev_box)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.addWidget(ptb)
+        pv.addWidget(self.preview, 1)
+        pv.addWidget(self.page_lbl)
+
+        strip = QWidget()
+        sv = QVBoxLayout(strip)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.addWidget(QLabel(tr("الصفحات الممسوحة (اسحب للترتيب):")))
+        sv.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        for icon_name, tip, slot in [("mdi6.arrow-up", "تقديم", lambda: self.list.move_selected(-1)),
+                                     ("mdi6.arrow-down", "تأخير", lambda: self.list.move_selected(1)),
+                                     ("mdi6.notification-clear-all", "مسح الكل", self.clear_all)]:
+            b = QToolButton()
+            b.setIcon(theme.icon(icon_name))
+            b.setToolTip(tr(tip))
+            b.clicked.connect(slot)
+            row.addWidget(b)
+        self.thumb_size = QSlider(Qt.Horizontal)
+        self.thumb_size.setRange(80, 300)
+        self.thumb_size.setValue(130)
+        self.thumb_size.setToolTip(tr("حجم الصور المصغرة"))
+        self.thumb_size.valueChanged.connect(self._thumb_size_changed)
+        row.addWidget(self.thumb_size, 1)
+        sv.addLayout(row)
+
+        work = QSplitter()
+        work.addWidget(strip)
+        work.addWidget(prev_box)
+        work.setStretchFactor(1, 1)
+        work.setSizes([210, 1000])
+
+        # settings side panel (collapsible)
+        self.settings_panel = QWidget()
+        sp = QVBoxLayout(self.settings_panel)
+        sp.setContentsMargins(0, 0, 0, 0)
+        sp.addWidget(scan_btn)
+        sp.addWidget(import_btn)
+        sp.addWidget(prof_box)
+        sp.addWidget(box)
+        sp.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.settings_panel)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFixedWidth(330)
+        self.settings_panel.setMaximumWidth(312)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.settings_scroll = scroll
+
+        toggle = QPushButton(theme.icon("mdi6.tune-vertical"), tr("إظهار/إخفاء الإعدادات"))
+        toggle.clicked.connect(lambda: scroll.setVisible(not scroll.isVisible()))
 
         bottom = QHBoxLayout()
-        for icon_name, text, slot in [
-                ("mdi6.arrow-up", tr("تقديم"), lambda: self.list.move_selected(-1)),
-                ("mdi6.arrow-down", tr("تأخير"), lambda: self.list.move_selected(1)),
-                ("mdi6.delete-outline", tr("حذف المحدد"), self.list.remove_selected),
-                ("mdi6.notification-clear-all", tr("مسح الكل"), self.list.clear)]:
-            b = QPushButton(theme.icon(icon_name), text)
-            b.clicked.connect(slot)
-            bottom.addWidget(b)
+        bottom.addWidget(toggle)
+        self.count_lbl = QLabel()
+        bottom.addWidget(self.count_lbl)
         bottom.addStretch()
         for icon_name, text, slot in [
                 ("mdi6.image-move", tr("حفظ كصور"), self.save_images),
                 ("mdi6.printer-outline", tr("طباعة"), lambda: print_files(self, self.list.files())),
-                ("mdi6.pencil-outline", tr("فتح في المحرر"), self.to_editor)]:
+                ("mdi6.file-document-edit-outline", tr("فتح الكل في المحرر"), self.to_editor)]:
             b = QPushButton(theme.icon(icon_name), text)
             b.clicked.connect(slot)
             bottom.addWidget(b)
@@ -106,24 +294,20 @@ class ScanTab(QWidget):
         save_pdf.clicked.connect(self.save_pdf)
         bottom.addWidget(save_pdf)
 
-        top = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(prof_box)
-        left.addWidget(box)
-        top.addLayout(left, 1)
-        side = QVBoxLayout()
-        side.addWidget(scan_btn)
-        side.addWidget(import_btn)
-        side.addStretch()
-        top.addLayout(side)
+        main = QHBoxLayout()
+        main.addWidget(scroll)
+        main.addWidget(work, 1)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.addLayout(top)
-        lay.addWidget(QLabel(tr("الصفحات الممسوحة (يمكن ترتيبها بالسحب):")))
-        lay.addWidget(self.list, 1)
+        lay.setContentsMargins(10, 10, 10, 8)
+        lay.addLayout(main, 1)
         lay.addLayout(bottom)
         self._loaded = False
+        self._history: dict[str, list[bytes]] = {}
+        self.work_dir = os.path.join(tempfile.gettempdir(), "bsm_scanner_scans")
+        os.makedirs(self.work_dir, exist_ok=True)
+        self.list.copy_dir = self.work_dir
+        self._update_count()
 
         self.rb_doc.toggled.connect(self._profile_changed)
         self.load_defaults()
@@ -230,6 +414,7 @@ class ScanTab(QWidget):
                 except Exception:
                     pass
         self.list.add_files(paths)
+        self.list.setCurrentRow(self.list.count() - 1)
         self.status.emit(tr("تم مسح {n} صفحة", n=len(paths)))
         if self.continuous.isChecked():
             box = QMessageBox(self)
@@ -265,9 +450,113 @@ class ScanTab(QWidget):
         self.list.add_files(saved)
         self.status.emit(tr("تم حفظ الصورة:") + f" {dst}")
 
+    # ---------------------------------------------------------- page preview & editing
+    def _update_count(self):
+        n = self.list.count()
+        for i in range(n):  # show page numbers instead of temporary file names
+            self.list.item(i).setText(str(i + 1))
+        self.count_lbl.setText(tr("{n} صفحة", n=n))
+        if n == 0:
+            self.preview.set_image(None)
+            self.page_lbl.setText(tr("امسح صفحة أو استورد صوراً لتظهر هنا بحجم كبير"))
+        elif self.list.currentRow() < 0:
+            self.list.setCurrentRow(n - 1)
+
+    def _thumb_size_changed(self, v):
+        self.list.setIconSize(QSize(v, int(v * 1.27)))
+        self.list.setGridSize(QSize(v + 25, int(v * 1.27) + 35))
+        self.list.setMinimumWidth(v + 45)
+
+    def current_path(self):
+        it = self.list.currentItem()
+        return it.data(Qt.UserRole) if it else None
+
+    def show_current(self):
+        p = self.current_path()
+        if not p:
+            self.preview.set_image(None)
+            return
+        try:
+            img = enhance.read_image(p)
+            if img.ndim == 2:
+                img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+            elif img.shape[2] == 4:
+                img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+        except Exception as e:
+            self.page_lbl.setText(str(e))
+            return
+        self.preview.set_image(bgr_to_qimage(img))
+        h, w = img.shape[:2]
+        self.page_lbl.setText(tr("صفحة {a} من {b}", a=self.list.currentRow() + 1, b=self.list.count())
+                              + f"   |   {w} × {h} px   |   " + tr("Ctrl + عجلة الفأرة للتكبير"))
+
+    def _refresh_current(self):
+        it = self.list.currentItem()
+        if it:
+            it.setIcon(thumbnail_for(it.data(Qt.UserRole), self.thumb_size.value()))
+        self.show_current()
+
+    def _edit(self, fn):
+        """Apply fn(img) -> img to the current page, keeping a copy for undo."""
+        p = self.current_path()
+        if not p:
+            return
+        with open(p, "rb") as f:
+            self._history.setdefault(p, []).append(f.read())
+        img = enhance.read_image(p)
+        enhance.write_image(p, fn(img), quality=95)
+        self._refresh_current()
+
+    def rotate_current(self, deg):
+        code = cv2.ROTATE_90_CLOCKWISE if deg > 0 else cv2.ROTATE_90_COUNTERCLOCKWISE
+        self._edit(lambda img: cv2.rotate(img, code))
+
+    def toggle_crop(self):
+        on = self.crop_act.isChecked()
+        self.preview.set_crop_mode(on)
+        if on:
+            self.status.emit(tr("ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به."))
+
+    def crop_current(self, r: QRectF):
+        x0, y0, x1, y1 = int(r.left()), int(r.top()), int(r.right()), int(r.bottom())
+        self._edit(lambda img: img[y0:y1, x0:x1].copy())
+        self.crop_act.setChecked(False)
+        self.preview.set_crop_mode(False)
+        self.preview.fit()
+
+    def enhance_current(self):
+        opt = enhance.EnhanceOptions(scale=1, use_ai=False, denoise=1, sharpen=1, auto_contrast=False,
+                                     document_mode=True, grayscale=self.mode.currentData() != "color")
+        self._edit(lambda img: enhance.enhance_array(img, opt))
+
+    def undo_current(self):
+        p = self.current_path()
+        if p and self._history.get(p):
+            with open(p, "wb") as f:
+                f.write(self._history[p].pop())
+            self._refresh_current()
+
+    def delete_current(self):
+        it = self.list.currentItem()
+        if it:
+            self.list.takeItem(self.list.row(it))
+            self._update_count()
+
+    def clear_all(self):
+        if self.list.count() and QMessageBox.question(self, tr("مسح الكل"), tr("حذف كل الصفحات الممسوحة من القائمة؟")) == QMessageBox.Yes:
+            self.list.clear()
+            self._update_count()
+
+    def open_page_in_editor(self):
+        p = self.current_path()
+        if p:
+            self.open_in_editor.emit(p)
+
     def import_images(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr("استيراد صور"), "", IMAGE_FILTER)
-        self.list.add_files(paths)
+        if paths:
+            self.list.add_files(paths)
+            self.list.setCurrentRow(self.list.count() - 1)
 
     def _need_pages(self):
         if not self.list.count():

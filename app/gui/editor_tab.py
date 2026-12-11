@@ -477,10 +477,33 @@ class EditorTab(QWidget):
         b = QAction(theme.icon("mdi6.selection-remove"), tr("مسح التحديد"), self)
         b.triggered.connect(self.clear_ai_mask)
         bar.addAction(b)
-        self.ai_mode_lbl = QLabel("   ✦ " + (tr("نموذج LaMa للذكاء الاصطناعي جاهز") if inpaint.ai_available()
-                                           else tr("النموذج غير موجود — سيتم استخدام الإزالة العادية")))
+        self.ai_mode_lbl = QLabel()
         bar.addWidget(self.ai_mode_lbl)
+        self.ai_dl_action = QAction(theme.icon("mdi6.download"), tr("تنزيل نموذج الذكاء الاصطناعي"), self)
+        self.ai_dl_action.triggered.connect(lambda: self.download_ai_model())
+        bar.addAction(self.ai_dl_action)
+        self._update_ai_label()
         return bar
+
+    def _update_ai_label(self):
+        ready = inpaint.ai_available()
+        self.ai_mode_lbl.setText("   ✦ " + (tr("نموذج LaMa للذكاء الاصطناعي جاهز") if ready
+                                          else tr("النموذج غير مُنزَّل — تُستخدم الإزالة العادية")))
+        self.ai_dl_action.setVisible(not ready)
+
+    def download_ai_model(self, then=None):
+        """Download the AI model once (about 200 MB) into the user's folder."""
+        def job(progress=None):
+            return inpaint.download_model(progress)
+
+        def done(_):
+            self._update_ai_label()
+            self.status.emit(tr("تم تنزيل نموذج الذكاء الاصطناعي"))
+            if then:
+                then()
+
+        run_with_progress(self, tr("جارٍ تنزيل نموذج الذكاء الاصطناعي (مرة واحدة فقط، حوالي {n} ميغابايت)...",
+                                   n=inpaint.MODEL_SIZE_MB), job, on_done=done)
 
     def _paint_colors(self):
         self.color_btn.setIcon(_swatch(self.color))
@@ -1090,6 +1113,15 @@ class EditorTab(QWidget):
         if not self.doc or not self.ai_strokes:
             self.status.emit(tr("لوّن فوق العنصر المراد إزالته أولاً"))
             return
+        if not inpaint.ai_available() and not getattr(self, "_ai_declined", False):
+            r = QMessageBox.question(
+                self, tr("إزالة بالذكاء الاصطناعي"),
+                tr("لأفضل نتيجة يحتاج البرنامج إلى تنزيل نموذج الذكاء الاصطناعي مرة واحدة (حوالي {n} ميغابايت).\n"
+                   "هل تريد تنزيله الآن؟ (اختر «لا» لاستخدام الإزالة العادية)", n=inpaint.MODEL_SIZE_MB))
+            if r == QMessageBox.Yes:
+                self.download_ai_model(then=self.apply_ai_erase)
+                return
+            self._ai_declined = True
         job, done = self.build_ai_job()
         run_with_progress(self, tr("جارٍ إزالة العنصر بالذكاء الاصطناعي..."), job, on_done=done)
 

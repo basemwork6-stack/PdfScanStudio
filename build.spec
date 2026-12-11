@@ -8,9 +8,25 @@ excluded = [
     "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
     "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtLocation", "PySide6.QtSql", "PySide6.QtTest",
     "PySide6.QtNetworkAuth", "PySide6.QtPdf", "PySide6.QtPdfWidgets", "PySide6.QtQuick3D", "PySide6.QtSensors",
+    "PySide6.QtNetwork", "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets", "PySide6.QtSvg", "PySide6.QtXml",
+    "PySide6.QtDBus", "PySide6.QtConcurrent", "PySide6.QtHelp", "PySide6.QtUiTools", "PySide6.QtDesigner",
     "tkinter", "matplotlib", "scipy", "pandas", "IPython",
+    "PIL", "setuptools", "pkg_resources",
 ]
-datas = [(f, "models") for f in glob.glob("models/*.pb") + glob.glob("models/*.onnx")]
+
+# files that are never used by this app (big Qt parts, software OpenGL, translations ...)
+DROP = ("opengl32sw", "d3dcompiler", "qt6quick", "qt6qml", "qt6pdf", "qt6network", "qt6opengl", "qt6svg",
+        "qt6virtualkeyboard", "qt6webengine", "qt6multimedia", "qt6charts", "qt6designer", "qt6dbus",
+        "/translations/", "qtvirtualkeyboard", "qwebgl", "qminimal", "qoffscreen",
+        "qdirect2d", "qnetworklistmanager", "qtuiotouchplugin", "qsvg", "qpdf", "qtiff", "qwebp", "qicns",
+        "qtga", "qwbmp", "qcertonly", "qschannel", "qopensslbackend")
+
+
+def keep(entry):
+    name = entry[0].lower().replace("\\", "/")
+    return not any(d.replace("\\\\", "/") in name for d in DROP)
+# the LaMa model (~200 MB) is NOT bundled: the app downloads it on first use to keep the installer small
+datas = [(f, "models") for f in glob.glob("models/*.pb")]
 datas += [("assets/icon.ico", "assets"), ("assets/splash.png", "assets")]
 datas += collect_data_files("qtawesome")
 
@@ -22,6 +38,8 @@ a = Analysis(
     excludes=excluded,
     noarchive=False,
 )
+a.binaries = [b for b in a.binaries if keep(b)]
+a.datas = [d for d in a.datas if keep(d)]
 pyz = PYZ(a.pure, a.zipped_data)
 exe = EXE(
     pyz, a.scripts, [],

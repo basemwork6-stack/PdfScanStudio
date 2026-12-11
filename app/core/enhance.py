@@ -26,8 +26,27 @@ class EnhanceOptions:
 _sr_cache: dict[int, object] = {}
 
 
+class _FSRCNN:
+    """FSRCNN super-resolution run with the standard cv2.dnn module (no opencv-contrib needed).
+    Like OpenCV's dnn_superres: the network upscales the luminance, colour is upscaled bicubically."""
+
+    def __init__(self, path: str, scale: int):
+        self.net = cv2.dnn.readNetFromTensorflow(path)
+        self.scale = scale
+
+    def upsample(self, img: np.ndarray) -> np.ndarray:
+        ycc = cv2.cvtColor(img, cv2.COLOR_BGR2YCrCb)
+        y = ycc[..., 0].astype(np.float32) / 255.0
+        self.net.setInput(cv2.dnn.blobFromImage(y))
+        out = self.net.forward()[0, 0]
+        h, w = out.shape
+        big = cv2.resize(ycc, (w, h), interpolation=cv2.INTER_CUBIC)
+        big[..., 0] = np.clip(out * 255.0, 0, 255).astype(np.uint8)
+        return cv2.cvtColor(big, cv2.COLOR_YCrCb2BGR)
+
+
 def _ai_model(scale: int):
-    """Return a cv2 dnn_superres model for x2/x4 or None if unavailable."""
+    """Return an FSRCNN x2/x4 model or None if unavailable."""
     if scale not in (2, 4):
         return None
     if scale in _sr_cache:
@@ -35,10 +54,8 @@ def _ai_model(scale: int):
     model = None
     try:
         path = resource("models", f"FSRCNN_x{scale}.pb")
-        if os.path.isfile(path) and hasattr(cv2, "dnn_superres"):
-            model = cv2.dnn_superres.DnnSuperResImpl_create()
-            model.readModel(path)
-            model.setModel("fsrcnn", scale)
+        if os.path.isfile(path):
+            model = _FSRCNN(path, scale)
     except Exception:
         model = None
     _sr_cache[scale] = model
@@ -54,7 +71,7 @@ def _upscale(img: np.ndarray, scale: int, use_ai: bool) -> np.ndarray:
         return img
     h, w = img.shape[:2]
     target = (w * scale, h * scale)
-    # Keep very large images from exhausting memory: AI only up to ~4 MP input.
+    # AI only up to ~4 MP input to keep memory and time reasonable
     if use_ai and h * w <= 4_000_000:
         model = _ai_model(4 if scale >= 3 else 2)
         if model is not None:

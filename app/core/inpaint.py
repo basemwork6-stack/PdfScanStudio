@@ -16,12 +16,55 @@ _session = None
 _session_failed = False
 
 
+MODEL_NAME = "lama_fp32.onnx"
+MODEL_URL = "https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx"
+MODEL_SIZE_MB = 200
+
+
+def user_model_dir() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "BSMScanner", "models")
+
+
 def model_path() -> str:
-    return resource("models", "lama_fp32.onnx")
+    """The model is not shipped with the installer (keeps it small); it is downloaded once on first use."""
+    for p in (os.path.join(user_model_dir(), MODEL_NAME), resource("models", MODEL_NAME)):
+        if os.path.isfile(p):
+            return p
+    return os.path.join(user_model_dir(), MODEL_NAME)
 
 
 def ai_available() -> bool:
     return os.path.isfile(model_path())
+
+
+def download_model(progress=None) -> str:
+    """Download the LaMa model into the user's folder. progress(done_mb, total_mb)."""
+    import ssl
+    import urllib.request
+    os.makedirs(user_model_dir(), exist_ok=True)
+    dst = os.path.join(user_model_dir(), MODEL_NAME)
+    tmp = dst + ".part"
+    ctx = ssl.create_default_context()  # uses the Windows certificate store
+    req = urllib.request.Request(MODEL_URL, headers={"User-Agent": "BSMScanner"})
+    with urllib.request.urlopen(req, context=ctx, timeout=60) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or MODEL_SIZE_MB * 1024 * 1024)
+        done = 0
+        while True:
+            chunk = r.read(1024 * 256)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if progress:
+                progress(done // (1024 * 1024), max(1, total // (1024 * 1024)))
+    if os.path.getsize(tmp) < 50 * 1024 * 1024:
+        os.remove(tmp)
+        raise RuntimeError("download incomplete")
+    os.replace(tmp, dst)
+    global _session, _session_failed
+    _session, _session_failed = None, False
+    return dst
 
 
 def _get_session():
