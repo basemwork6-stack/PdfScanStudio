@@ -160,6 +160,10 @@ class SettingsPage(QWidget):
         r1 = QHBoxLayout()
         r1.addWidget(self.ui_font, 1)
         r1.addWidget(reset)
+        claude_btn = QPushButton(theme.icon("mdi6.format-font"), tr("خط كلاود"))
+        claude_btn.setToolTip(tr("خط نسخ عربي مشابه للخط الذي تقرأ به في Claude، للواجهة والكتابة"))
+        claude_btn.clicked.connect(self._use_claude_font)
+        r1.addWidget(claude_btn)
         ff.addRow(tr("خط واجهة البرنامج:"), r1)
         self.write_font = QFontComboBox()
         self.write_font.setCurrentFont(QFont(settings.get("editor/font_family")))
@@ -195,6 +199,13 @@ class SettingsPage(QWidget):
         lay.addWidget(g2)
         lay.addWidget(g3)
         lay.addStretch()
+
+    def _use_claude_font(self):
+        from app.core.fonts import CLAUDE_FONT
+        self.ui_font.setCurrentFont(QFont(CLAUDE_FONT))   # triggers set_ui_font
+        self.win.set_ui_font(CLAUDE_FONT)
+        self.write_font.setCurrentFont(QFont(CLAUDE_FONT))
+        self._write_font_changed()
 
     def _write_font_changed(self, *a):
         family = self.write_font.currentFont().family()

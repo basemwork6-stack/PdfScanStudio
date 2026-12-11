@@ -348,4 +348,6 @@ EN = {
     'تم حفظ {n} صفحة في:': 'Saved {n} pages to:',
     'هل تريد فتحه في المحرر؟': 'Open it in the editor?',
     'جارٍ الحفظ...': 'Saving...',
+    "خط كلاود": "Claude font",
+    "خط نسخ عربي مشابه للخط الذي تقرأ به في Claude، للواجهة والكتابة": "Arabic naskh font similar to the one you read in Claude, for the interface and writing",
 }

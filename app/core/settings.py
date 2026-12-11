@@ -10,7 +10,7 @@ DEFAULTS = {
     "language": "ar",           # ar | en  (the installer writes this value)
     "theme": "light",           # light | dark
     "ui_scale": 100,            # percent
-    "ui_font": "",              # interface font family ("" = Windows default)
+    "ui_font": "BSM Naskh",  # interface font family ("" = Windows default)
     "sidebar_compact": False,
     "printer/default": "",
     "recent_files": [],

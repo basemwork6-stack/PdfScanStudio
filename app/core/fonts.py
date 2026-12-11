@@ -62,7 +62,12 @@ BUNDLED = {
     "tajawal bold": "Tajawal-Bold.ttf",
     "ibm plex sans arabic": "IBMPlexSansArabic-Regular.ttf",
     "ibm plex sans arabic bold": "IBMPlexSansArabic-Bold.ttf",
+    "bsm naskh": "BSMNaskh-Regular.ttf",
+    "bsm naskh bold": "BSMNaskh-Bold.ttf",
 }
+
+# Closest free match to the font Claude's chat shows (naskh serif, Arabic + Latin).
+CLAUDE_FONT = "BSM Naskh"  # renamed Noto Naskh Arabic (OFL, no reserved name)
 
 
 def bundled_font_files() -> list[str]:
