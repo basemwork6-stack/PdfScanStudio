@@ -82,6 +82,8 @@ jobs:
         with:
           name: BSM-scanner-android
           path: android/ci
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL || true
       - name: Install Pillow
         run: pip install pillow || pip install --break-system-packages pillow
       - name: Enable KVM
@@ -95,6 +97,7 @@ jobs:
           api-level: 33
           ram-size: 4096M
           cores: 4
+          disk-size: 4096M
           arch: x86_64
           target: google_apis
           profile: pixel_6
