@@ -58,10 +58,6 @@ jobs:
       - name: Portable zip
         shell: pwsh
         run: Compress-Archive -Path dist\BSMScanner -DestinationPath installer_output\BSMScanner-Portable.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: BSMScanner-windows
-          path: installer_output/*
       - name: Publish release (stable download link)
         if: github.ref == 'refs/heads/main'
         shell: bash
