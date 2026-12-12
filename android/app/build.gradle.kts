@@ -15,18 +15,13 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
-    }
-
-    // One small APK per processor type instead of one big APK
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = false
+        ndk {
+            if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
+            else abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
+    // One APK for all phones (64-bit and older 32-bit ARM). The emulator test build (-Pemu) is x86_64 only.
     signingConfigs {
         if (ksFile != null && ksFile.exists()) {
             create("release") {
