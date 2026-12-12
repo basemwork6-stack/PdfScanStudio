@@ -48,9 +48,52 @@ class SettingsActivity : BaseActivity() {
             }
         }
 
+        private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+            val ctx = requireContext()
+            try {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                ctx.contentResolver.takePersistableUriPermission(uri, flags)
+                releaseOldFolder(uri)
+                Prefs.saveFolder = uri.toString()
+                Toast.makeText(ctx, getString(R.string.save_folder_set, FileUtil.saveFolderLabel(ctx)), Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(ctx, R.string.save_folder_failed, Toast.LENGTH_LONG).show()
+            }
+            updateFolderPref()
+        }
+
+        private fun releaseOldFolder(keep: Uri?) {
+            val old = Prefs.saveFolder?.let { Uri.parse(it) } ?: return
+            if (old == keep) return
+            try {
+                requireContext().contentResolver.releasePersistableUriPermission(
+                    old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (_: Exception) {}
+        }
+
+        private fun updateFolderPref() {
+            findPreference<Preference>("save_folder")?.summary = FileUtil.saveFolderLabel(requireContext())
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.settings, rootKey)
             val ctx = requireContext()
+            updateFolderPref()
+            findPreference<Preference>("save_folder")?.setOnPreferenceClickListener {
+                MaterialAlertDialogBuilder(ctx)
+                    .setTitle(R.string.pref_save_folder)
+                    .setMessage(getString(R.string.save_folder_current, FileUtil.saveFolderLabel(ctx)))
+                    .setPositiveButton(R.string.choose_folder) { _, _ ->
+                        try { pickFolder.launch(FileUtil.saveFolderDocUri(ctx)) }
+                        catch (_: Exception) { Toast.makeText(ctx, R.string.save_folder_failed, Toast.LENGTH_LONG).show() }
+                    }
+                    .setNeutralButton(R.string.use_default_folder) { _, _ ->
+                        releaseOldFolder(null); Prefs.saveFolder = null; updateFolderPref()
+                    }
+                    .setNegativeButton(R.string.cancel, null).show()
+                true
+            }
 
             findPreference<ListPreference>("language")?.apply {
                 val cur = AppCompatDelegate.getApplicationLocales().toLanguageTags()

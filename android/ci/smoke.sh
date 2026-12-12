@@ -124,6 +124,11 @@ shot enhance
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "الإعدادات"; sleep 3
 shot settings
+tap_text "مجلد الحفظ"; sleep 2
+shot save_folder
+tap_text "اختيار مجلد"; sleep 4
+shot folder_picker
+adb shell input keyevent KEYCODE_BACK; sleep 2
 echo "=====CRASHES"
 crashes
 echo "=====ERRORS"

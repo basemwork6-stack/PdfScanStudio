@@ -325,7 +325,7 @@ class ScanReviewActivity : BaseActivity() {
                 }
                 dlg.dismiss()
                 saved = true
-                Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.separate_pdfs_saved, list.size))
+                Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.separate_pdfs_saved, list.size, FileUtil.savedWhere(this@ScanReviewActivity, false)))
             } catch (e: Throwable) {
                 dlg.dismiss()
                 Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
@@ -382,7 +382,7 @@ class ScanReviewActivity : BaseActivity() {
                     list.size
                 }
                 saved = true
-                Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.scan_saved_images, n))
+                Dialogs.message(this@ScanReviewActivity, R.string.saved, getString(R.string.scan_saved_images, n, FileUtil.savedWhere(this@ScanReviewActivity, true)))
             } catch (e: Throwable) {
                 Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
             }

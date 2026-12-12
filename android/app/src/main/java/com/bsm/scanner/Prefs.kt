@@ -41,6 +41,11 @@ object Prefs {
         get() = sp.getInt("default_text_color", Color.BLACK)
         set(v) = sp.edit().putInt("default_text_color", v).apply()
 
+    /** Folder chosen by the user for saved files (SAF tree Uri), or null for Downloads/BSM Scanner. */
+    var saveFolder: String?
+        get() = sp.getString("save_folder", null)
+        set(v) = sp.edit().putString("save_folder", v).apply()
+
     /** Use the Claude-style naskh font for the whole interface. */
     val uiClaudeFont: Boolean get() = sp.getBoolean("ui_claude_font", true)
 

@@ -76,7 +76,12 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private var pendingExport: File? = null
     private val pendingWrites = ArrayList<kotlinx.coroutines.Job>()
 
-    private val createDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+    private val createDoc = registerForActivityResult(object : ActivityResultContracts.CreateDocument("application/pdf") {
+        override fun createIntent(context: android.content.Context, input: String): Intent =
+            super.createIntent(context, input).apply {
+                FileUtil.saveFolderDocUri(context)?.let { putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, it) }
+            }
+    }) { uri ->
         val f = pendingExport
         if (uri != null && f != null) {
             try {

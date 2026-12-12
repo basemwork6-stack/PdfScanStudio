@@ -27,6 +27,10 @@
             app:entryValues="@array/ui_scale_values"
             app:useSimpleSummaryProvider="true" />
         <Preference
+            app:key="save_folder"
+            app:title="@string/pref_save_folder"
+            app:icon="@drawable/ic_folder_open" />
+        <Preference
             app:key="default_pdf"
             app:title="@string/pref_default_pdf"
             app:summary="@string/pref_default_pdf_sum"

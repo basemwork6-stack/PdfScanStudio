@@ -130,7 +130,7 @@ class MergeActivity : BaseActivity() {
                 dlg.dismiss()
                 Prefs.addRecent(uri.toString())
                 MaterialAlertDialogBuilder(this@MergeActivity).setTitle(R.string.saved)
-                    .setMessage(getString(R.string.saved_in_downloads, "BSM_$stamp.pdf"))
+                    .setMessage(getString(R.string.saved_in_downloads, "BSM_$stamp.pdf", FileUtil.savedWhere(this@MergeActivity, false)))
                     .setPositiveButton(R.string.open) { _, _ ->
                         startActivity(Intent(this@MergeActivity, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_URI, uri))
                     }

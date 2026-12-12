@@ -60,8 +60,53 @@ object FileUtil {
     fun tempFile(ctx: Context, prefix: String, ext: String): File =
         File(ctx.cacheDir, "${prefix}_${System.nanoTime()}.$ext")
 
-    /** Saves a file into Downloads/BSM Scanner (or Pictures/BSM Scanner for images). Returns its Uri. */
+    /** The user's default save folder, if one is set and still accessible. */
+    fun saveFolderUri(ctx: Context): Uri? {
+        val s = Prefs.saveFolder ?: return null
+        val u = Uri.parse(s)
+        val ok = ctx.contentResolver.persistedUriPermissions.any { it.uri == u && it.isWritePermission }
+        return if (ok) u else null
+    }
+
+    /** Document Uri of the save folder itself (for starting file pickers there). */
+    fun saveFolderDocUri(ctx: Context): Uri? = saveFolderUri(ctx)?.let {
+        try { android.provider.DocumentsContract.buildDocumentUriUsingTree(it, android.provider.DocumentsContract.getTreeDocumentId(it)) }
+        catch (_: Exception) { null }
+    }
+
+    /** Where saveToPublic puts files, for messages. */
+    fun savedWhere(ctx: Context, image: Boolean): String =
+        if (saveFolderUri(ctx) != null) saveFolderLabel(ctx)
+        else ctx.getString(if (image) R.string.folder_pictures else R.string.folder_downloads)
+
+    /** Human readable name of the save folder. */
+    fun saveFolderLabel(ctx: Context): String {
+        val u = saveFolderUri(ctx) ?: return ctx.getString(R.string.save_folder_default)
+        return try {
+            val id = android.provider.DocumentsContract.getTreeDocumentId(u)
+            val path = id.substringAfter(':', id)
+            val vol = id.substringBefore(':', "")
+            when {
+                path.isEmpty() -> ctx.getString(R.string.save_folder_root)
+                vol == "primary" || vol.isEmpty() -> path
+                else -> "$vol/$path"
+            }
+        } catch (_: Exception) { u.toString() }
+    }
+
+    /** Saves a file into the user's chosen folder, else Downloads/BSM Scanner (or Pictures/BSM Scanner for images). Returns its Uri. */
     fun saveToPublic(ctx: Context, src: File, displayName: String, mime: String): Uri {
+        saveFolderDocUri(ctx)?.let { parent ->
+            try {
+                val doc = android.provider.DocumentsContract.createDocument(ctx.contentResolver, parent, mime, displayName)
+                if (doc != null) {
+                    ctx.contentResolver.openOutputStream(doc, "wt")!!.use { out -> src.inputStream().use { it.copyTo(out) } }
+                    return doc
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("BSM", "save to chosen folder failed, using Downloads", e)
+            }
+        }
         val isImage = mime.startsWith("image/")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
