@@ -916,7 +916,8 @@ class EditorTab(QWidget):
         if self.doc is None:
             return False
         filt = f"{tr(PDF_FILTER)};;PNG (*.png);;JPEG (*.jpg)"
-        path, chosen = QFileDialog.getSaveFileName(self, tr("حفظ باسم"), self.path or "document.pdf", filt)
+        path, chosen = QFileDialog.getSaveFileName(self, tr("حفظ باسم"),
+                                                    settings.save_path(self.path or "document.pdf"), filt)
         if not path:
             return False
         ext = os.path.splitext(path)[1].lower()
@@ -1805,7 +1806,7 @@ class EditorTab(QWidget):
             return
         if not pages:
             return
-        path, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصفحات المستخرجة"), "extract.pdf", tr(PDF_FILTER))
+        path, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصفحات المستخرجة"), settings.save_path("extract.pdf"), tr(PDF_FILTER))
         if not path:
             return
         out = fitz.open()

@@ -3,10 +3,10 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFontComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QLineEdit, QScrollArea, QDoubleSpinBox, QFontComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
                                QSlider, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -19,7 +19,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "2.6"
+VERSION = "2.7"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -178,6 +178,25 @@ class SettingsPage(QWidget):
         r2.addWidget(self.write_size)
         ff.addRow(tr("خط الكتابة الافتراضي على الملفات:"), r2)
 
+        gs = QGroupBox(tr("مجلد الحفظ الافتراضي"))
+        fs = QVBoxLayout(gs)
+        fs.addWidget(QLabel(tr("تفتح نوافذ الحفظ في هذا المجلد دائماً، وتُحفظ فيه الملفات المستلمة من الجوال.")))
+        rs = QHBoxLayout()
+        self.save_dir_edit = QLineEdit(settings.save_dir())
+        self.save_dir_edit.setReadOnly(True)
+        self.save_dir_edit.setLayoutDirection(Qt.LeftToRight)
+        rs.addWidget(self.save_dir_edit, 1)
+        ch = QPushButton(theme.icon("mdi6.folder-edit-outline"), tr("تغيير..."))
+        ch.clicked.connect(self._choose_save_dir)
+        op = QPushButton(theme.icon("mdi6.folder-open-outline"), tr("فتح المجلد"))
+        op.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(settings.save_dir())))
+        rs_reset = QPushButton(theme.icon("mdi6.restore"), tr("الافتراضي"))
+        rs_reset.clicked.connect(lambda: self._set_save_dir(""))
+        rs.addWidget(ch)
+        rs.addWidget(op)
+        rs.addWidget(rs_reset)
+        fs.addLayout(rs)
+
         g2 = QGroupBox(tr("ملفات PDF"))
         f2 = QVBoxLayout(g2)
         f2.addWidget(QLabel(tr("سجّل البرنامج كعارض PDF الافتراضي في ويندوز ليفتح الملفات بنقرة مزدوجة.")))
@@ -196,6 +215,7 @@ class SettingsPage(QWidget):
         lay.setContentsMargins(28, 22, 28, 22)
         lay.addWidget(g1)
         lay.addWidget(gf)
+        lay.addWidget(gs)
         lay.addWidget(g2)
         lay.addWidget(g3)
         lay.addStretch()
@@ -206,6 +226,16 @@ class SettingsPage(QWidget):
         self.win.set_ui_font(CLAUDE_FONT)
         self.write_font.setCurrentFont(QFont(CLAUDE_FONT))
         self._write_font_changed()
+
+    def _choose_save_dir(self):
+        d = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ الافتراضي"), settings.save_dir())
+        if d:
+            self._set_save_dir(d)
+
+    def _set_save_dir(self, d: str):
+        settings.set("save_dir", d)
+        self.save_dir_edit.setText(settings.save_dir())
+        self.win.statusBar().showMessage(tr("مجلد الحفظ الافتراضي:") + " " + settings.save_dir(), 6000)
 
     def _write_font_changed(self, *a):
         family = self.write_font.currentFont().family()
@@ -256,8 +286,17 @@ class MainWindow(QMainWindow):
                       "settings": self.settings_page}
 
         self.stack = QStackedWidget()
+        self._stack_widget = {}
         for key, _, _ in self.PAGES:
-            self.stack.addWidget(self.pages[key])
+            w = self.pages[key]
+            if key == "settings":  # long page: scroll on small screens
+                sa = QScrollArea()
+                sa.setWidget(w)
+                sa.setWidgetResizable(True)
+                sa.setFrameShape(QFrame.NoFrame)
+                w = sa
+            self._stack_widget[key] = w
+            self.stack.addWidget(w)
 
         # sidebar
         side = QFrame()
@@ -354,7 +393,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- navigation
     def _nav_changed(self, row):
         key, label, _ = self.PAGES[row]
-        self.stack.setCurrentWidget(self.pages[key])
+        self.stack.setCurrentWidget(self._stack_widget[key])
         self.title.setText(tr(label))
 
     def go(self, key):

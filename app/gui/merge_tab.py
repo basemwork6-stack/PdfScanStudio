@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGroupBox, QHB
 
 from ..core.i18n import tr
 from . import theme
-from ..core import enhance, pdf_ops
+from ..core import enhance, pdf_ops, settings
 from .common import OPEN_FILTER_ALL, PDF_FILTER, FileListWidget, print_files, run_with_progress
 
 SIZE_CHOICES = [(tr("الحجم الأصلي"), "original"), ("A4", "A4"), ("A3", "A3"), ("Letter", "Letter"), ("Legal", "Legal")]
@@ -88,7 +88,7 @@ class MergeTab(QWidget):
         self.list.add_files(paths)
 
     def add_folder(self):
-        d = QFileDialog.getExistingDirectory(self, tr("اختر مجلداً"))
+        d = QFileDialog.getExistingDirectory(self, tr("اختر مجلداً"), settings.save_dir())
         if d:
             self.list.add_files(sorted(os.path.join(d, f) for f in os.listdir(d)))
 
@@ -101,7 +101,7 @@ class MergeTab(QWidget):
         if not files:
             QMessageBox.information(self, tr("دمج"), tr("أضف صوراً أو ملفات PDF أولاً"))
             return
-        default = os.path.join(os.path.dirname(files[0]), "merged.pdf")
+        default = settings.save_path("merged.pdf")
         dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ ملف PDF"), default, PDF_FILTER)
         if not dst:
             return
@@ -132,7 +132,7 @@ class MergeTab(QWidget):
         src, _ = QFileDialog.getOpenFileName(self, tr("اختر ملف PDF"), "", PDF_FILTER)
         if not src:
             return
-        out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد حفظ الصور"), os.path.dirname(src))
+        out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد حفظ الصور"), settings.save_dir())
         if not out:
             return
 

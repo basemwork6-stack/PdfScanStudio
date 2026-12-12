@@ -14,6 +14,7 @@ DEFAULTS = {
     "sidebar_compact": False,
     "printer/default": "",
     "recent_files": [],
+    "save_dir": "",             # default folder for saved files ("" = Documents\\BSM Scanner)
     # scanning defaults
     "scan/profile": "document",  # document | photo
     "scan/doc_dpi": 300,
@@ -65,6 +66,31 @@ def set(key: str, value) -> None:  # noqa: A001
     s = _qs()
     s.setValue(key, value)
     s.sync()
+
+
+def default_save_dir() -> str:
+    import os
+    home = os.path.expanduser("~")
+    docs = os.path.join(home, "Documents")
+    return os.path.join(docs if os.path.isdir(docs) else home, "BSM Scanner")
+
+
+def save_dir() -> str:
+    """The folder where files are saved by default (created if missing)."""
+    import os
+    d = get("save_dir") or default_save_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+    except OSError:
+        d = default_save_dir()
+        os.makedirs(d, exist_ok=True)
+    return d
+
+
+def save_path(name: str) -> str:
+    """Suggested path for saving `name` (only its file name is kept) in the default folder."""
+    import os
+    return os.path.join(save_dir(), os.path.basename(name) or "document.pdf")
 
 
 def add_recent(path: str, limit: int = 12) -> None:

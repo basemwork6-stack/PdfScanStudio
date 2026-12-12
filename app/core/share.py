@@ -30,10 +30,8 @@ def local_ip() -> str:
 
 
 def received_dir() -> str:
-    base = os.path.join(os.path.expanduser("~"), "Documents")
-    if not os.path.isdir(base):
-        base = os.path.expanduser("~")
-    d = os.path.join(base, "BSM Scanner", "Received")
+    from . import settings
+    d = os.path.join(settings.save_dir(), "Received")
     os.makedirs(d, exist_ok=True)
     return d
 

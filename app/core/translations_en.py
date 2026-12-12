@@ -405,4 +405,10 @@ EN = {
     'مثبّت': 'Pinned',
     'هذه الصفحة صورة ممسوحة ولا تحتوي نصاً. التعرف على النص (OCR) يحتاج ويندوز 10 أو 11.': 'This page is a scanned image with no text. Text recognition (OCR) needs Windows 10 or 11.',
     'لم يتم التعرف على نص في هذه المنطقة. للعربية أضف اللغة العربية من إعدادات ويندوز ← الوقت واللغة.': 'No text was recognised here. For Arabic, add the Arabic language in Windows Settings > Time & language.',
+    'مجلد الحفظ الافتراضي': 'Default save folder',
+    'تفتح نوافذ الحفظ في هذا المجلد دائماً، وتُحفظ فيه الملفات المستلمة من الجوال.': 'Save dialogs always open in this folder, and files received from the phone are saved here.',
+    'تغيير...': 'Change...',
+    'فتح المجلد': 'Open folder',
+    'اختر مجلد الحفظ الافتراضي': 'Choose the default save folder',
+    'مجلد الحفظ الافتراضي:': 'Default save folder:',
 }

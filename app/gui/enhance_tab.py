@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout, Q
 
 from ..core.i18n import tr
 from . import theme
-from ..core import enhance
+from ..core import enhance, settings
 from ..core.pdf_ops import is_image
 from .common import OPEN_FILTER_ALL, FileListWidget, bgr_to_qimage, run_with_progress
 
@@ -165,12 +165,12 @@ class EnhanceTab(QWidget):
             base, ext = os.path.splitext(src)
             if ext.lower() not in (".pdf",) and ext.lower() not in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"):
                 ext = ".png"
-            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الملف المحسّن"), f"{base}_HQ{ext}")
+            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الملف المحسّن"), settings.save_path(f"{os.path.basename(base)}_HQ{ext}"))
             if not dst:
                 return
             targets = [(src, dst)]
         else:
-            out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد حفظ الملفات المحسّنة"))
+            out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد حفظ الملفات المحسّنة"), settings.save_dir())
             if not out:
                 return
             targets = []

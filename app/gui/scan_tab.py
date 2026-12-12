@@ -575,7 +575,7 @@ class ScanTab(QWidget):
     def _save_photo(self, paths):
         ext = "." + (self.fmt.currentData() or "jpg")
         filt = "JPEG (*.jpg)" if ext == ".jpg" else "PNG (*.png)"
-        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصورة الممسوحة"), "scan" + ext, filt)
+        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ الصورة الممسوحة"), settings.save_path("scan" + ext), filt)
         if not dst:
             self.list.add_files(paths)  # keep them in the list so nothing is lost
             return
@@ -636,14 +636,14 @@ class ScanTab(QWidget):
         if single:
             ext = {"pdf": ".pdf", "jpg": ".jpg", "png": ".png", "tif": ".tif"}[fmt]
             filters = {"pdf": "PDF (*.pdf)", "jpg": "JPEG (*.jpg)", "png": "PNG (*.png)", "tif": "TIFF (*.tif)"}
-            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ"), "scan" + ext, filters[fmt])
+            dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ"), settings.save_path("scan" + ext), filters[fmt])
             if not dst:
                 return
             if not dst.lower().endswith(ext):
                 dst += ext
             target = dst
         else:
-            target = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"))
+            target = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"), settings.save_dir())
             if not target:
                 return
         dpi = self.dpi.currentData() or 300
@@ -783,7 +783,7 @@ class ScanTab(QWidget):
     def save_pdf(self):
         if not self._need_pages():
             return
-        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ PDF"), "scan.pdf", PDF_FILTER)
+        dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ PDF"), settings.save_path("scan.pdf"), PDF_FILTER)
         if not dst:
             return
         if not dst.lower().endswith(".pdf"):
@@ -819,7 +819,7 @@ class ScanTab(QWidget):
     def save_images(self):
         if not self._need_pages():
             return
-        out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"))
+        out = QFileDialog.getExistingDirectory(self, tr("اختر مجلد الحفظ"), settings.save_dir())
         if not out:
             return
         ext = "." + (self.fmt.currentData() or "jpg") if self.profile() == "photo" else None
