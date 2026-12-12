@@ -76,16 +76,18 @@ jobs:
           $zipalign_bin -c -P 16 -v 4 $GITHUB_WORKSPACE/android/out/BSM-scanner.apk | tail -3 || bad=1
           echo "16KB-ALIGNMENT-BAD=$bad"
       - uses: actions/upload-artifact@v4
+        continue-on-error: true   # artifact storage quota can be full; the smoke test uses the release instead
         with:
           name: BSM-scanner-android
-          path: android/out/*.apk
+          path: android/out/BSM-scanner.apk
+          retention-days: 2
       - name: Publish release (stable download link)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --target "$GITHUB_SHA" --title "BSM scanner for Android" --notes "Android APK"
           gh release edit android-latest --title "BSM scanner – Android (build $GITHUB_RUN_NUMBER)" --notes "حمّل BSM-scanner.apk لمعظم الهواتف الحديثة، أو BSM-scanner-old-phones.apk للهواتف القديمة (32-بت). اسمح بالتثبيت من مصادر غير معروفة عند الطلب. المبرمج: باسم الحمادي"
-          gh release upload android-latest out/BSM-scanner.apk out/BSM-scanner-old-phones.apk --clobber
+          gh release upload android-latest out/BSM-scanner.apk out/BSM-scanner-old-phones.apk out/BSM-scanner-x86_64.apk --clobber
 
   smoke-test:
     needs: build
@@ -97,10 +99,10 @@ jobs:
         api: [33, 35, 36]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: BSM-scanner-android
-          path: android/ci
+      - name: Get the emulator APK from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download android-latest -p BSM-scanner-x86_64.apk -D android/ci --clobber
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL || true
       - name: Install Pillow
