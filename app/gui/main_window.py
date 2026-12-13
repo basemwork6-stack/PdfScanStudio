@@ -19,7 +19,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "2.8"
+VERSION = "2.9"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -259,6 +259,7 @@ class MainWindow(QMainWindow):
         ("home", "الرئيسية", "mdi6.home-outline"),
         ("editor", "محرر PDF", "mdi6.file-document-edit-outline"),
         ("merge", "تحويل ودمج", "mdi6.file-multiple-outline"),
+        ("tools", "أدوات المستندات", "mdi6.toolbox-outline"),
         ("scan", "المسح الضوئي", "mdi6.scanner"),
         ("enhance", "تحسين الجودة", "mdi6.image-auto-adjust"),
         ("devices", "الطابعات والماسحات", "mdi6.printer-check"),
@@ -279,10 +280,15 @@ class MainWindow(QMainWindow):
         self.enh = EnhanceTab()
         self.devices = DevicesPage()
         self.devices.go_scan.connect(lambda: (self.go("scan"), self.scan.do_scan()))
+        from .doc_tools import ToolsPage
+        self.tools = ToolsPage()
+        self.tools.open_pdf.connect(self.open_in_editor)
+        self.tools.go_merge.connect(lambda: self.go("merge"))
+        self.tools.delete_pages_in.connect(self._delete_pages_in)
         self.home = HomePage(self)
         self.settings_page = SettingsPage(self)
         self.pages = {"home": self.home, "editor": self.editor, "merge": self.merge, "scan": self.scan,
-                      "enhance": self.enh, "devices": self.devices,
+                      "enhance": self.enh, "devices": self.devices, "tools": self.tools,
                       "settings": self.settings_page}
 
         self.stack = QStackedWidget()
@@ -437,6 +443,11 @@ class MainWindow(QMainWindow):
             it.setToolTip(tr(label))
         self._compact = compact
 
+    def _delete_pages_in(self, path):
+        self.open_in_editor(path)
+        if self.editor.doc is not None:
+            self.editor.delete_pages_dialog()
+
     def toggle_sidebar(self):
         self.set_sidebar_compact(not getattr(self, "_compact", False))
 
@@ -458,7 +469,8 @@ class MainWindow(QMainWindow):
                 paths += sorted(os.path.join(p, f) for f in os.listdir(p))
             elif p:
                 paths.append(p)
-        paths = [p for p in paths if os.path.splitext(p)[1].lower() in IMAGE_EXTS | {".pdf"}]
+        from .common import OFFICE_EXTS
+        paths = [p for p in paths if os.path.splitext(p)[1].lower() in IMAGE_EXTS | {".pdf"} | OFFICE_EXTS]
         if not paths:
             self.statusBar().showMessage(tr("نوع الملف غير مدعوم"), 5000)
             return

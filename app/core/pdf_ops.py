@@ -17,6 +17,11 @@ PAGE_SIZES = {
 }
 
 
+def _is_office(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in {".docx", ".doc", ".docm", ".rtf", ".odt", ".xlsx", ".xls",
+                                                 ".xlsm", ".csv", ".ods"}
+
+
 def is_image(path: str) -> bool:
     return os.path.splitext(path)[1].lower() in IMAGE_EXTS
 
@@ -59,8 +64,15 @@ def merge_to_pdf(files: list[str], dst: str, page_size: str = "original",
                     page.show_pdf_page(box, tmp, 0)
                     tmp.close()
             img_doc.close()
-        elif path.lower().endswith(".pdf"):
-            src = fitz.open(path)
+        elif path.lower().endswith(".pdf") or _is_office(path):
+            if _is_office(path):  # Word / Excel -> PDF first
+                from . import office
+                import tempfile
+                tmp = os.path.join(tempfile.mkdtemp(prefix="bsm_merge_"), "doc.pdf")
+                office.office_to_pdf(path, tmp)
+                src = fitz.open("pdf", open(tmp, "rb").read())
+            else:
+                src = fitz.open(path)
             if page_size == "original":
                 out.insert_pdf(src)
             else:

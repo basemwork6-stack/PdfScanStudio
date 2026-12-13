@@ -458,6 +458,8 @@ class EditorTab(QWidget):
         self.thumbs.setFlow(QListWidget.TopToBottom)
         self.thumbs.setWrapping(False)
         self.thumbs.setMovement(QListWidget.Static)
+        self.thumbs.setSelectionMode(QListWidget.ExtendedSelection)
+        QShortcut(QKeySequence(Qt.Key_Delete), self.thumbs, self.delete_page, context=Qt.WidgetShortcut)
         self.thumbs.setMinimumWidth(90)
         self.thumbs.setMaximumWidth(420)
         self.thumbs.currentRowChanged.connect(self.go_to)
@@ -542,6 +544,7 @@ class EditorTab(QWidget):
                                       ("إضافة صفحة فارغة", "mdi6.file-plus-outline", self.add_blank),
                                       ("إلحاق ملفات أو صور", "mdi6.paperclip", self.append_files),
                                       ("استخراج صفحات", "mdi6.file-export-outline", self.extract_pages),
+                                      ("حذف عدة صفحات...", "mdi6.file-remove", self.delete_pages_dialog),
                                       ("نسخ نص الصفحة كاملة", "mdi6.content-copy", self.copy_page_text)]:
             self.page_menu.addAction(theme.icon(icon_name), tr(text), slot)
         pb = QToolButton()
@@ -550,7 +553,27 @@ class EditorTab(QWidget):
         pb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         pb.setPopupMode(QToolButton.InstantPopup)
         pb.setMenu(self.page_menu)
-        tb.addWidget(pb)
+        self._page_btn = pb  # shown on the options row (more room there)
+        self.doc_menu = QMenu(self)
+        for text, icon_name, slot in [("تحويل إلى Word", "mdi6.file-word-outline", lambda: self.convert_to("docx")),
+                                      ("تحويل إلى Excel", "mdi6.file-excel-outline", lambda: self.convert_to("xlsx")),
+                                      ("تلخيص الملف", "mdi6.text-box-search-outline", self.summarize),
+                                      ("حذف عدة صفحات...", "mdi6.file-remove", self.delete_pages_dialog)]:
+            self.doc_menu.addAction(theme.icon(icon_name), tr(text), slot)
+        db = QToolButton()
+        db.setText(tr("أدوات"))
+        db.setIcon(theme.icon("mdi6.toolbox-outline"))
+        db.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        db.setPopupMode(QToolButton.InstantPopup)
+        db.setMenu(self.doc_menu)
+        self._doc_btn = db
+        # keep the bar on one row: secondary buttons show only their icon (name in the tooltip)
+        icon_only = {tr(t) for t in ("تراجع", "إعادة", "السابقة", "التالية", "تصغير", "تكبير", "إظهار/إخفاء الصفحات",
+                                     "ملاءمة العرض", "الصفحة كاملة")}
+        for a in tb.actions():
+            w = tb.widgetForAction(a)
+            if isinstance(w, QToolButton) and a.text() in icon_only:
+                w.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.thumbs.setContextMenuPolicy(Qt.CustomContextMenu)
         self.thumbs.customContextMenuRequested.connect(lambda pos: self.page_menu.exec(self.thumbs.mapToGlobal(pos)))
         return tb
@@ -597,6 +620,9 @@ class EditorTab(QWidget):
         self.pin_btn.setToolTip(tr("تثبيت شريط الأدوات كاملاً أو طيّه في قائمة منسدلة"))
         self.pin_btn.toggled.connect(self.set_tools_pinned)
         tb.addWidget(self.pin_btn)
+        tb.addSeparator()
+        tb.addWidget(self._page_btn)
+        tb.addWidget(self._doc_btn)
         tb.addSeparator()
 
         # colour (text / pen)
@@ -845,6 +871,9 @@ class EditorTab(QWidget):
             self.open_file(path)
 
     def open_file(self, path):
+        from .common import OFFICE_EXTS
+        if os.path.splitext(path)[1].lower() in OFFICE_EXTS:
+            return self._open_office(path)
         try:
             # read into memory so the same file can be overwritten when saving
             with open(path, "rb") as fh:
@@ -874,6 +903,22 @@ class EditorTab(QWidget):
         self.source_image = source_image
         settings.add_recent(original)
         self.document_opened.emit(original)
+
+    def _open_office(self, path):
+        """Word / Excel: convert to PDF, then edit it (saving asks for a PDF name)."""
+        from ..core import office
+        from .common import run_with_progress
+        tmp = os.path.join(tempfile.mkdtemp(prefix="bsm_office_"), "doc.pdf")
+
+        def done(_):
+            doc = fitz.open("pdf", open(tmp, "rb").read())
+            self.load_doc(doc, os.path.splitext(path)[0] + ".pdf", dirty=True)
+            self.source_image = path
+            settings.add_recent(path)
+            self.document_opened.emit(path)
+
+        run_with_progress(self, tr("جارٍ تحويل المستند إلى PDF..."),
+                          lambda progress=None: office.office_to_pdf(path, tmp), on_done=done)
 
     def load_doc(self, doc, path, dirty=None):
         if self.doc is not None and self.doc is not doc:
@@ -1743,18 +1788,71 @@ class EditorTab(QWidget):
         page.set_rotation((page.rotation + 90) % 360)
         self._changed()
 
+    def selected_pages(self) -> list[int]:
+        return sorted(self.thumbs.row(i) for i in self.thumbs.selectedItems())
+
+    def delete_pages(self, pages: list[int]):
+        pages = sorted(set(p for p in pages if 0 <= p < len(self.doc)))
+        if not pages:
+            return
+        if len(pages) >= len(self.doc):
+            QMessageBox.information(self, tr("حذف"), tr("لا يمكن حذف كل صفحات الملف"))
+            return
+        self._snapshot()
+        self.doc.delete_pages(pages)
+        for obj in list(self.text_objs):  # movable text boxes follow their pages
+            if obj.page in pages:
+                self.text_objs.remove(obj)
+            else:
+                obj.page -= sum(1 for p in pages if p < obj.page)
+        self.page_no = min(self.page_no - sum(1 for p in pages if p < self.page_no), len(self.doc) - 1)
+        self.page_no = max(0, self.page_no)
+        self._changed(all_pages=True)
+        self.status.emit(tr("تم حذف {n} صفحة", n=len(pages)))
+
+    def delete_pages_dialog(self):
+        if not self.doc:
+            return
+        from .doc_tools import DeletePagesDialog
+        sel = self.selected_pages()
+        dlg = DeletePagesDialog(self, len(self.doc), sel if len(sel) > 1 else [])
+        if dlg.exec() == QDialog.Accepted:
+            self.delete_pages(dlg.pages())
+
+    def _temp_pdf(self) -> str:
+        d = tempfile.mkdtemp(prefix="bsm_conv_")
+        out = os.path.join(d, os.path.splitext(os.path.basename(self.path or "document"))[0] + ".pdf")
+        doc = self.burned_copy()
+        doc.save(out, garbage=3, deflate=True)
+        doc.close()
+        return out
+
+    def convert_to(self, kind: str):
+        if not self.doc:
+            return
+        from .doc_tools import convert_pdf
+        convert_pdf(self, self._temp_pdf(), kind, title=self.path or "document.pdf")
+
+    def summarize(self):
+        if not self.doc:
+            return
+        from .doc_tools import summarize_pdf
+        summarize_pdf(self, self.burned_copy(), os.path.basename(self.path or "document.pdf"))
+
     def delete_page(self):
         if not self.doc:
+            return
+        sel = self.selected_pages()
+        if len(sel) > 1:
+            if QMessageBox.question(self, tr("حذف"), tr("حذف الصفحات المحددة ({n})؟", n=len(sel))) == QMessageBox.Yes:
+                self.delete_pages(sel)
             return
         if len(self.doc) == 1:
             QMessageBox.information(self, tr("حذف"), tr("لا يمكن حذف الصفحة الوحيدة في الملف"))
             return
         if QMessageBox.question(self, tr("حذف"), tr("حذف الصفحة {n}؟", n=self.page_no + 1)) != QMessageBox.Yes:
             return
-        self._snapshot()
-        self.doc.delete_page(self.page_no)
-        self.page_no = min(self.page_no, len(self.doc) - 1)
-        self._changed(all_pages=True)
+        self.delete_pages([self.page_no])
 
     def add_blank(self):
         if not self.doc:

@@ -26,7 +26,7 @@ class MergeTab(QWidget):
         self.list = FileListWidget()
         self.list.changed.connect(self._update_count)
 
-        hint = QLabel(tr("اسحب الصور وملفات PDF وأفلتها هنا، ثم رتّبها بالسحب أو بالأزرار، واضغط «إنشاء PDF»."))
+        hint = QLabel(tr("اسحب الصور وملفات PDF وWord وExcel وأفلتها هنا، ثم رتّبها بالسحب أو بالأزرار، واضغط «إنشاء PDF»."))
         hint.setWordWrap(True)
 
         btns = QHBoxLayout()

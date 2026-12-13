@@ -61,4 +61,26 @@ if ocr.available():
     txt = ocr.recognize(img)
     print("OCR result:", repr(txt), f"{time.time() - t0:.2f}s")
     assert txt and "OCR" in txt.upper(), "OCR failed"
+# document tools: Word/Excel <-> PDF, summary (all built-in)
+import zipfile
+from app.core import office, summarize as summ
+_d = tempfile.mkdtemp()
+_src = os.path.join(_d, "t.pdf")
+_doc = fitz.open()
+_pg = _doc.new_page()
+_pg.insert_text((72, 72), "Quarterly sales report. Sales grew strongly this quarter.", fontsize=12)
+_doc.save(_src)
+office.pdf_to_docx(_src, os.path.join(_d, "t.docx"))
+assert "word/document.xml" in zipfile.ZipFile(os.path.join(_d, "t.docx")).namelist()
+office.pdf_to_xlsx(_src, os.path.join(_d, "t.xlsx"))
+_sheets = office.read_xlsx(os.path.join(_d, "t.xlsx"))
+assert _sheets and "Quarterly" in " ".join(_sheets[0][1][0]), _sheets
+_w = office._Docx(); _w.para([("مرحبا Hello", 12, True, None)], rtl=True); _w.save(os.path.join(_d, "w.docx"))
+print("docx->pdf:", office.office_to_pdf(os.path.join(_d, "w.docx"), os.path.join(_d, "w.pdf"), prefer_office=False))
+office.write_xlsx(os.path.join(_d, "x.xlsx"), [("S", [["a", "1"], ["b", "2"]])])
+office.office_to_pdf(os.path.join(_d, "x.xlsx"), os.path.join(_d, "x.pdf"), prefer_office=False)
+assert fitz.open(os.path.join(_d, "w.pdf")).page_count >= 1 and fitz.open(os.path.join(_d, "x.pdf")).page_count >= 1
+_s, _k = summ.summarize("The cat sat on the mat. Cats like mats very much. The dog barked loudly at night.", 0.5)
+assert _s and _k, (_s, _k)
+print("document tools OK")
 print("SMOKE TEST OK")
