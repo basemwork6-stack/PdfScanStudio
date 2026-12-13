@@ -68,7 +68,7 @@ class MergeActivity : BaseActivity() {
         findViewById<View>(R.id.addImages).setOnClickListener {
             pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
-        findViewById<View>(R.id.addPdf).setOnClickListener { pickFiles.launch(arrayOf("application/pdf", "image/*")) }
+        findViewById<View>(R.id.addPdf).setOnClickListener { pickFiles.launch(Office.OPEN_MIMES) }
         findViewById<View>(R.id.create).setOnClickListener { create() }
 
         val incoming: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= 33)
@@ -79,12 +79,39 @@ class MergeActivity : BaseActivity() {
     }
 
     private fun addUris(uris: List<Uri>) {
+        val office = ArrayList<Uri>()
         for (u in uris) {
-            items += if (FileUtil.mime(this, u) == "application/pdf") PdfOps.MergeItem.Pdf(u) else PdfOps.MergeItem.Image(u)
+            when (Office.kindOf(this, u)) {
+                Office.Kind.PDF -> items += PdfOps.MergeItem.Pdf(u)
+                Office.Kind.DOCX, Office.Kind.XLSX -> office += u
+                Office.Kind.OLD_OFFICE -> Toast.makeText(this, R.string.old_office_unsupported, Toast.LENGTH_LONG).show()
+                else -> items += PdfOps.MergeItem.Image(u)
+            }
         }
         adapter.notifyDataSetChanged()
         updateEmpty()
+        if (office.isEmpty()) return
+        // Word / Excel files are turned into PDF first, then added in the order they were picked
+        val dlg = DocTools.progress(this, R.string.converting_office)
+        lifecycleScope.launch {
+            for (u in office) {
+                try {
+                    val f = withContext(Dispatchers.IO) { Office.toPdf(this@MergeActivity, u) }
+                    officeNames[Uri.fromFile(f).toString()] = FileUtil.displayName(this@MergeActivity, u)
+                    items += PdfOps.MergeItem.Pdf(Uri.fromFile(f))
+                } catch (e: Throwable) {
+                    android.util.Log.e("BSM", "office convert failed", e)
+                    Toast.makeText(this@MergeActivity, getString(R.string.convert_failed, FileUtil.displayName(this@MergeActivity, u)), Toast.LENGTH_LONG).show()
+                }
+            }
+            dlg.dismiss()
+            adapter.notifyDataSetChanged()
+            updateEmpty()
+        }
     }
+
+    /** Original names of Word / Excel files that were converted to PDF for the list. */
+    private val officeNames = HashMap<String, String>()
 
     private fun updateEmpty() {
         empty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
@@ -164,7 +191,7 @@ class MergeActivity : BaseActivity() {
         @SuppressLint("ClickableViewAccessibility")
         override fun onBindViewHolder(h: VH, position: Int) {
             val it = items[position]
-            h.name.text = FileUtil.displayName(this@MergeActivity, it.uri)
+            h.name.text = officeNames[it.uri.toString()] ?: FileUtil.displayName(this@MergeActivity, it.uri)
             h.info.text = getString(R.string.item_n, position + 1) + "  •  " +
                     getString(if (it is PdfOps.MergeItem.Pdf) R.string.type_pdf else R.string.type_image)
             val isImg = it is PdfOps.MergeItem.Image

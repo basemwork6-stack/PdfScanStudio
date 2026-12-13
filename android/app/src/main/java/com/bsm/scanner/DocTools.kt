@@ -1,0 +1,211 @@
+package com.bsm.scanner
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.progressindicator.CircularProgressIndicator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+
+/** PDF -> Word / Excel conversion and the PDF summary screen, shared by the editor and the tools page. */
+object DocTools {
+
+    fun progress(act: BaseActivity, msg: Int): AlertDialog {
+        val v = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Dialogs.dp(act, 24f), Dialogs.dp(act, 20f), Dialogs.dp(act, 24f), Dialogs.dp(act, 20f))
+            addView(CircularProgressIndicator(act).apply { isIndeterminate = true })
+            addView(TextView(act).apply { id = android.R.id.message; text = act.getString(msg); setPadding(Dialogs.dp(act, 16f), 0, 0, 0) })
+        }
+        return MaterialAlertDialogBuilder(act).setView(v).setCancelable(false).show()
+    }
+
+    fun baseName(name: String) = name.substringBeforeLast('.').ifBlank { "document" }
+
+    /** Converts [pdf] to Word ("docx") or Excel ("xlsx") and saves it to the save folder. */
+    fun convertPdf(act: BaseActivity, pdf: File, name: String, kind: String) {
+        val dlg = progress(act, if (kind == "docx") R.string.converting_word else R.string.converting_excel)
+        val mime = if (kind == "docx") Office.MIME_DOCX else Office.MIME_XLSX
+        val fileName = baseName(name) + "." + kind
+        act.lifecycleScope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) {
+                    val out = File(act.cacheDir, "conv_${System.nanoTime()}.$kind")
+                    val ok = if (kind == "docx") Office.pdfToDocx(pdf, out) else Office.pdfToXlsx(pdf, out)
+                    if (!ok) null else FileUtil.saveToPublic(act, out, fileName, mime).also { out.delete() }
+                }
+                dlg.dismiss()
+                if (uri == null) { Dialogs.message(act, R.string.convert_title, act.getString(R.string.no_text_layer)); return@launch }
+                MaterialAlertDialogBuilder(act).setTitle(R.string.saved)
+                    .setMessage(act.getString(R.string.converted_saved, fileName, FileUtil.savedWhere(act, false)))
+                    .setPositiveButton(R.string.open) { _, _ -> openExternal(act, uri, mime) }
+                    .setNeutralButton(R.string.share) { _, _ -> FileUtil.shareUri(act, uri, mime) }
+                    .setNegativeButton(R.string.close, null).show()
+            } catch (e: Throwable) {
+                dlg.dismiss()
+                android.util.Log.e("BSM", "convert failed", e)
+                Dialogs.message(act, R.string.error, e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun openExternal(ctx: Context, uri: Uri, mime: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(ctx, R.string.no_app_to_open, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // ---------------------------------------------------------------- summary
+    fun summary(act: BaseActivity, pdf: File, name: String) {
+        val dlg = progress(act, R.string.summarizing)
+        act.lifecycleScope.launch {
+            val res = try {
+                withContext(Dispatchers.IO) {
+                    val text = Office.pdfText(pdf)
+                    Triple(text, Summarizer.summarize(text), Summarizer.keywords(text))
+                }
+            } catch (e: Throwable) {
+                android.util.Log.e("BSM", "summary failed", e); null
+            }
+            dlg.dismiss()
+            if (res == null || res.first.isBlank()) {
+                Dialogs.message(act, R.string.summary_title, act.getString(R.string.no_text_layer)); return@launch
+            }
+            showSummary(act, res.first, res.second, res.third, name)
+        }
+    }
+
+    private fun showSummary(act: BaseActivity, full: String, sents: List<String>, keys: List<String>, name: String) {
+        var long = false
+        fun body(): String {
+            val s = if (long) Summarizer.summarize(full, 0.4f, 30) else sents
+            return s.joinToString("\n\n") { "• $it" }
+        }
+        val pad = Dialogs.dp(act, 20f)
+        val root = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, Dialogs.dp(act, 8f), pad, 0) }
+        val words = full.split(Regex("\\s+")).count { it.isNotBlank() }
+        root.addView(TextView(act).apply {
+            text = act.getString(R.string.summary_info, words, sents.size) +
+                (if (keys.isNotEmpty()) "\n" + act.getString(R.string.summary_keywords, keys.joinToString("، ")) else "")
+            textSize = 12f
+            alpha = 0.8f
+        })
+        val tv = TextView(act).apply {
+            text = body(); setTextIsSelectable(true); textSize = 15f
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, Dialogs.dp(act, 10f), 0, Dialogs.dp(act, 10f))
+        }
+        val scroll = ScrollView(act).apply { addView(tv) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { height = (act.resources.displayMetrics.heightPixels * 0.45f).toInt() })
+        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        var tts: TextToSpeech? = null
+        fun btn(icon: Int, label: Int, click: (MaterialButton) -> Unit) = MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
+            setIconResource(icon); contentDescription = act.getString(label); tooltipText = contentDescription
+            setOnClickListener { click(this) }
+        }
+        row.addView(btn(R.drawable.ic_volume_up, R.string.listen) { b ->
+            val t = tts
+            if (t != null && t.isSpeaking) { t.stop(); b.setIconResource(R.drawable.ic_volume_up); return@btn }
+            b.setIconResource(R.drawable.ic_stop)
+            speak(act, tv.text.toString().replace("• ", ""), { tts = it }) { act.runOnUiThread { b.setIconResource(R.drawable.ic_volume_up) } }
+        })
+        row.addView(btn(R.drawable.ic_content_copy, R.string.copy) {
+            (act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("summary", tv.text))
+            Toast.makeText(act, R.string.copied, Toast.LENGTH_SHORT).show()
+        })
+        row.addView(btn(R.drawable.ic_share, R.string.share) {
+            act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tv.text.toString())
+            }, act.getString(R.string.share)))
+        })
+        row.addView(btn(R.drawable.ic_description, R.string.save_summary_word) {
+            val paras = tv.text.toString().split("\n\n").map { it.removePrefix("• ") }
+            act.lifecycleScope.launch {
+                try {
+                    val fileName = baseName(name) + "_" + act.getString(R.string.summary_suffix) + ".docx"
+                    val uri = withContext(Dispatchers.IO) {
+                        val out = File(act.cacheDir, "summary_${System.nanoTime()}.docx")
+                        Office.textToDocx(act.getString(R.string.summary_of, name), paras, out)
+                        FileUtil.saveToPublic(act, out, fileName, Office.MIME_DOCX).also { out.delete() }
+                    }
+                    Toast.makeText(act, act.getString(R.string.converted_saved, fileName, FileUtil.savedWhere(act, false)), Toast.LENGTH_LONG).show()
+                    openExternal(act, uri, Office.MIME_DOCX)
+                } catch (e: Throwable) { Dialogs.message(act, R.string.error, e.message ?: e.toString()) }
+            }
+        })
+        root.addView(row)
+        val d = MaterialAlertDialogBuilder(act)
+            .setTitle(R.string.summary_title)
+            .setView(root)
+            .setPositiveButton(R.string.close, null)
+            .setNeutralButton(R.string.summary_longer, null)
+            .setOnDismissListener { tts?.stop(); tts?.shutdown() }
+            .show()
+        d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { b ->
+            long = !long
+            tv.text = body()
+            (b as TextView).setText(if (long) R.string.summary_shorter else R.string.summary_longer)
+        }
+    }
+
+    /** Reads [text] aloud with the phone's text-to-speech voice. */
+    fun speak(act: BaseActivity, text: String, keep: (TextToSpeech) -> Unit, done: () -> Unit) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(act.applicationContext) { status ->
+            val t = engine ?: return@TextToSpeech
+            if (status != TextToSpeech.SUCCESS) {
+                act.runOnUiThread { Toast.makeText(act, R.string.tts_unavailable, Toast.LENGTH_LONG).show(); done() }
+                return@TextToSpeech
+            }
+            val arabic = text.count { it in '؀'..'ۿ' } > text.count { it in 'A'..'z' }
+            val r = t.setLanguage(if (arabic) Locale("ar") else Locale.ENGLISH)
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                act.runOnUiThread {
+                    MaterialAlertDialogBuilder(act).setMessage(R.string.tts_no_voice)
+                        .setPositiveButton(R.string.open_settings) { _, _ ->
+                            try { act.startActivity(Intent("com.android.settings.TTS_SETTINGS")) } catch (_: Exception) {}
+                        }.setNegativeButton(R.string.close, null).show()
+                    done()
+                }
+                return@TextToSpeech
+            }
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (id == "last") done() }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { done() }
+            })
+            val max = TextToSpeech.getMaxSpeechInputLength() - 10
+            val chunks = ArrayList<String>()
+            var cur = StringBuilder()
+            for (part in text.split(Regex("(?<=[.!?؟\\n])"))) {
+                if (cur.length + part.length > max) { if (cur.isNotEmpty()) chunks += cur.toString(); cur = StringBuilder() }
+                if (part.length > max) part.chunked(max).forEach { chunks += it } else cur.append(part)
+            }
+            if (cur.isNotBlank()) chunks += cur.toString()
+            chunks.forEachIndexed { i, c ->
+                t.speak(c, TextToSpeech.QUEUE_ADD, null, if (i == chunks.size - 1) "last" else "c$i")
+            }
+        }
+        keep(engine)
+    }
+}

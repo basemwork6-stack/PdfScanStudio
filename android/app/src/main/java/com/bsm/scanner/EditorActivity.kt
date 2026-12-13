@@ -44,6 +44,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     companion object {
         const val EXTRA_URI = "uri"
+        const val EXTRA_ACTION = "action"
+        const val ACTION_DELETE_PAGES = "delete_pages"
     }
 
     private lateinit var pv: PageView
@@ -172,19 +174,28 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private fun open(uri: Uri) {
         srcUri = uri
         docName = FileUtil.displayName(this, uri)
+        val kind = Office.kindOf(this, uri)
+        val office = kind == Office.Kind.DOCX || kind == Office.Kind.XLSX || kind == Office.Kind.OLD_OFFICE
+        if (office) {
+            // Word / Excel: shown as a new PDF that the user can save
+            srcUri = null
+            docName = DocTools.baseName(docName) + ".pdf"
+        }
         supportActionBar?.title = docName
         loading.visibility = View.VISIBLE
         lifecycleScope.launch {
             try {
                 val res = withContext(Dispatchers.IO) {
-                    val f = FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
+                    val f = if (office) Office.toPdf(this@EditorActivity, uri)
+                        else FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
                     val s = PdfSource(f)
                     Pair(s, s.pageCount)
                 }
                 src = res.first
                 // page sizes are read lazily when a page is shown: big files open instantly
                 for (i in 0 until res.second) pages += PageState(i)
-                if (uri.scheme == "content") {
+                if (office) dirty = true
+                if (!office && uri.scheme == "content") {
                     try {
                         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     } catch (_: Exception) {}
@@ -193,6 +204,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 thumbs.adapter?.notifyDataSetChanged()
                 if (pages.isEmpty()) throw RuntimeException(getString(R.string.empty_pdf))
                 showPage(0)
+                if (office) toast(R.string.office_opened)
+                if (intent.getStringExtra(EXTRA_ACTION) == ACTION_DELETE_PAGES) {
+                    intent.removeExtra(EXTRA_ACTION)
+                    deletePages()
+                }
             } catch (e: SecurityException) {
                 loading.visibility = View.GONE
                 MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
@@ -931,6 +947,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             R.id.m_print -> exportAsync { f -> PdfOps.print(this, f, docName) }
             R.id.m_rotate -> rotatePage()
             R.id.m_delete_page -> deletePage()
+            R.id.m_delete_pages -> deletePages()
+            R.id.m_to_word -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "docx") }
+            R.id.m_to_excel -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "xlsx") }
+            R.id.m_summary -> exportAsync { f -> DocTools.summary(this, f, docName) }
             R.id.m_move_prev -> movePage(-1)
             R.id.m_move_next -> movePage(1)
             R.id.m_enhance -> exportAsync { f ->
@@ -955,6 +975,43 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 showPage(n)
             }
             .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Choose several pages and delete them at once. */
+    private fun deletePages() {
+        if (pages.isEmpty()) return
+        commitInline()
+        val names = Array(pages.size) { getString(R.string.page_n, it + 1) }
+        val checked = BooleanArray(pages.size)
+        val d = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.delete_pages)
+            .setMultiChoiceItems(names, checked) { _, which, on -> checked[which] = on }
+            .setPositiveButton(R.string.delete, null)
+            .setNeutralButton(R.string.select_all, null)
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+        d.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val all = !checked.all { it }
+            for (i in checked.indices) { checked[i] = all; d.listView.setItemChecked(i, all) }
+        }
+        d.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val n = checked.count { it }
+            when {
+                n == 0 -> toast(R.string.choose_pages_first)
+                n == pages.size -> toast(R.string.cannot_delete_all)
+                else -> {
+                    d.dismiss()
+                    saveOverlay()
+                    overlayDirty = false
+                    for (i in pages.indices.reversed()) if (checked[i]) pages.removeAt(i)
+                    dirty = true
+                    cur = -1
+                    thumbs.adapter?.notifyDataSetChanged()
+                    showPage(0)
+                    Toast.makeText(this, getString(R.string.pages_deleted, n), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     private fun movePage(d: Int) {

@@ -116,9 +116,13 @@ shot unsaved
 tap_text "تجاهل"; sleep 2
 # merge screen
 adb shell am start -n $PKG/.MainActivity; sleep 3
-tap_text "تجميع الصور إلى PDF"; sleep 3
+tap_text "دمج الملفات إلى PDF"; sleep 3
 shot merge
 adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "أدوات المستندات"; sleep 3
+shot tools
+adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell input swipe 540 1800 540 900 400; sleep 1
 tap_text "توضيح وتحسين الجودة"; sleep 3
 shot enhance
 adb shell input keyevent KEYCODE_BACK; sleep 2
@@ -129,6 +133,38 @@ shot save_folder
 tap_text "اختيار مجلد"; sleep 4
 shot folder_picker
 adb shell input keyevent KEYCODE_BACK; sleep 2
+# Word / Excel -> PDF, PDF -> Word / Excel, summary, delete pages
+for f in sample.docx sample.xlsx; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.docx -t application/vnd.openxmlformats-officedocument.wordprocessingml.document -n $PKG/.EditorActivity; sleep 8
+shot docx_pdf
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.xlsx -t application/vnd.openxmlformats-officedocument.spreadsheetml.sheet -n $PKG/.EditorActivity; sleep 8
+shot xlsx_pdf
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity; sleep 6
+adb shell input keyevent KEYCODE_MENU; sleep 2
+shot editor_menu
+tap_text "ملخص PDF"; sleep 6
+shot summary
+tap_text "إغلاق"; sleep 1
+adb shell input keyevent KEYCODE_MENU; sleep 2
+tap_text "تحويل PDF إلى Word"; sleep 6
+shot to_word
+tap_text "إغلاق"; sleep 1
+adb shell input keyevent KEYCODE_MENU; sleep 2
+tap_text "تحويل PDF إلى Excel"; sleep 6
+shot to_excel
+tap_text "إغلاق"; sleep 1
+adb shell input keyevent KEYCODE_MENU; sleep 2
+tap_text "حذف صفحات…"; sleep 2
+tap_text "صفحة 2"; sleep 1
+shot delete_pages
+tap_text "حذف"; sleep 3
+shot pages_deleted
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
 echo "=====CRASHES"
 crashes
 echo "=====ERRORS"

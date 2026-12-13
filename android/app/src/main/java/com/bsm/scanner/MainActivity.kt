@@ -104,6 +104,12 @@ class MainActivity : BaseActivity() {
             A(R.drawable.ic_picture_as_pdf, R.string.act_merge, R.string.act_merge_sub, R.color.card_tint_4) {
                 startActivity(Intent(this, MergeActivity::class.java))
             },
+            A(R.drawable.ic_handyman, R.string.act_tools, R.string.act_tools_sub, R.color.card_tint_1) {
+                startActivity(Intent(this, ToolsActivity::class.java))
+            },
+            A(R.drawable.ic_summarize, R.string.tool_summary, R.string.act_summary_sub, R.color.card_tint_2) {
+                startActivity(Intent(this, ToolsActivity::class.java).putExtra(ToolsActivity.EXTRA_START, "summary"))
+            },
             A(R.drawable.ic_auto_fix_high, R.string.act_enhance, R.string.act_enhance_sub, R.color.card_tint_5) {
                 startActivity(Intent(this, EnhanceActivity::class.java))
             },

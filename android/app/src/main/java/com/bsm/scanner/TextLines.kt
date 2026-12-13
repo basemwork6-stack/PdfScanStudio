@@ -32,6 +32,15 @@ class WordCollector : PDFTextStripper() {
     }
 
     companion object {
+        /** All words of a page grouped into text lines (top to bottom). */
+        fun pageLines(doc: PDDocument, pageIndex: Int): List<List<Word>> {
+            val c = WordCollector()
+            c.startPage = pageIndex + 1
+            c.endPage = pageIndex + 1
+            c.getText(doc)
+            return c.words.groupBy { it.line }.toSortedMap().values.map { it.toList() }
+        }
+
         /** Text of the words touched by [region] (points), one output line per text line. */
         fun textIn(doc: PDDocument, pageIndex: Int, region: RectF): String {
             val c = WordCollector()
