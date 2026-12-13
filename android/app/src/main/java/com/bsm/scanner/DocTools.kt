@@ -119,6 +119,7 @@ object DocTools {
             points.forEachIndexed { i, pt ->
                 val r = LinearLayout(act).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
+                    isBaselineAligned = false
                     setPadding(0, Dialogs.dp(act, 6f), 0, Dialogs.dp(act, 6f))
                 }
                 r.addView(TextView(act).apply {
