@@ -94,4 +94,34 @@ object Summarizer {
         }
         return freq.values.filter { it.first > 1 }.sortedByDescending { it.first }.take(count).map { it.second }
     }
+
+    /**
+     * Turns summary sentences into short, clean points: long sentences are split at commas
+     * (or every ~30 words when there is no punctuation) and repeated points are dropped.
+     */
+    fun points(sents: List<String>, maxWords: Int = 35): List<String> {
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        fun add(t: String) {
+            val c = t.trim().trim('،', ',', ';', '؛', '-', '–', '•', '*').trim()
+            if (words(c).size < 3) return
+            val key = words(c).joinToString(" ") { norm(it) }
+            if (seen.add(key)) out += c
+        }
+        for (raw in sents) {
+            val s = raw.replace(Regex("\\s+"), " ").replace(Regex("^([•*\\-–]|\\d{1,2}[.)])\\s+"), "").trim()
+            if (words(s).size <= maxWords) { add(s); continue }
+            val parts = s.split(Regex("(?<=[،,;؛:])\\s+"))
+            val cur = StringBuilder()
+            for (part in parts) {
+                if (cur.isNotEmpty() && words(cur.toString()).size + words(part).size > maxWords) { add(cur.toString()); cur.clear() }
+                if (words(part).size > maxWords) {
+                    val ws = part.split(' ')
+                    ws.chunked(30).forEach { add(it.joinToString(" ")) }
+                } else { if (cur.isNotEmpty()) cur.append(' '); cur.append(part) }
+            }
+            if (cur.isNotEmpty()) add(cur.toString())
+        }
+        return out
+    }
 }

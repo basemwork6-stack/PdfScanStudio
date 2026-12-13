@@ -97,26 +97,60 @@ object DocTools {
 
     private fun showSummary(act: BaseActivity, full: String, sents: List<String>, keys: List<String>, name: String) {
         var long = false
-        fun body(): String {
-            val s = if (long) Summarizer.summarize(full, 0.4f, 30) else sents
-            return s.joinToString("\n\n") { "• $it" }
+        var points = Summarizer.points(sents)
+        fun allText() = act.getString(R.string.summary_of, name) + ":\n\n" + points.joinToString("\n") { "• $it" }
+        fun copy(t: String) {
+            (act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("summary", t))
+            Toast.makeText(act, R.string.copied, Toast.LENGTH_SHORT).show()
         }
         val pad = Dialogs.dp(act, 20f)
         val root = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, Dialogs.dp(act, 8f), pad, 0) }
         val words = full.split(Regex("\\s+")).count { it.isNotBlank() }
-        root.addView(TextView(act).apply {
-            text = act.getString(R.string.summary_info, words, sents.size) +
+        val info = TextView(act).apply { textSize = 12f; alpha = 0.8f }
+        fun updInfo() {
+            info.text = act.getString(R.string.summary_info, words, points.size) +
                 (if (keys.isNotEmpty()) "\n" + act.getString(R.string.summary_keywords, keys.joinToString("، ")) else "")
-            textSize = 12f
-            alpha = 0.8f
-        })
-        val tv = TextView(act).apply {
-            text = body(); setTextIsSelectable(true); textSize = 15f
-            setLineSpacing(0f, 1.2f)
-            setPadding(0, Dialogs.dp(act, 10f), 0, Dialogs.dp(act, 10f))
         }
-        val scroll = ScrollView(act).apply { addView(tv) }
+        root.addView(info)
+        val list = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(0, Dialogs.dp(act, 6f), 0, Dialogs.dp(act, 6f)) }
+        val brand = androidx.core.content.ContextCompat.getColor(act, R.color.brand)
+        fun fill() {
+            list.removeAllViews()
+            points.forEachIndexed { i, pt ->
+                val r = LinearLayout(act).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
+                    setPadding(0, Dialogs.dp(act, 6f), 0, Dialogs.dp(act, 6f))
+                }
+                r.addView(TextView(act).apply {
+                    text = String.format(java.util.Locale.getDefault(), "%d", i + 1)
+                    setTextColor(android.graphics.Color.WHITE); textSize = 12f; gravity = Gravity.CENTER
+                    background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(brand) }
+                    layoutParams = LinearLayout.LayoutParams(Dialogs.dp(act, 22f), Dialogs.dp(act, 22f)).apply { topMargin = Dialogs.dp(act, 2f) }
+                })
+                r.addView(TextView(act).apply {
+                    text = pt; textSize = 15f; setTextIsSelectable(true); setLineSpacing(0f, 1.15f)
+                    setPadding(Dialogs.dp(act, 10f), 0, Dialogs.dp(act, 4f), 0)
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
+                    setIconResource(R.drawable.ic_content_copy); iconSize = Dialogs.dp(act, 18f)
+                    contentDescription = act.getString(R.string.copy_point); tooltipText = contentDescription
+                    minimumWidth = 0; minimumHeight = 0; minWidth = Dialogs.dp(act, 36f); minHeight = Dialogs.dp(act, 36f)
+                    setOnClickListener { copy("• $pt") }
+                })
+                list.addView(r)
+                if (i < points.size - 1) list.addView(android.view.View(act).apply {
+                    setBackgroundColor(0x22888888)
+                }, LinearLayout.LayoutParams(-1, 1))
+            }
+            updInfo()
+        }
+        fill()
+        val scroll = ScrollView(act).apply { addView(list) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { height = (act.resources.displayMetrics.heightPixels * 0.45f).toInt() })
+        root.addView(MaterialButton(act, null, com.google.android.material.R.attr.materialButtonStyle).apply {
+            text = act.getString(R.string.copy_all_points); setIconResource(R.drawable.ic_content_copy)
+            setOnClickListener { copy(allText()) }
+        }, LinearLayout.LayoutParams(-1, -2))
         val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         var tts: TextToSpeech? = null
         fun btn(icon: Int, label: Int, click: (MaterialButton) -> Unit) = MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
@@ -127,19 +161,15 @@ object DocTools {
             val t = tts
             if (t != null && t.isSpeaking) { t.stop(); b.setIconResource(R.drawable.ic_volume_up); return@btn }
             b.setIconResource(R.drawable.ic_stop)
-            speak(act, tv.text.toString().replace("• ", ""), { tts = it }) { act.runOnUiThread { b.setIconResource(R.drawable.ic_volume_up) } }
-        })
-        row.addView(btn(R.drawable.ic_content_copy, R.string.copy) {
-            (act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("summary", tv.text))
-            Toast.makeText(act, R.string.copied, Toast.LENGTH_SHORT).show()
+            speak(act, points.joinToString("\n"), { tts = it }) { act.runOnUiThread { b.setIconResource(R.drawable.ic_volume_up) } }
         })
         row.addView(btn(R.drawable.ic_share, R.string.share) {
             act.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, tv.text.toString())
+                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, allText())
             }, act.getString(R.string.share)))
         })
         row.addView(btn(R.drawable.ic_description, R.string.save_summary_word) {
-            val paras = tv.text.toString().split("\n\n").map { it.removePrefix("• ") }
+            val paras = points.map { "• $it" }
             act.lifecycleScope.launch {
                 try {
                     val fileName = baseName(name) + "_" + act.getString(R.string.summary_suffix) + ".docx"
@@ -163,7 +193,8 @@ object DocTools {
             .show()
         d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { b ->
             long = !long
-            tv.text = body()
+            points = Summarizer.points(if (long) Summarizer.summarize(full, 0.4f, 30) else sents)
+            fill()
             (b as TextView).setText(if (long) R.string.summary_shorter else R.string.summary_longer)
         }
     }

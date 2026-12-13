@@ -147,7 +147,7 @@
     <string name="office_opened">تم التحويل إلى PDF. احفظه للاحتفاظ به.</string>
     <string name="summarizing">جارٍ القراءة والتلخيص…</string>
     <string name="summary_title">الملخص</string>
-    <string name="summary_info">%1$d كلمة، %2$d جمل رئيسية</string>
+    <string name="summary_info">%1$d كلمة، %2$d نقاط رئيسية</string>
     <string name="summary_keywords">الكلمات المهمة: %1$s</string>
     <string name="summary_longer">تفصيل أكثر</string>
     <string name="summary_shorter">أقصر</string>
@@ -157,6 +157,8 @@
     <string name="listen">استماع</string>
     <string name="tts_unavailable">القراءة الصوتية غير متاحة في هذا الجوال</string>
     <string name="tts_no_voice">لا يوجد صوت مثبت لهذه اللغة. ثبّته من إعدادات تحويل النص إلى كلام في الجوال.</string>
+    <string name="copy_point">نسخ هذه النقطة</string>
+    <string name="copy_all_points">نسخ كل النقاط</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

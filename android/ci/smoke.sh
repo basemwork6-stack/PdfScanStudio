@@ -148,6 +148,7 @@ adb shell input keyevent KEYCODE_MENU; sleep 2
 shot editor_menu
 tap_text "ملخص PDF"; sleep 6
 shot summary
+tap_text "نسخ كل النقاط"; sleep 1
 tap_text "إغلاق"; sleep 1
 adb shell input keyevent KEYCODE_MENU; sleep 2
 tap_text "تحويل PDF إلى Word"; sleep 6

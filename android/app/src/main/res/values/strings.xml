@@ -148,7 +148,7 @@
     <string name="office_opened">Converted to PDF. Save to keep it.</string>
     <string name="summarizing">Reading and summarising…</string>
     <string name="summary_title">Summary</string>
-    <string name="summary_info">%1$d words, %2$d key sentences</string>
+    <string name="summary_info">%1$d words, %2$d key points</string>
     <string name="summary_keywords">Keywords: %1$s</string>
     <string name="summary_longer">More detail</string>
     <string name="summary_shorter">Shorter</string>
@@ -158,6 +158,8 @@
     <string name="listen">Listen</string>
     <string name="tts_unavailable">Text-to-speech isn\'t available on this phone</string>
     <string name="tts_no_voice">No voice is installed for this language. Install one from the phone\'s text-to-speech settings.</string>
+    <string name="copy_point">Copy this point</string>
+    <string name="copy_all_points">Copy all points</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">View</string>
     <string name="tool_text">Text</string>
