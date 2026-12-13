@@ -95,8 +95,10 @@ def summarize(text: str, ratio: float = 0.25, max_sentences: int = 15, n_keyword
     for ts in toks:
         for t, sfc in ts:
             surf.setdefault(t, Counter())[sfc] += 1
-    keywords = [surf[t].most_common(1)[0][0] for t, _ in freq.most_common(n_keywords * 2)
-                if len(t) >= 3][:n_keywords]
+    ranked = [t for t, c in freq.most_common(n_keywords * 2) if len(t) >= 3]
+    repeated = [t for t in ranked if freq[t] >= 2]
+    chosen = repeated if len(repeated) >= 3 else ranked  # words that recur carry the topic
+    keywords = [surf[t].most_common(1)[0][0] for t in chosen][:n_keywords]
     kw_set = {t for t, _ in freq.most_common(n_keywords)}
     scores = []
     n = len(sents)

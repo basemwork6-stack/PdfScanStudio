@@ -454,4 +454,8 @@ EN = {
     'ملخص': 'Summary',
     'يمكنك أيضاً تحديد عدة صفحات من المصغرات (Ctrl أو Shift + نقر) ثم الضغط على Delete.': 'You can also select several thumbnails (Ctrl or Shift + click) and press Delete.',
     'سيتم حذف {n} صفحة': '{n} pages will be deleted',
+    'نسخ الكل': 'Copy all',
+    'انسخ الكلمات المفتاحية والنقاط لتلصقها في أي برنامج. ويمكنك أيضاً تحديد نقطة واحدة ونسخها': 'Copy the keywords and points to paste them anywhere. You can also select a single point and copy it',
+    'أهم النقاط:': 'Key points:',
+    'تم النسخ ✓': 'Copied ✓',
 }

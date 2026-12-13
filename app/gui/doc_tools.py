@@ -123,6 +123,15 @@ def document_text(path_or_doc, progress=None) -> str:
     return "\n\n".join(parts)
 
 
+def _tidy_point(s: str) -> str:
+    """One clear point: no leading joiners ('و', 'كما أن', 'However,'), ends with a full stop."""
+    s = " ".join(s.split()).strip(" -–•*")
+    s = re.sub(r"^(وكذلك|كما أن|كما|ولكن|لكن|ثم|أيضا|أيضاً|However,?|Also,?|And|But|So)\s+", "", s, flags=re.I)
+    if s and s[-1] not in ".!?؟:" :
+        s += "."
+    return s
+
+
 class SummaryDialog(QDialog):
     def __init__(self, parent, text: str, title: str):
         super().__init__(parent)
@@ -156,8 +165,9 @@ class SummaryDialog(QDialog):
         self.listen_btn.clicked.connect(self.listen)
         stop = QPushButton(theme.icon("mdi6.stop"), tr("إيقاف"))
         stop.clicked.connect(self.stop)
-        cp = QPushButton(theme.icon("mdi6.content-copy"), tr("نسخ"))
-        cp.clicked.connect(lambda: QApplication.clipboard().setText(self.out.toPlainText()))
+        cp = QPushButton(theme.icon("mdi6.content-copy"), tr("نسخ الكل"))
+        cp.setToolTip(tr("انسخ الكلمات المفتاحية والنقاط لتلصقها في أي برنامج. ويمكنك أيضاً تحديد نقطة واحدة ونسخها"))
+        cp.clicked.connect(self.copy_all)
         sw = QPushButton(theme.icon("mdi6.file-word-outline"), tr("حفظ كملف Word"))
         sw.clicked.connect(self.save_word)
         st = QPushButton(theme.icon("mdi6.text-box-outline"), tr("حفظ كنص"))
@@ -178,12 +188,33 @@ class SummaryDialog(QDialog):
         self.pct.setText(f"{self.slider.value()}%")
         sents, kws = summarize(self.text, ratio=ratio, max_sentences=40)
         self.keywords = kws
+        self.points = [_tidy_point(s) for s in sents]
         self.kw.setText("<b>" + tr("الكلمات المفتاحية:") + "</b> " + "، ".join(kws) if kws else "")
-        self.out.setPlainText("\n\n".join("• " + s for s in sents) if sents else tr("لا يوجد نص في الملف لتلخيصه."))
+        rtl = office._has_ar(" ".join(self.points))
+        opt = self.out.document().defaultTextOption()
+        opt.setTextDirection(Qt.RightToLeft if rtl else Qt.LeftToRight)
+        opt.setAlignment(Qt.AlignRight if rtl else Qt.AlignLeft)
+        self.out.document().setDefaultTextOption(opt)
+        self.out.setPlainText("\n\n".join(f"{i}. {p}" for i, p in enumerate(self.points, 1)) if self.points
+                              else tr("لا يوجد نص في الملف لتلخيصه."))
+
+    def summary_text(self) -> str:
+        """Keywords + numbered points, ready to paste anywhere."""
+        head = tr("ملخص") + ": " + self.doc_title
+        parts = [head, ""]
+        if self.keywords:
+            parts += [tr("الكلمات المفتاحية:") + " " + "، ".join(self.keywords), ""]
+        parts.append(tr("أهم النقاط:"))
+        parts += [f"{i}. {p}" for i, p in enumerate(self._content(), 1)]
+        return "\n".join(parts)
+
+    def copy_all(self):
+        QApplication.clipboard().setText(self.summary_text())
+        self.setWindowTitle(tr("ملخص") + " — " + self.doc_title + " — " + tr("تم النسخ ✓"))
 
     def listen(self):
         from ..core import tts
-        ok, msg = tts.speak(self.out.toPlainText().replace("•", ""))
+        ok, msg = tts.speak(". ".join(self._content()))
         if not ok:
             QMessageBox.information(self, tr("استماع"), tr("القراءة الصوتية غير متاحة على هذا الجهاز."))
         elif msg == "no_arabic_voice":
@@ -199,7 +230,7 @@ class SummaryDialog(QDialog):
         super().done(r)
 
     def _content(self):
-        return [s.lstrip("• ").strip() for s in self.out.toPlainText().split("\n") if s.strip()]
+        return [re.sub(r"^\s*(\d+[.)]|•)\s*", "", s).strip() for s in self.out.toPlainText().split("\n") if s.strip()]
 
     def save_word(self):
         name = os.path.splitext(self.doc_title)[0] + " - " + tr("ملخص") + ".docx"
@@ -212,8 +243,9 @@ class SummaryDialog(QDialog):
         d.para([(title, 16, True, "8A0303")], rtl=rtl)
         if self.keywords:
             d.para([(tr("الكلمات المفتاحية:") + " " + "، ".join(self.keywords), 11, True, "444444")], rtl=rtl)
-        for s in self._content():
-            d.para([("• " + s, 12, False, None)], rtl=office._has_ar(s) or rtl)
+        d.para([(tr("أهم النقاط:"), 13, True, None)], rtl=rtl)
+        for i, s in enumerate(self._content(), 1):
+            d.para([(f"{i}. {s}", 12, False, None)], rtl=office._has_ar(s) or rtl)
         d.save(dst)
         QMessageBox.information(self, tr("تم"), tr("تم الحفظ:") + f"\n{dst}")
 
@@ -222,9 +254,7 @@ class SummaryDialog(QDialog):
         dst, _ = QFileDialog.getSaveFileName(self, tr("حفظ كنص"), settings.save_path(name), "Text (*.txt)")
         if dst:
             with open(dst, "w", encoding="utf-8-sig") as f:
-                if self.keywords:
-                    f.write(tr("الكلمات المفتاحية:") + " " + "، ".join(self.keywords) + "\n\n")
-                f.write(self.out.toPlainText())
+                f.write(self.summary_text())
 
 
 def summarize_pdf(parent, path_or_doc, title: str):
