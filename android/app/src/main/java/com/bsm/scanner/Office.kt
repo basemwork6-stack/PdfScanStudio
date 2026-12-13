@@ -381,7 +381,8 @@ object Office {
         fun rowLayouts(r: List<CharSequence>, isHead: Boolean) = List(n) { i ->
             val t = r.getOrNull(i) ?: ""
             val cw = (w[i] - 2 * pad).toInt()
-            val cellRtl = isRtl(t)
+            // numbers and neutral text follow the table direction
+            val cellRtl = if (rtl) isRtl(t) || t.none { it in 'A'..'Z' || it in 'a'..'z' } else isRtl(t)
             layout(t, if (isHead && headerBold) bold else paint, cw, Layout.Alignment.ALIGN_NORMAL, cellRtl)
         }
         fun drawRow(ls: List<StaticLayout>, isHead: Boolean) {
@@ -502,7 +503,7 @@ object Office {
         ZipFile(src).use { zip ->
             val sheets = parseXlsx(zip)
             val pager = Pager(out)
-            val base = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = baseTypeface(); color = Color.BLACK; textSize = 9f }
+            val base = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = baseTypeface(); color = Color.BLACK; textSize = 10f }
             if (sheets.isEmpty()) { pager.finish(); return }
             for (s in sheets) {
                 val cols = s.cells.maxOf { it.size }
@@ -517,12 +518,12 @@ object Office {
                     val longest = t.split('\n').maxOfOrNull { base.measureText(it) } ?: 0f
                     w[i] = max(w[i], min(200f, longest + 8f))
                 }
-                var size = 9f
+                var size = 10f
                 val total = w.sum()
                 if (total > pager.contentW) {
                     val k = pager.contentW / total
                     for (i in w.indices) w[i] *= k
-                    size = max(5f, 9f * k)
+                    size = max(5f, 10f * k)
                 }
                 drawTable(pager, s.cells, s.rtl, base, size, w, repeatHeader = true, headerBold = true)
             }

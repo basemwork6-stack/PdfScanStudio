@@ -159,7 +159,7 @@ shot to_excel
 tap_text "إغلاق"; sleep 1
 adb shell input keyevent KEYCODE_MENU; sleep 2
 tap_text "حذف صفحات…"; sleep 2
-tap_text "صفحة 2"; sleep 1
+tap_text "صفحة ٢" || true; tap_text "صفحة 2"; sleep 1
 shot delete_pages
 tap_text "حذف"; sleep 3
 shot pages_deleted
