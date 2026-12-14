@@ -15,6 +15,11 @@
     <style name="Bsm.NaskhText" parent="android:Widget.TextView">
         <item name="android:fontFamily">@font/bsm_naskh</item>
     </style>
+    <style name="Theme.Bsm.Camera" parent="Theme.Bsm">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
     <style name="Bsm.ToolButton" parent="Widget.Material3.Button.IconButton">
         <item name="iconTint">?attr/colorOnSurfaceVariant</item>
     </style>

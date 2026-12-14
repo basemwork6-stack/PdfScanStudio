@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="settings_container" type="id" />
+    <item name="root" type="id" />
+    <item name="fabScan" type="id" />
 </resources>

@@ -45,6 +45,7 @@ class ScanReviewActivity : BaseActivity() {
     companion object {
         const val EXTRA_START_SCAN = "start_scan"
         const val EXTRA_AS_DOCUMENT = "as_document"
+        const val EXTRA_IMAGES = "images"
     }
 
     private val pages = ArrayList<File>()
@@ -57,7 +58,6 @@ class ScanReviewActivity : BaseActivity() {
     private var columns = 2
     private var asDocument = true
     private var saved = false
-    private var cameraFile: File? = null
     private var editIndex = -1
     private val dir by lazy { File(cacheDir, "scan_session").apply { mkdirs() } }
     private val cache = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
@@ -72,9 +72,9 @@ class ScanReviewActivity : BaseActivity() {
         } else if (pages.isEmpty()) finish()
     }
 
-    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = cameraFile
-        if (ok && f != null && f.length() > 0) addPages(listOf(Uri.fromFile(f)))
+    private val ownCamera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val paths = r.data?.getStringArrayListExtra(CameraActivity.RESULT_PATHS)
+        if (r.resultCode == Activity.RESULT_OK && !paths.isNullOrEmpty()) addPages(paths.map { Uri.fromFile(File(it)) })
         else if (pages.isEmpty()) finish()
     }
 
@@ -124,6 +124,7 @@ class ScanReviewActivity : BaseActivity() {
         if (savedInstanceState == null) {
             dir.listFiles()?.forEach { it.delete() }
             if (intent.getBooleanExtra(EXTRA_START_SCAN, false)) scan()
+            intent.getStringArrayListExtra(EXTRA_IMAGES)?.let { l -> addPages(l.map { Uri.fromFile(File(it)) }) }
         } else {
             dir.listFiles()?.sortedBy { it.name }?.let { pages.addAll(it) }
         }
@@ -167,13 +168,7 @@ class ScanReviewActivity : BaseActivity() {
 
     private fun cameraScan() {
         Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
-        val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
-        cameraFile = f
-        try {
-            takePicture.launch(FileProvider.getUriForFile(this, "$packageName.files", f))
-        } catch (e: Exception) {
-            Dialogs.message(this, R.string.error, e.message ?: e.toString())
-        }
+        ownCamera.launch(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_RETURN, true))
     }
 
     private fun addPages(uris: List<Uri>) {

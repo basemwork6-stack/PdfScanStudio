@@ -240,4 +240,104 @@ object DocTools {
         }
         keep(engine)
     }
+
+    // ---------------------------------------------------------------- shared result dialogs
+    /** "Saved" dialog with open / share for a file written by [FileUtil.saveToPublic]. */
+    fun savedDialog(act: BaseActivity, uri: Uri, fileName: String, mime: String) {
+        MaterialAlertDialogBuilder(act).setTitle(R.string.saved)
+            .setMessage(act.getString(R.string.converted_saved, fileName, FileUtil.savedWhere(act, mime.startsWith("image/"))))
+            .setPositiveButton(R.string.open) { _, _ -> openExternal(act, uri, mime) }
+            .setNeutralButton(R.string.share) { _, _ -> FileUtil.shareUri(act, uri, mime) }
+            .setNegativeButton(R.string.close, null).show()
+    }
+
+    fun copyText(ctx: Context, t: String) {
+        (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("text", t))
+        Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show()
+    }
+
+    fun shareText(ctx: Context, t: String) {
+        try {
+            ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null))
+        } catch (_: Exception) {}
+    }
+
+    /** Recognised text: editable, with copy, share, translate and save as Word. */
+    fun textResult(act: BaseActivity, text: String) {
+        val et = android.widget.EditText(act).apply {
+            setText(text)
+            setTextIsSelectable(true)
+            gravity = Gravity.TOP or Gravity.START
+            textSize = 15f
+            background = null
+        }
+        val box = ScrollView(act).apply {
+            setPadding(Dialogs.dp(act, 20f), Dialogs.dp(act, 4f), Dialogs.dp(act, 20f), 0)
+            addView(et)
+        }
+        val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun btn(icon: Int, label: Int, click: () -> Unit) = MaterialButton(act, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+            setIconResource(icon); setText(label); isAllCaps = false; textSize = 12f
+            iconGravity = MaterialButton.ICON_GRAVITY_TOP
+            setOnClickListener { click() }
+        }
+        row.addView(btn(R.drawable.ic_content_copy, R.string.copy) { copyText(act, et.text.toString()) })
+        row.addView(btn(R.drawable.ic_share, R.string.share) { shareText(act, et.text.toString()) })
+        row.addView(btn(R.drawable.ic_translate, R.string.cam_translate) { translate(act, et.text.toString()) })
+        row.addView(btn(R.drawable.ic_description, R.string.save_word) {
+            val t = et.text.toString()
+            act.lifecycleScope.launch {
+                try {
+                    val name = "BSM_text_${FileUtil.stamp()}.docx"
+                    val uri = withContext(Dispatchers.IO) {
+                        val out = File(act.cacheDir, name)
+                        Office.textToDocx(act.getString(R.string.extracted_text), t.split(Regex("\n+")).filter { it.isNotBlank() }, out)
+                        FileUtil.saveToPublic(act, out, name, Office.MIME_DOCX).also { out.delete() }
+                    }
+                    savedDialog(act, uri, name, Office.MIME_DOCX)
+                } catch (e: Throwable) {
+                    Dialogs.message(act, R.string.error, e.message ?: e.toString())
+                }
+            }
+        })
+        val root = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(box, LinearLayout.LayoutParams(-1, (act.resources.displayMetrics.heightPixels * 0.5f).toInt()))
+            addView(row)
+        }
+        val d = MaterialAlertDialogBuilder(act).setTitle(R.string.extracted_text).setView(root)
+            .setPositiveButton(R.string.close, null).show()
+        d.window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+    }
+
+    /** Sends [text] to the phone's translator (Google Translate if installed), else to any app that can take text. */
+    fun translate(act: BaseActivity, text: String) {
+        val gt = "com.google.android.apps.translate"
+        val tries = listOf(
+            Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").putExtra(Intent.EXTRA_PROCESS_TEXT, text).setPackage(gt),
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(gt),
+        )
+        for (i in tries) {
+            try { act.startActivity(i); return } catch (_: ActivityNotFoundException) {} catch (_: SecurityException) {}
+        }
+        MaterialAlertDialogBuilder(act).setTitle(R.string.cam_translate).setMessage(R.string.no_translator)
+            .setPositiveButton(R.string.share) { _, _ -> shareText(act, text) }
+            .setNeutralButton(R.string.copy) { _, _ -> copyText(act, text) }
+            .setNegativeButton(R.string.close, null).show()
+    }
+
+    /** A scanned QR / barcode: open a link, copy, share. */
+    fun codeResult(act: BaseActivity, text: String, closed: () -> Unit) {
+        val isLink = Regex("^(https?://|www\\.)", RegexOption.IGNORE_CASE).containsMatchIn(text.trim())
+        val b = MaterialAlertDialogBuilder(act).setTitle(R.string.code_found).setMessage(text)
+            .setNeutralButton(R.string.copy) { _, _ -> copyText(act, text) }
+            .setNegativeButton(R.string.share) { _, _ -> shareText(act, text) }
+            .setOnDismissListener { closed() }
+        if (isLink) b.setPositiveButton(R.string.open_link) { _, _ ->
+            val u = text.trim().let { if (it.startsWith("www", true)) "https://$it" else it }
+            try { act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (_: Exception) {}
+        } else b.setPositiveButton(R.string.ok, null)
+        val d = b.show()
+        d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+    }
 }

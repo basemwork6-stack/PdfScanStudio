@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brand">#8FB0FF</color>
-    <color name="canvas_bg">#15181E</color>
-    <color name="card_tint_1">#1F2A44</color>
+    <color name="brand">#FF8A8F</color>
+    <color name="canvas_bg">#1A1516</color>
+    <color name="card_tint_1">#3E1F22</color>
     <color name="card_tint_2">#173835</color>
     <color name="card_tint_3">#3A2A1C</color>
-    <color name="card_tint_4">#2F2340</color>
+    <color name="card_tint_4">#3A2224</color>
     <color name="card_tint_5">#3E1F28</color>
     <color name="card_tint_6">#22331C</color>
+    <color name="t_red">#FF7B83</color>
+    <color name="t_blue">#8FB0FF</color>
+    <color name="t_teal">#5ED6C8</color>
+    <color name="t_purple">#C9A2FF</color>
+    <color name="t_orange">#FFB063</color>
+    <color name="t_green">#7FD68C</color>
 </resources>

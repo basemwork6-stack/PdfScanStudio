@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "2.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
             else abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -67,4 +67,12 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    // v2: own camera with modes, QR codes, offline OCR (Arabic + English)
+    val camerax = "1.4.1"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("cz.adaptech.tesseract4android:tesseract4android-openmp:4.9.0")
 }

@@ -8,3 +8,6 @@
 -dontwarn javax.**
 -dontwarn org.apache.**
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# Tesseract / Leptonica JNI (OCR)
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }

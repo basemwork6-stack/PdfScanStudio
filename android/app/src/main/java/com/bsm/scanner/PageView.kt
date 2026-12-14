@@ -26,7 +26,7 @@ import kotlin.math.min
  */
 class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
-    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP, SELECT }
+    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP, SELECT, STAMP }
 
     interface Listener {
         fun onTapEmpty(x: Float, y: Float) {}
@@ -72,6 +72,33 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     var rectMode = false
     var selected: TextItem? = null
 
+    /** Picture being placed (signature, stamp): drawn at [stampRect] (bitmap px) until [applyStamp]. */
+    var stamp: Bitmap? = null
+        set(v) { field = v; invalidate() }
+    var stampRect: RectF? = null
+        set(v) { field = v; invalidate() }
+    private var stampDrag: FloatArray? = null
+
+    /** Draws the pending stamp into the page overlay. */
+    fun applyStamp(): Boolean {
+        val st = stamp ?: return false
+        val r = stampRect ?: return false
+        listener?.beforeEdit()
+        Canvas(ensureOverlay()).drawBitmap(st, null, r, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        stamp = null; stampRect = null
+        listener?.onEdited()
+        invalidate()
+        return true
+    }
+
+    /** Resizes the pending stamp around its centre so that its width is [w] bitmap px. */
+    fun resizeStamp(w: Float) {
+        val st = stamp ?: return
+        val r = stampRect ?: return
+        val h = w * st.height / st.width
+        stampRect = RectF(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
+    }
+
     private val density = resources.displayMetrics.density
     private val baseMatrix = Matrix()
     private val userMatrix = Matrix()
@@ -83,9 +110,9 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2f * resources.displayMetrics.density
     }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E4FD8.toInt() }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB3121B.toInt() }
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; color = 0xFF1E4FD8.toInt(); strokeWidth = 1.5f * resources.displayMetrics.density
+        style = Paint.Style.STROKE; color = 0xFFB3121B.toInt(); strokeWidth = 1.5f * resources.displayMetrics.density
         pathEffect = DashPathEffect(floatArrayOf(10f, 6f), 0f)
     }
     private val pageShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
@@ -220,6 +247,10 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             canvas.drawRect(-pad, -pad, t.width() + pad, t.height() + pad, selPaint)
             canvas.restore()
         }
+        stamp?.let { st -> stampRect?.let { r ->
+            canvas.drawBitmap(st, null, r, bmpPaint)
+            canvas.drawRect(r, selPaint)
+        } }
         mask?.let { if (tool == Tool.AI) canvas.drawBitmap(it, 0f, 0f, maskPaint) }
         rectStart?.let { s ->
             rectEnd?.let { e ->
@@ -419,6 +450,12 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 }
             }
             Tool.PICK -> {}
+            Tool.STAMP -> {
+                val r = stampRect
+                val slop = 24 * density / currentScale()
+                stampDrag = if (r != null && RectF(r.left - slop, r.top - slop, r.right + slop, r.bottom + slop).contains(p[0], p[1]))
+                    floatArrayOf(p[0] - r.left, p[1] - r.top) else null
+            }
             Tool.SELECT -> { rectStart = p; rectEnd = p }
             Tool.CROP -> {
                 val e = editCrop ?: return
@@ -481,6 +518,18 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 invalidate()
             }
             Tool.PICK -> {}
+            Tool.STAMP -> {
+                val d = stampDrag
+                val r = stampRect
+                if (d != null && r != null) {
+                    val w = r.width(); val h = r.height()
+                    stampRect = RectF(p[0] - d[0], p[1] - d[1], p[0] - d[0] + w, p[1] - d[1] + h)
+                } else if (isZoomed()) {
+                    panLast?.let { userMatrix.postTranslate(x - it[0], y - it[1]) }
+                    panLast = floatArrayOf(x, y)
+                    invalidate()
+                }
+            }
             Tool.SELECT -> { if (rectStart != null) { rectEnd = p; invalidate() } }
         }
     }
@@ -527,6 +576,14 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 pickColor(p)?.let { listener?.onColorPicked(it) }
             }
             Tool.CROP -> cropHandle = 0
+            Tool.STAMP -> {
+                // tap elsewhere moves the stamp there
+                val r = stampRect
+                if (stampDrag == null && isTap && r != null) {
+                    stampRect = RectF(p[0] - r.width() / 2, p[1] - r.height() / 2, p[0] + r.width() / 2, p[1] + r.height() / 2)
+                }
+                stampDrag = null
+            }
             Tool.SELECT -> {
                 val s0 = rectStart; val e0 = rectEnd
                 if (s0 != null && e0 != null) {

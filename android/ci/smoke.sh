@@ -114,18 +114,23 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell input keyevent KEYCODE_BACK; sleep 2
 shot unsaved
 tap_text "تجاهل"; sleep 2
-# merge screen
+# v2 home: tools tab, me tab, merge, enhance, settings
 adb shell am start -n $PKG/.MainActivity; sleep 3
-tap_text "دمج الملفات إلى PDF"; sleep 3
+shot home_v2
+tap_text "دمج"; sleep 3
 shot merge
 adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "أدوات المستندات"; sleep 3
+tap_text "الأدوات"; sleep 2
 shot tools
-adb shell input keyevent KEYCODE_BACK; sleep 2
-adb shell input swipe 540 1800 540 900 400; sleep 1
-tap_text "توضيح وتحسين الجودة"; sleep 3
+tap_text "التحرير"; sleep 2
+shot tools_edit
+tap_text "استعادة الصورة"; sleep 3
 shot enhance
 adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "أدوات مساعدة"; sleep 2
+shot tools_helpers
+tap_text "أنا"; sleep 2
+shot me
 tap_text "الإعدادات"; sleep 3
 shot settings
 tap_text "مجلد الحفظ"; sleep 2
@@ -133,6 +138,21 @@ shot save_folder
 tap_text "اختيار مجلد"; sleep 4
 shot folder_picker
 adb shell input keyevent KEYCODE_BACK; sleep 2
+adb shell input keyevent KEYCODE_BACK; sleep 2
+# camera modes (emulator virtual camera)
+adb shell pm grant $PKG android.permission.CAMERA
+tap_text "الرئيسية"; sleep 2
+tap_text "بطاقة الهوية"; sleep 6
+shot camera_id
+tap_text "رمز QR"; sleep 4
+shot camera_qr
+tap_text "كتاب"; sleep 3
+shot camera_book
+tap_text "مستند"; sleep 3
+tap_text "التقاط"; sleep 6
+shot camera_review
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
 # Word / Excel -> PDF, PDF -> Word / Excel, summary, delete pages
 for f in sample.docx sample.xlsx; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
 adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.docx -t application/vnd.openxmlformats-officedocument.wordprocessingml.document -n $PKG/.EditorActivity; sleep 8
@@ -168,6 +188,17 @@ tap_text "صفحة ٢" || true; tap_text "صفحة 2"; sleep 1
 shot delete_pages
 tap_text "حذف"; sleep 3
 shot pages_deleted
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
+# signature
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity; sleep 6
+scroll_tools; tap_text "التوقيع"; sleep 2
+adb shell input swipe 300 1000 500 1100 300; adb shell input swipe 500 1100 700 950 300; sleep 1
+shot signature_pad
+tap_text "موافق"; sleep 2
+shot signature_place
+tap_text "تثبيت"; sleep 2
+shot signature_done
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "تجاهل"; sleep 2
 echo "=====CRASHES"

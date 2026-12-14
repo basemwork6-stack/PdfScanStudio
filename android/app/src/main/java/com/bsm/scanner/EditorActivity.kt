@@ -46,6 +46,9 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         const val EXTRA_URI = "uri"
         const val EXTRA_ACTION = "action"
         const val ACTION_DELETE_PAGES = "delete_pages"
+        const val ACTION_SIGN = "sign"
+        const val ACTION_AI = "ai"
+        const val ACTION_REORDER = "reorder"
     }
 
     private lateinit var pv: PageView
@@ -177,8 +180,9 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         docName = FileUtil.displayName(this, uri)
         val kind = Office.kindOf(this, uri)
         val office = kind == Office.Kind.DOCX || kind == Office.Kind.XLSX || kind == Office.Kind.OLD_OFFICE
-        if (office) {
-            // Word / Excel: shown as a new PDF that the user can save
+        val image = kind == Office.Kind.IMAGE
+        if (office || image) {
+            // Word / Excel / a picture: shown as a new PDF that the user can save
             srcUri = null
             docName = DocTools.baseName(docName) + ".pdf"
         }
@@ -186,41 +190,92 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         loading.visibility = View.VISIBLE
         lifecycleScope.launch {
             try {
-                val res = withContext(Dispatchers.IO) {
-                    val f = if (office) Office.toPdf(this@EditorActivity, uri)
-                        else FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
-                    val s = PdfSource(f)
-                    Pair(s, s.pageCount)
+                val f = withContext(Dispatchers.IO) {
+                    when {
+                        office -> Office.toPdf(this@EditorActivity, uri)
+                        image -> File(cacheDir, "doc_${System.nanoTime()}.pdf").also {
+                            PdfOps.merge(this@EditorActivity, listOf(PdfOps.MergeItem.Image(uri)), it, PdfOps.PageSize.FIT, 0f, Prefs.jpegQuality) {}
+                        }
+                        else -> FileUtil.copyToCache(this@EditorActivity, uri, "doc_${System.nanoTime()}.pdf")
+                    }
                 }
-                src = res.first
-                // page sizes are read lazily when a page is shown: big files open instantly
-                for (i in 0 until res.second) pages += PageState(i)
-                if (office) dirty = true
-                if (!office && uri.scheme == "content") {
+                if (!office && !image && uri.scheme == "content") {
                     try {
                         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     } catch (_: Exception) {}
                     Prefs.addRecent(uri.toString())
                 }
-                thumbs.adapter?.notifyDataSetChanged()
-                if (pages.isEmpty()) throw RuntimeException(getString(R.string.empty_pdf))
-                showPage(0)
-                if (office) toast(R.string.office_opened)
-                if (intent.getStringExtra(EXTRA_ACTION) == ACTION_DELETE_PAGES) {
-                    intent.removeExtra(EXTRA_ACTION)
-                    deletePages()
-                }
-            } catch (e: SecurityException) {
-                loading.visibility = View.GONE
-                MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
-                    .setMessage(R.string.pdf_protected).setPositiveButton(R.string.ok) { _, _ -> finish() }.show()
+                load(f, office || image)
             } catch (e: Throwable) {
-                loading.visibility = View.GONE
-                MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
-                    .setMessage(getString(R.string.cannot_open) + "\n" + (e.message ?: ""))
-                    .setPositiveButton(R.string.ok) { _, _ -> finish() }.show()
+                failOpen(e)
             }
         }
+    }
+
+    private fun failOpen(e: Throwable) {
+        loading.visibility = View.GONE
+        MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
+            .setMessage(getString(R.string.cannot_open) + "\n" + (e.message ?: ""))
+            .setPositiveButton(R.string.ok) { _, _ -> finish() }.show()
+    }
+
+    /** Shows the working copy [f]; a password-protected PDF asks for its password first. */
+    private suspend fun load(f: File, isNew: Boolean) {
+        val s = try {
+            withContext(Dispatchers.IO) { PdfSource(f) }
+        } catch (e: SecurityException) {
+            askPassword(f); return
+        }
+        src = s
+        // page sizes are read lazily when a page is shown: big files open instantly
+        for (i in 0 until s.pageCount) pages += PageState(i)
+        if (isNew) dirty = true
+        thumbs.adapter?.notifyDataSetChanged()
+        if (pages.isEmpty()) throw RuntimeException(getString(R.string.empty_pdf))
+        showPage(0)
+        if (isNew) toast(R.string.office_opened)
+        val action = intent.getStringExtra(EXTRA_ACTION)
+        intent.removeExtra(EXTRA_ACTION)
+        when (action) {
+            ACTION_DELETE_PAGES -> deletePages()
+            ACTION_SIGN -> startSignature()
+            ACTION_AI -> { setTool(PageView.Tool.AI); toast(R.string.ai_hint_short) }
+            ACTION_REORDER -> { thumbs.visibility = View.VISIBLE; Toast.makeText(this, R.string.reorder_hint, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun askPassword(f: File) {
+        loading.visibility = View.GONE
+        val et = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = getString(R.string.password)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(Dialogs.dp(context, 24f), Dialogs.dp(context, 8f), Dialogs.dp(context, 24f), 0)
+            addView(et)
+        }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.pdf_locked_title).setMessage(R.string.pdf_locked_msg)
+            .setView(box).setCancelable(false)
+            .setPositiveButton(R.string.open) { _, _ ->
+                loading.visibility = View.VISIBLE
+                lifecycleScope.launch {
+                    try {
+                        val out = File(cacheDir, "doc_${System.nanoTime()}.pdf")
+                        withContext(Dispatchers.IO) { PdfTools.unlock(f, et.text.toString(), out) }
+                        f.delete()
+                        // saved copies are written unprotected, so never over the locked original
+                        srcUri = null
+                        load(out, false)
+                        dirty = true
+                    } catch (e: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+                        toast(R.string.wrong_password)
+                        askPassword(f)
+                    } catch (e: Throwable) {
+                        failOpen(e)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cancel) { _, _ -> finish() }.show()
     }
 
     private fun go(i: Int) {
@@ -308,6 +363,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         add(PageView.Tool.AI, R.drawable.ic_auto_awesome, R.string.tool_ai)
         add(PageView.Tool.SELECT, R.drawable.ic_highlight_alt, R.string.tool_select_text)
         add(PageView.Tool.CROP, R.drawable.ic_crop, R.string.tool_crop)
+        add(null, R.drawable.ic_draw, R.string.tool_signature) { startSignature() }
+        toolLabels[PageView.Tool.STAMP] = R.string.tool_signature
         add(null, R.drawable.ic_collections, R.string.tool_pages) {
             thumbs.visibility = if (thumbs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
@@ -331,6 +388,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private fun setTool(t: PageView.Tool) {
         if (t != PageView.Tool.TEXT) commitInline()
         if (pv.tool == PageView.Tool.AI && t != PageView.Tool.AI) pv.clearMask()
+        if (pv.tool == PageView.Tool.STAMP && t != PageView.Tool.STAMP) { pv.stamp = null; pv.stampRect = null }
         pv.rectMode = false
         pv.tool = t
         val sel = ContextCompat.getColor(this, R.color.brand)
@@ -431,6 +489,39 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 optionsBar.addView(textBtn(R.string.cancel, false) { setTool(PageView.Tool.PAN) })
                 optionsBar.addView(textBtn(R.string.apply, true) { applyCrop() })
             }
+            PageView.Tool.STAMP -> {
+                val base = pv.base
+                optionsBar.addView(Slider(this).apply {
+                    valueFrom = 10f; valueTo = 100f; stepSize = 1f
+                    val w0 = (pv.stampRect?.width() ?: 0f) * 100f / (base?.width ?: 1)
+                    value = Math.round(w0.coerceIn(10f, 100f)).toFloat()
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    contentDescription = getString(R.string.size)
+                    addOnChangeListener { _, v, _ -> pv.resizeStamp((base?.width ?: 1000) * v / 100f) }
+                })
+                optionsBar.addView(textBtn(R.string.cancel, false) { setTool(PageView.Tool.PAN) })
+                optionsBar.addView(textBtn(R.string.place, true) {
+                    if (pv.applyStamp()) { overlayDirty = true; dirty = true }
+                    setTool(PageView.Tool.PAN)
+                })
+            }
+        }
+    }
+
+    /** Signature: pick the saved one or draw a new one, then drag it into place on the page. */
+    private fun startSignature() {
+        if (src == null || pv.base == null) return
+        commitInline()
+        Signature.ask(this) { bmp ->
+            val base = pv.base ?: return@ask
+            val w = base.width * 0.35f
+            val h = w * bmp.height / bmp.width
+            val cx = base.width / 2f; val cy = base.height * 0.7f
+            setTool(PageView.Tool.STAMP)
+            pv.stamp = bmp
+            pv.stampRect = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+            buildOptions(PageView.Tool.STAMP)
+            toast(R.string.signature_place_hint)
         }
     }
 
@@ -1038,7 +1129,6 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     // ---------------------------------------------------------------- add pages (scan / files / blank) while editing
-    private var cameraFile: File? = null
 
     private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
@@ -1048,9 +1138,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         else res?.pages?.map { PdfOps.MergeItem.Image(it.imageUri) }?.takeIf { it.isNotEmpty() }?.let { insertItems(it) }
     }
 
-    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = cameraFile
-        if (ok && f != null && f.length() > 0) insertItems(listOf(PdfOps.MergeItem.Image(Uri.fromFile(f))))
+    private val ownCamera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val paths = r.data?.getStringArrayListExtra(CameraActivity.RESULT_PATHS)
+        if (r.resultCode == android.app.Activity.RESULT_OK && !paths.isNullOrEmpty())
+            insertItems(paths.map { PdfOps.MergeItem.Image(Uri.fromFile(File(it))) })
     }
 
     private val pickAddFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -1116,11 +1207,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     private fun cameraPage() {
         Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
-        val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
-        cameraFile = f
-        try {
-            takePicture.launch(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f))
-        } catch (e: Exception) { error(e) }
+        ownCamera.launch(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_RETURN, true))
     }
 
     /** Adds an empty page of the current page's size (A4 if unknown). */

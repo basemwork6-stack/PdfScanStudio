@@ -96,7 +96,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private val d = resources.displayMetrics.density
     private val shade = Paint().apply { color = 0xAA000000.toInt() }
     private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2 * resources.displayMetrics.density }
-    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2D6BFF.toInt() }
+    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC8202A.toInt() }
     private val bp = Paint(Paint.FILTER_BITMAP_FLAG)
     private var grab = 0
     private var last = FloatArray(2)
