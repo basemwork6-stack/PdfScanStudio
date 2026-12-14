@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from ..core.lazy import cv2
 import numpy as np
 import pymupdf as fitz  # PyMuPDF
-from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
@@ -453,11 +453,13 @@ class EditorTab(QWidget):
         self.view.wheel_zoom.connect(lambda d: self.set_zoom(self.zoom * (1.15 if d > 0 else 1 / 1.15)))
 
         self.thumbs = QListWidget()
-        self.thumbs.setViewMode(QListWidget.IconMode)
+        self.thumbs.setViewMode(QListWidget.ListMode)
         self.thumbs.setIconSize(QSize(110, 140))
-        self.thumbs.setFlow(QListWidget.TopToBottom)
-        self.thumbs.setWrapping(False)
-        self.thumbs.setMovement(QListWidget.Static)
+        self.thumbs.setSpacing(4)
+        # drag a thumbnail to reorder pages
+        self.thumbs.setDragDropMode(QListWidget.InternalMove)
+        self.thumbs.setDefaultDropAction(Qt.MoveAction)
+        self.thumbs.model().rowsMoved.connect(lambda *a: QTimer.singleShot(0, self._pages_reordered))
         self.thumbs.setSelectionMode(QListWidget.ExtendedSelection)
         QShortcut(QKeySequence(Qt.Key_Delete), self.thumbs, self.delete_page, context=Qt.WidgetShortcut)
         self.thumbs.setMinimumWidth(90)
@@ -567,6 +569,19 @@ class EditorTab(QWidget):
         db.setPopupMode(QToolButton.InstantPopup)
         db.setMenu(self.doc_menu)
         self._doc_btn = db
+        self.add_menu = QMenu(self)
+        for text, icon_name, slot in [("مسح ضوئي وإضافة إلى هذا الملف", "mdi6.scanner", self.scan_into),
+                                      ("إدراج ملفات (PDF، Word، Excel، صور)", "mdi6.file-plus-outline",
+                                       self.insert_files_dialog),
+                                      ("إضافة صفحة فارغة", "mdi6.file-outline", self.add_blank)]:
+            self.add_menu.addAction(theme.icon(icon_name), tr(text), slot)
+        ab = QToolButton()
+        ab.setText(tr("إضافة صفحات"))
+        ab.setIcon(theme.icon("mdi6.plus-box-multiple-outline", color="#2e7d32"))
+        ab.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        ab.setPopupMode(QToolButton.InstantPopup)
+        ab.setMenu(self.add_menu)
+        self._add_btn = ab
         # keep the bar on one row: secondary buttons show only their icon (name in the tooltip)
         icon_only = {tr(t) for t in ("تراجع", "إعادة", "السابقة", "التالية", "تصغير", "تكبير", "إظهار/إخفاء الصفحات",
                                      "ملاءمة العرض", "الصفحة كاملة")}
@@ -621,6 +636,7 @@ class EditorTab(QWidget):
         self.pin_btn.toggled.connect(self.set_tools_pinned)
         tb.addWidget(self.pin_btn)
         tb.addSeparator()
+        tb.addWidget(self._add_btn)
         tb.addWidget(self._page_btn)
         tb.addWidget(self._doc_btn)
         tb.addSeparator()
@@ -859,8 +875,33 @@ class EditorTab(QWidget):
 
     def dropEvent(self, e):
         urls = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
-        if urls and self.maybe_save():
-            self.open_file(urls[0])
+        self.handle_dropped(urls)
+
+    def handle_dropped(self, paths: list[str]):
+        """Files dropped while a document is open can be added to it instead of replacing it."""
+        if not paths:
+            return
+        if self.doc is not None:
+            box = QMessageBox(self)
+            box.setWindowTitle(tr("إضافة ملفات"))
+            box.setText(tr("ماذا تريد أن تفعل بالملفات ({n})؟", n=len(paths)))
+            ins = box.addButton(tr("إضافة إلى الملف الحالي"), QMessageBox.AcceptRole)
+            opn = box.addButton(tr("فتح كملف جديد"), QMessageBox.AcceptRole)
+            box.addButton(tr("إلغاء"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is ins:
+                self.insert_files(paths)
+                return
+            if box.clickedButton() is not opn:
+                return
+        if len(paths) > 1:
+            if self.maybe_save():
+                self.doc and self.doc.close()
+                self.doc = None
+                self.insert_files(paths)
+            return
+        if self.maybe_save():
+            self.open_file(paths[0])
 
     # ------------------------------------------------------------ file handling
     def open_dialog(self):
@@ -1032,7 +1073,10 @@ class EditorTab(QWidget):
         self.thumbs.clear()
         if self.doc:
             for page in self.doc:
-                self.thumbs.addItem(QListWidgetItem(self._thumb(page), str(page.number + 1)))
+                it = QListWidgetItem(self._thumb(page), str(page.number + 1))
+                it.setData(Qt.UserRole, page.number)
+                it.setToolTip(tr("اسحب لتغيير ترتيب الصفحة"))
+                self.thumbs.addItem(it)
             self.thumbs.setCurrentRow(self.page_no)
         self.thumbs.blockSignals(False)
 
@@ -1783,10 +1827,107 @@ class EditorTab(QWidget):
     def rotate_page(self):
         if not self.doc:
             return
+        sel = self.selected_pages()
+        pages = sel if len(sel) > 1 else [self.page_no]
         self._snapshot()
-        page = self.doc[self.page_no]
-        page.set_rotation((page.rotation + 90) % 360)
-        self._changed()
+        for p in pages:
+            page = self.doc[p]
+            page.set_rotation((page.rotation + 90) % 360)
+        if len(pages) > 1:
+            self._changed(all_pages=True)
+        else:
+            self._changed()
+
+    # ------------------------------------------------------------ one workspace: add / reorder pages
+    def _pages_reordered(self):
+        if not self.doc or self.thumbs.count() != len(self.doc):
+            return
+        order = [self.thumbs.item(i).data(Qt.UserRole) for i in range(self.thumbs.count())]
+        if order == list(range(len(order))) or sorted(order) != list(range(len(order))):
+            return
+        self._snapshot()
+        current = order.index(self.page_no) if self.page_no in order else 0
+        self.doc.select(order)
+        for obj in self.text_objs:
+            if obj.page in order:
+                obj.page = order.index(obj.page)
+        self.page_no = current
+        self._changed(all_pages=True)
+        self.status.emit(tr("تم تغيير ترتيب الصفحات"))
+
+    def insert_files(self, paths: list[str], at: int | None = None):
+        """Insert PDFs / Word / Excel / images after the current page (or at `at`)."""
+        paths = [p for p in paths if p]
+        if not paths:
+            return
+        from .common import run_with_progress
+        tmp = os.path.join(tempfile.mkdtemp(prefix="bsm_insert_"), "add.pdf")
+
+        def job(progress=None):
+            return pdf_ops.merge_to_pdf(paths, tmp, progress=progress)
+
+        def done(_):
+            src = fitz.open("pdf", open(tmp, "rb").read())
+            if self.doc is None:
+                self.load_doc(src, settings.save_path(os.path.splitext(os.path.basename(paths[0]))[0] + ".pdf"),
+                              dirty=True)
+                return
+            pos = (self.page_no + 1) if at is None else at
+            self._snapshot()
+            self.doc.insert_pdf(src, start_at=pos)
+            n = len(src)
+            src.close()
+            for obj in self.text_objs:
+                if obj.page >= pos:
+                    obj.page += n
+            self.page_no = pos
+            self._changed(all_pages=True)
+            self.status.emit(tr("أُضيفت {n} صفحة بعد الصفحة {p}", n=n, p=pos))
+
+        run_with_progress(self, tr("جارٍ إضافة الصفحات..."), job, on_done=done)
+
+    def insert_files_dialog(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("إدراج ملفات في هذا الملف"), settings.save_dir(),
+                                                tr(OPEN_FILTER_ALL))
+        self.insert_files(paths)
+
+    scan_provider = None  # set by the main window: returns scanned image paths
+
+    def scan_into(self):
+        """Scan pages and add them right after the current page, without leaving the editor."""
+        if self.scan_provider is None:
+            return
+        while True:
+            paths = self.scan_provider()
+            if not paths:
+                return
+            self._insert_images_now(paths)
+            box = QMessageBox(self)
+            box.setWindowTitle(tr("المسح الضوئي"))
+            box.setText(tr("أُضيفت الصفحات الممسوحة إلى الملف. هل تريد مسح صفحة أخرى؟"))
+            more = box.addButton(tr("مسح صفحة أخرى"), QMessageBox.AcceptRole)
+            box.addButton(tr("انتهيت"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is not more:
+                return
+
+    def _insert_images_now(self, paths):
+        tmp = os.path.join(tempfile.mkdtemp(prefix="bsm_scan_"), "scan.pdf")
+        pdf_ops.merge_to_pdf(paths, tmp, page_size="A4")
+        src = fitz.open("pdf", open(tmp, "rb").read())
+        if self.doc is None:
+            self.load_doc(src, settings.save_path("scan.pdf"), dirty=True)
+            return
+        pos = self.page_no + 1
+        self._snapshot()
+        self.doc.insert_pdf(src, start_at=pos)
+        n = len(src)
+        for obj in self.text_objs:
+            if obj.page >= pos:
+                obj.page += n
+        self.page_no = pos + n - 1
+        self._changed(all_pages=True)
+        self.status.emit(tr("أُضيفت {n} صفحة ممسوحة", n=n))
 
     def selected_pages(self) -> list[int]:
         return sorted(self.thumbs.row(i) for i in self.thumbs.selectedItems())

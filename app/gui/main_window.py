@@ -19,7 +19,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "2.9.1"
+VERSION = "3.0"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -280,6 +280,7 @@ class MainWindow(QMainWindow):
         self.enh = EnhanceTab()
         self.devices = DevicesPage()
         self.devices.go_scan.connect(lambda: (self.go("scan"), self.scan.do_scan()))
+        self.editor.scan_provider = self.scan.scan_pages
         from .doc_tools import ToolsPage
         self.tools = ToolsPage()
         self.tools.open_pdf.connect(self.open_in_editor)
@@ -480,6 +481,8 @@ class MainWindow(QMainWindow):
             self.enh.list.add_files(paths)
         elif current is self.scan:
             self.scan.list.add_files(paths)
+        elif current is self.editor and self.editor.doc is not None:
+            self.editor.handle_dropped(paths)
         elif len(paths) == 1:
             self.open_in_editor(paths[0])
         else:

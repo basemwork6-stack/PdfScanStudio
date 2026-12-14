@@ -529,6 +529,31 @@ class ScanTab(QWidget):
         self._select(self.devices, settings.get("scan/device"))
 
     # ---------------------------------------------------------- scanning
+    def scan_pages(self) -> list[str]:
+        """Scan with the settings of this page (device, profile, DPI, auto-clean). Used by the editor too."""
+        if not scanner.available():
+            QMessageBox.information(self, tr("المسح الضوئي"), tr("المسح الضوئي يعمل على نظام ويندوز فقط."))
+            return []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            paths = scanner.scan(self.devices.currentData(), dpi=self.dpi.currentData(),
+                                 mode=self.mode.currentData(), use_feeder=self.feeder.isChecked(),
+                                 show_ui=self.native_ui.isChecked())
+        except scanner.ScannerError as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, tr("المسح الضوئي"), str(e))
+            return []
+        QApplication.restoreOverrideCursor()
+        if paths and self.auto_enh.isChecked() and self.profile() == "document":
+            opt = enhance.EnhanceOptions(scale=1, use_ai=False, denoise=1, sharpen=1, auto_contrast=False,
+                                         document_mode=True, grayscale=self.mode.currentData() != "color")
+            for p in paths:
+                try:
+                    enhance.enhance_image_file(p, p, opt)
+                except Exception:
+                    pass
+        return paths or []
+
     def do_scan(self):
         if not scanner.available():
             QMessageBox.information(self, tr("المسح الضوئي"), tr("المسح الضوئي يعمل على نظام ويندوز فقط."))
