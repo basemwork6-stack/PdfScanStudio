@@ -142,6 +142,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         buildTools()
         thumbs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         thumbs.adapter = ThumbAdapter()
+        thumbDrag.attachToRecyclerView(thumbs)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -310,6 +311,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         add(null, R.drawable.ic_collections, R.string.tool_pages) {
             thumbs.visibility = if (thumbs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
+        add(null, R.drawable.ic_add, R.string.tool_add_pages) { addPagesMenu() }
         add(null, R.drawable.ic_rotate_right, R.string.rotate) { rotatePage() }
         add(null, R.drawable.ic_undo, R.string.undo) { doUndo() }
         setTool(PageView.Tool.PAN)
@@ -948,6 +950,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             R.id.m_rotate -> rotatePage()
             R.id.m_delete_page -> deletePage()
             R.id.m_delete_pages -> deletePages()
+            R.id.m_add_pages -> addPagesMenu()
             R.id.m_to_word -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "docx") }
             R.id.m_to_excel -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "xlsx") }
             R.id.m_summary -> exportAsync { f -> DocTools.summary(this, f, docName) }
@@ -1033,6 +1036,182 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         src?.close()
         try { src?.file?.delete() } catch (_: Exception) {}
     }
+
+    // ---------------------------------------------------------------- add pages (scan / files / blank) while editing
+    private var cameraFile: File? = null
+
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
+        val res = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(r.data)
+        val pdf = res?.pdf?.uri
+        if (pdf != null) insertItems(listOf(PdfOps.MergeItem.Pdf(pdf)))
+        else res?.pages?.map { PdfOps.MergeItem.Image(it.imageUri) }?.takeIf { it.isNotEmpty() }?.let { insertItems(it) }
+    }
+
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = cameraFile
+        if (ok && f != null && f.length() > 0) insertItems(listOf(PdfOps.MergeItem.Image(Uri.fromFile(f))))
+    }
+
+    private val pickAddFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
+        lifecycleScope.launch {
+            val items = ArrayList<PdfOps.MergeItem>()
+            val dlg = progressDialog(R.string.converting_office)
+            for (u in uris) {
+                try {
+                    when (Office.kindOf(this@EditorActivity, u)) {
+                        Office.Kind.PDF -> items += PdfOps.MergeItem.Pdf(u)
+                        Office.Kind.DOCX, Office.Kind.XLSX ->
+                            items += PdfOps.MergeItem.Pdf(Uri.fromFile(withContext(Dispatchers.IO) { Office.toPdf(this@EditorActivity, u) }))
+                        Office.Kind.OLD_OFFICE -> toast(R.string.old_office_unsupported)
+                        else -> items += PdfOps.MergeItem.Image(u)
+                    }
+                } catch (e: Throwable) {
+                    Toast.makeText(this@EditorActivity, getString(R.string.convert_failed, FileUtil.displayName(this@EditorActivity, u)), Toast.LENGTH_LONG).show()
+                }
+            }
+            dlg.dismiss()
+            if (items.isNotEmpty()) insertItems(items)
+        }
+    }
+
+    private fun addPagesMenu() {
+        if (src == null) return
+        commitInline()
+        val where = getString(R.string.add_after_page, cur + 1)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.tool_add_pages) + " • " + where)
+            .setItems(arrayOf(getString(R.string.add_scan), getString(R.string.add_files), getString(R.string.add_blank))) { _, w ->
+                when (w) {
+                    0 -> scanPages()
+                    1 -> pickAddFiles.launch(Office.OPEN_MIMES)
+                    else -> insertBlank()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun scanPages() {
+        try {
+            val b = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+                .setGalleryImportAllowed(Prefs.scanGallery)
+                .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+                .setScannerMode(
+                    when (Prefs.scanMode) {
+                        "base" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE
+                        "filter" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
+                        else -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL
+                    }
+                )
+            com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(b.build()).getStartScanIntent(this)
+                .addOnSuccessListener { sender ->
+                    try { scanLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build()) } catch (_: Throwable) { cameraPage() }
+                }
+                .addOnFailureListener { cameraPage() }
+        } catch (_: Throwable) {
+            cameraPage()
+        }
+    }
+
+    private fun cameraPage() {
+        Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
+        val f = File(cacheDir, "camera_${System.nanoTime()}.jpg")
+        cameraFile = f
+        try {
+            takePicture.launch(androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f))
+        } catch (e: Exception) { error(e) }
+    }
+
+    /** Adds an empty page of the current page's size (A4 if unknown). */
+    private fun insertBlank() {
+        val ps = pages.getOrNull(cur)
+        val w = ps?.widthPt?.takeIf { it > 0 }?.toInt() ?: 595
+        val h = ps?.heightPt?.takeIf { it > 0 }?.toInt() ?: 842
+        val f = File(cacheDir, "blank_${System.nanoTime()}.pdf")
+        val d = android.graphics.pdf.PdfDocument()
+        val p = d.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, 1).create())
+        p.canvas.drawColor(Color.WHITE)
+        d.finishPage(p)
+        f.outputStream().use { d.writeTo(it) }
+        d.close()
+        insertItems(listOf(PdfOps.MergeItem.Pdf(Uri.fromFile(f))))
+    }
+
+    /**
+     * Inserts new pages after the current one without losing any edit: the new pages are appended
+     * to the working PDF (existing pages keep their numbers, so overlays and texts stay movable)
+     * and placed in the page order after the current page.
+     */
+    private fun insertItems(items: List<PdfOps.MergeItem>) {
+        val s = src ?: return
+        commitInline()
+        saveOverlay()
+        val at = (cur + 1).coerceIn(0, pages.size)
+        val dlg = progressDialog(R.string.adding_pages)
+        lifecycleScope.launch {
+            try {
+                val (combined, added) = withContext(Dispatchers.IO) {
+                    val extra = File(cacheDir, "add_${System.nanoTime()}.pdf")
+                    PdfOps.merge(this@EditorActivity, items, extra, PdfOps.PageSize.FIT, 0f, Prefs.jpegQuality) {}
+                    val out = File(cacheDir, "doc_${System.nanoTime()}.pdf")
+                    var n = 0
+                    com.tom_roush.pdfbox.pdmodel.PDDocument.load(s.file).use { doc ->
+                        com.tom_roush.pdfbox.pdmodel.PDDocument.load(extra).use { add ->
+                            n = add.numberOfPages
+                            com.tom_roush.pdfbox.multipdf.PDFMergerUtility().appendDocument(doc, add)
+                            doc.save(out)
+                        }
+                    }
+                    extra.delete()
+                    Pair(out, n)
+                }
+                val old = s
+                val base = old.pageCount
+                src = PdfSource(combined)
+                try { textDoc?.close() } catch (_: Exception) {}
+                textDoc = null
+                pages.addAll(at, (base until base + added).map { PageState(it) })
+                dirty = true
+                dlg.dismiss()
+                thumbs.visibility = View.VISIBLE
+                thumbs.adapter?.notifyDataSetChanged()
+                cur = -1
+                showPage(at)
+                Toast.makeText(this@EditorActivity, getString(R.string.pages_added, added, at), Toast.LENGTH_LONG).show()
+                // the old working copy is no longer needed once nothing renders from it
+                kotlinx.coroutines.delay(3000)
+                old.close()
+                try { old.file.delete() } catch (_: Exception) {}
+            } catch (e: Throwable) {
+                dlg.dismiss()
+                error(e)
+            }
+        }
+    }
+
+    /** Drag thumbnails left / right to reorder pages. */
+    private val thumbDrag = androidx.recyclerview.widget.ItemTouchHelper(object :
+        androidx.recyclerview.widget.ItemTouchHelper.SimpleCallback(
+            androidx.recyclerview.widget.ItemTouchHelper.LEFT or androidx.recyclerview.widget.ItemTouchHelper.RIGHT, 0) {
+        override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, target: RecyclerView.ViewHolder): Boolean {
+            val a = vh.bindingAdapterPosition; val b = target.bindingAdapterPosition
+            if (a < 0 || b < 0) return false
+            commitInline()
+            val curPs = pages.getOrNull(cur)
+            val p = pages.removeAt(a); pages.add(b, p)
+            if (curPs != null) cur = pages.indexOf(curPs)
+            dirty = true
+            rv.adapter?.notifyItemMoved(a, b)
+            return true
+        }
+        override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
+        override fun clearView(rv: RecyclerView, vh: RecyclerView.ViewHolder) {
+            super.clearView(rv, vh)
+            rv.adapter?.notifyDataSetChanged()
+            updateLabel()
+        }
+    })
 
     // ---------------------------------------------------------------- thumbnails
     inner class ThumbAdapter : RecyclerView.Adapter<ThumbAdapter.VH>() {

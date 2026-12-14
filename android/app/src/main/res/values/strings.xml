@@ -160,6 +160,13 @@
     <string name="tts_no_voice">No voice is installed for this language. Install one from the phone\'s text-to-speech settings.</string>
     <string name="copy_point">Copy this point</string>
     <string name="copy_all_points">Copy all points</string>
+    <string name="tool_add_pages">Add pages</string>
+    <string name="add_after_page">after page %1$d</string>
+    <string name="add_scan">Scan with the camera</string>
+    <string name="add_files">From files (PDF, Word, Excel, images)</string>
+    <string name="add_blank">Blank page</string>
+    <string name="adding_pages">Adding pages…</string>
+    <string name="pages_added">%1$d page(s) added after page %2$d. Long-press a page in the strip and drag it to reorder.</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">View</string>
     <string name="tool_text">Text</string>

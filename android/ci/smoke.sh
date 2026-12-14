@@ -144,6 +144,10 @@ shot xlsx_pdf
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "تجاهل"; sleep 2
 adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity; sleep 6
+tap_text "إضافة صفحات"; sleep 2
+shot add_menu
+tap_text "صفحة فارغة"; sleep 5
+shot page_added
 adb shell input keyevent KEYCODE_MENU; sleep 2
 shot editor_menu
 tap_text "ملخص PDF"; sleep 6
