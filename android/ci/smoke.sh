@@ -144,10 +144,13 @@ adb shell pm grant $PKG android.permission.CAMERA
 tap_text "الرئيسية"; sleep 2
 tap_text "بطاقة الهوية"; sleep 6
 shot camera_id
-tap_text "رمز QR"; sleep 4
-shot camera_qr
 tap_text "كتاب"; sleep 3
 shot camera_book
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "رمز QR"; sleep 5
+shot camera_qr
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "مسح ضوئي"; sleep 5
 tap_text "مستند"; sleep 3
 tap_text "التقاط"; sleep 6
 shot camera_review
@@ -192,7 +195,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "تجاهل"; sleep 2
 # signature
 adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity; sleep 6
-scroll_tools; tap_text "التوقيع"; sleep 2
+scroll_tools; scroll_tools; tap_text "التوقيع"; sleep 2
 adb shell input swipe 300 1000 500 1100 300; adb shell input swipe 500 1100 700 950 300; sleep 1
 shot signature_pad
 tap_text "موافق"; sleep 2
