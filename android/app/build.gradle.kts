@@ -48,7 +48,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = false; buildConfig = true }
-    packaging { resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") } }
+    packaging {
+        // post-quantum key files of BouncyCastle (pulled in by PDFBox) are never used: -4 MB
+        resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "org/bouncycastle/pqc/**") }
+        // store native libraries compressed: a much smaller download (they are unpacked once on install)
+        jniLibs { useLegacyPackaging = true }
+    }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
 
