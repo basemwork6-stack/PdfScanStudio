@@ -104,6 +104,16 @@ object Ocr {
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
         for (i in px.indices) { val c = px[i]; val m = minOf((c shr 16) and 255, (c shr 8) and 255, c and 255); px[i] = (0xFF shl 24) or (m shl 16) or (m shl 8) or m }
+        // light text on a dark band (coloured table headers): turn those blocks over so the text is dark
+        val bsz = 24
+        for (by in 0 until (h + bsz - 1) / bsz) for (bx in 0 until (w + bsz - 1) / bsz) {
+            var sum = 0L; var n = 0
+            for (y in by * bsz until minOf(h, by * bsz + bsz)) for (x in bx * bsz until minOf(w, bx * bsz + bsz)) { sum += px[y * w + x] and 255; n++ }
+            if (n == 0 || sum / n > 80) continue
+            for (y in by * bsz until minOf(h, by * bsz + bsz)) for (x in bx * bsz until minOf(w, bx * bsz + bsz)) {
+                val v = 255 - (px[y * w + x] and 255); px[y * w + x] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+        }
         val g = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
         val tess = TessBaseAPI()
         class Raw(val t: String, val r: android.graphics.Rect, val line: android.graphics.Rect)
@@ -118,8 +128,9 @@ object Ocr {
             try {
                 it.begin()
                 do {
-                    val t = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim() ?: continue
-                    if (t.isEmpty() || it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD) < 25f) continue
+                    // direction marks are not text; bars and dashes alone are usually table lines
+                    val t = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.replace(Regex("[\u200e\u200f\u202a-\u202e]"), "")?.trim() ?: continue
+                    if (t.isEmpty() || t.all { c -> c in "|[]_—-" } || it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD) < 25f) continue
                     raw += Raw(t, it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD), it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
                 } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
             } finally { it.delete() }

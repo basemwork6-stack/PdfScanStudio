@@ -27,7 +27,7 @@ object PdfConvert {
     } catch (_: Throwable) { false }
 
     /** Table lines drawn in a scan or photo (found at about 1600 px wide, enough for thin lines). */
-    private fun ruleLines(b: Bitmap, k: Float): List<DocLayout.Rule> {
+    private fun ruleLines(b: Bitmap, k: Float, fills: MutableList<DocLayout.Fill>): List<DocLayout.Rule> {
         val s = minOf(1f, 1600f / b.width)
         val sb = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true) else b
         val w = sb.width; val h = sb.height
@@ -35,7 +35,19 @@ object PdfConvert {
         sb.getPixels(px, 0, w, 0, 0, w, h)
         if (sb !== b) sb.recycle()
         for (i in px.indices) { val c = px[i]; px[i] = (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 150 + (c and 255) * 29) shr 8 }
-        return DocLayout.findRules(px, w, h, k / s)
+        val bands = ArrayList<FloatArray>()
+        val rules = DocLayout.findRules(px, w, h, k / s, bands)
+        // the colour of each filled band (most common dark colour inside it)
+        for (bd in bands) {
+            val x0 = (bd[0] / s).toInt(); val y0 = (bd[1] / s).toInt(); val x1 = (bd[2] / s).toInt().coerceAtMost(b.width); val y1 = (bd[3] / s).toInt().coerceAtMost(b.height)
+            val rs = ArrayList<Int>(); val gs = ArrayList<Int>(); val bs = ArrayList<Int>()
+            var y = y0; while (y < y1) { var x = x0; while (x < x1) { val c = b.getPixel(x, y); rs += (c shr 16) and 255; gs += (c shr 8) and 255; bs += c and 255; x += 7 }; y += 3 }
+            if (rs.isEmpty()) continue
+            rs.sort(); gs.sort(); bs.sort()
+            val i = rs.size / 3
+            fills += DocLayout.Fill(bd[0] * k / s, bd[1] * k / s, bd[2] * k / s, bd[3] * k / s, (rs[i] shl 16) or (gs[i] shl 8) or bs[i])
+        }
+        return rules
     }
 
     /** Returns false when nothing could be read from the file. */
@@ -51,15 +63,15 @@ object PdfConvert {
                 var page = PdfExtract.page(doc, i, images = !withBg)
                 if (page.words.none { it.text.isNotBlank() } && ocr) {
                     // a scan: read the words from the picture
-                    val dpi = 220f
+                    val dpi = 180f
                     val bmp: Bitmap = PDFRenderer(doc).renderImageWithDPI(i, dpi, ImageType.RGB)
                     val k = 72f / dpi
-                    val words: List<DocLayout.Word>; val rules: List<DocLayout.Rule>
+                    val words: List<DocLayout.Word>; val rules: List<DocLayout.Rule>; val fills = ArrayList<DocLayout.Fill>()
                     try {
                         words = Ocr.words(ctx, bmp, k)
-                        rules = ruleLines(bmp, k)
+                        rules = ruleLines(bmp, k, fills)
                     } finally { bmp.recycle() }
-                    page = DocLayout.Page(page.w, page.h, words, page.rules + rules, page.fills, page.pics)
+                    page = DocLayout.Page(page.w, page.h, words, page.rules + rules, page.fills + fills, page.pics)
                 }
                 pages += page
                 if (withBg) bgs += try { PdfShim.renderNoText(doc, i, 150f, DocLayout.eraseBoxes(page)) } catch (_: Throwable) { null }

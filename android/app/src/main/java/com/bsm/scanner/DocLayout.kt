@@ -704,7 +704,7 @@ object DocLayout {
      * Table lines in a scanned page or photo: long thin dark runs, horizontal and vertical.
      * [lum] is the grey image (0..255) of [w] x [h] pixels; [k] turns pixels into points.
      */
-    fun findRules(lum: IntArray, w: Int, h: Int, k: Float): List<Rule> {
+    fun findRules(lum: IntArray, w: Int, h: Int, k: Float, bands: MutableList<FloatArray>? = null): List<Rule> {
         if (w < 50 || h < 50) return emptyList()
         // paper brightness per 32 px block, so shadows and uneven light do not count as ink
         val bs = 32; val bw = (w + bs - 1) / bs; val bh = (h + bs - 1) / bs
@@ -751,7 +751,14 @@ object DocLayout {
                         if (r[0] >= l0 - 1 && r[2] > s0 && r[1] < s1) { used[b] = true; l1 = max(l1, r[0]); s0 = min(s0, r[1]); s1 = max(s1, r[2]); grew = true }
                     }
                 }
-                if (l1 - l0 > 7) continue
+                if (l1 - l0 > 7) {
+                    // a filled band (a coloured header row): its edges are table lines
+                    if (horizontal && l1 - l0 < h / 6 && s1 - s0 > w / 4) {
+                        out += Rule(s0 * k, l0 * k, s1 * k, (l0 + 1) * k); out += Rule(s0 * k, l1 * k, s1 * k, (l1 + 1) * k)
+                        bands?.add(floatArrayOf(s0.toFloat(), l0.toFloat(), s1.toFloat(), (l1 + 1).toFloat()))
+                    }
+                    continue
+                }
                 out += if (horizontal) Rule(s0 * k, l0 * k, s1 * k, (l1 + 1) * k) else Rule(l0 * k, s0 * k, (l1 + 1) * k, s1 * k)
             }
         }
