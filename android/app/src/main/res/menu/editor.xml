@@ -4,6 +4,8 @@
     <item android:id="@+id/m_save" android:icon="@drawable/ic_save" android:title="@string/save" app:showAsAction="always" />
     <item android:id="@+id/m_add_pages" android:icon="@drawable/ic_add" android:title="@string/tool_add_pages" app:showAsAction="always" />
     <item android:id="@+id/m_share" android:icon="@drawable/ic_share" android:title="@string/share" app:showAsAction="ifRoom" />
+    <item android:id="@+id/m_goto" android:title="@string/go_to_page" />
+    <item android:id="@+id/m_continuous" android:title="@string/continuous_scroll" android:checkable="true" />
     <item android:id="@+id/m_save_as" android:title="@string/save_as" />
     <item android:id="@+id/m_print" android:title="@string/print" />
     <item android:id="@+id/m_rotate" android:title="@string/rotate_page" />

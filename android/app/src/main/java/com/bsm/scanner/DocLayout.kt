@@ -156,6 +156,13 @@ object DocLayout {
         return bounds
     }
 
+    /** Right-to-left text: Arabic words at least as many as Latin ones (numbers don't count:
+     *  a ledger is mostly numbers but still an Arabic table). */
+    private fun rtlOf(ws: List<Word>): Boolean {
+        val ar = ws.count { it.arabic }
+        return ar > 0 && ar >= ws.count { w -> !w.arabic && w.text.any { it.isLetter() } }
+    }
+
     private fun tablesOf(page: Page, lines: List<Line>): List<Table> {
         val hs = page.rules.filter { it.horizontal && it.y1 - it.y0 <= 3f && it.x1 - it.x0 >= 4f }
         val vs = page.rules.filter { !it.horizontal && it.x1 - it.x0 <= 3f && it.y1 - it.y0 >= 4f }
@@ -185,6 +192,10 @@ object DocLayout {
             val ruledCols = gv.size >= 2
             if (ruledCols) {
                 xs = cluster(gv.map { (it.x0 + it.x1) / 2 } + listOf(bx0, bx1), 2.5f)
+                // column lines that run past the last (or first) row line: a table cut by the page
+                // end, or a ledger with no line under its last row; their text is a row too
+                if (by1 - ys.last() > 4f) ys = ys + by1
+                if (ys.first() - by0 > 4f) ys = listOf(by0) + ys
             } else {
                 // only horizontal rules: needs row-like bands and text columns
                 if (ys.size < 3) continue
@@ -251,7 +262,7 @@ object DocLayout {
                 for (rr in r until r + rs) for (cc in c until c + cs) owner[rr][cc] = cells.size
                 cells += cell
             }
-            val t = Table(xs, ys, cells, true, inside.count { it.arabic } >= inside.size / 2 && inside.any { it.arabic }, virtX, virtY)
+            val t = Table(xs, ys, cells, true, rtlOf(inside), virtX, virtY)
             for (w in inside) {
                 val c = xs.indexOfLast { it <= w.cx }.coerceIn(0, nc - 1)
                 val r = ys.indexOfLast { it <= w.cy }.coerceIn(0, nr - 1)
@@ -269,7 +280,7 @@ object DocLayout {
 
     /** Tables without lines: 3+ consecutive lines whose words sit in the same columns. */
     private fun borderless(page: Page, lines: List<Line>, ruled: List<Table>): List<Table> {
-        val free = lines.filter { l -> ruled.none { t -> l.words.any { t.contains(it) } } }
+        val free = if (ruled.isEmpty()) lines else lines(lines.flatMap { it.words }.filter { w -> ruled.none { t -> t.contains(w) } })
         val out = ArrayList<Table>()
         var i = 0
         while (i < free.size) {
@@ -295,7 +306,7 @@ object DocLayout {
                         val c = xs.indexOfLast { it <= w.cx }.coerceIn(0, nc - 1)
                         cells[r * nc + c].words += w
                     }
-                    out += Table(xs, ys, cells, false, words.count { it.arabic } >= words.size / 2 && words.any { it.arabic })
+                    out += Table(xs, ys, cells, false, rtlOf(words))
                     i = j; continue
                 }
             }
@@ -587,7 +598,7 @@ object DocLayout {
             }
             val ls = lines(words)
             val tables = tablesOf(Page(page.w, page.h, words, page.rules, page.fills, pics), ls)
-            val freeLines = ls.filter { l -> tables.none { t -> l.words.any { t.contains(it) } } }
+            val freeLines = if (tables.isEmpty()) ls else lines(words.filter { w -> tables.none { t -> t.contains(w) } })
             val left = mL; val right = page.w - mR
             val blocks = ArrayList<Block>()
             blocks += paragraphs(freeLines, left, right)
@@ -913,12 +924,12 @@ object DocLayout {
 
     private class XCell(val text: String, val bold: Boolean, val border: Boolean, val fill: Int?)
 
-    fun toXlsx(pages: List<Page>, out: File, sheetName: (Int) -> String = { "Page ${it + 1}" }) {
+    fun toXlsx(pages: List<Page>, out: File, sheetName: (Int) -> String = { "Sheet1" }) {
         val files = LinkedHashMap<String, ByteArray>()
         val sheets = StringBuilder(); val wbRels = StringBuilder(); val types = StringBuilder()
         val fills = LinkedHashMap<Int, Int>()   // colour -> fill id
         val xfs = LinkedHashMap<String, Int>()  // "bold|border|fill|numFmt" -> style id
-        xfs["false|false|-1|0"] = 0
+        xfs["false|false|-1|0|false"] = 0
         fun style(c: XCell): Int {
             val f = c.fill?.let { col -> fills.getOrPut(col and 0xFFFFFF) { fills.size + 2 } } ?: -1
             // numbers keep the look they had: 1,250,000 / 1,173.91
@@ -929,26 +940,33 @@ object DocLayout {
                 Regex("\\.\\d\\d$").containsMatchIn(t) -> 2
                 else -> 0
             }
-            return xfs.getOrPut("${c.bold}|${c.border}|$f|$fmt") { xfs.size }
+            // wrap only text that had several lines: wrapped single lines grow rows that phone viewers don't resize
+            return xfs.getOrPut("${c.bold}|${c.border}|$f|$fmt|${c.text.contains('\n')}") { xfs.size }
         }
-        var n = 0
+        // every page goes into ONE sheet (phone viewers often show only the first sheet),
+        // one empty row between pages; headers repeated at the top of later pages are dropped
+        val visible = pages.map { p -> p.words.filter { !it.hidden }.ifEmpty { p.words } }
+        val allWords = visible.flatten()
+        val rtl = rtlOf(allWords)
+        val rows = ArrayList<MutableMap<Int, XCell>>()
+        val merges = ArrayList<String>()
+        val widths = HashMap<Int, Float>()
+        var firstSigs: Set<String>? = null
+        fun sig(m: Map<Int, XCell>) = m.entries.filter { it.value.text.isNotBlank() }.sortedBy { it.key }.joinToString("\u0001") { "${it.key}:${it.value.text.trim()}" }
         for ((pi, page) in pages.withIndex()) {
-            val words = page.words.filter { !it.hidden }.ifEmpty { page.words }
-            if (words.isEmpty() && pages.size > 1) continue
-            n++
+            val words = visible[pi]
+            if (words.isEmpty()) continue
             val ls = lines(words)
             val tables = tablesOf(Page(page.w, page.h, words, page.rules, page.fills, page.pics), ls)
-            val rtl = words.count { it.arabic } * 2 > words.size
-            val grid = ArrayList<Pair<Float, Map<Int, XCell>>>()  // rows sorted by y
-            val merges = ArrayList<String>()
-            val widths = HashMap<Int, Float>()
+            val pRows = ArrayList<MutableMap<Int, XCell>>()
+            val pMerges = ArrayList<IntArray>()   // r0, c0, r1, c1 (page rows)
             data class Item(val y: Float, val line: Line?, val table: Table?)
-            val items = ls.filter { l -> tables.none { t -> l.words.any { t.contains(it) } } }.map { Item(it.y0, it, null) } +
-                tables.map { Item(it.y0, null, it) }
+            // words outside every table keep their lines (a line that touches a table keeps its other words)
+            val freeLines = lines(words.filter { w -> tables.none { t -> t.contains(w) } })
+            val items = freeLines.map { Item(it.y0, it, null) } + tables.map { Item(it.y0, null, it) }
             // free lines: columns from where their parts start (RTL: where they end)
-            val anchors = cluster(items.mapNotNull { it.line }.flatMap { l -> l.segments().map { s -> if (rtl) s.maxOf { it.x1 } else s.minOf { it.x0 } } }, 10f)
+            val anchors = cluster(freeLines.flatMap { l -> l.segments().map { s -> if (rtl) s.maxOf { it.x1 } else s.minOf { it.x0 } } }, 10f)
                 .let { if (rtl) it.sortedDescending() else it }
-            val rows = ArrayList<MutableMap<Int, XCell>>()
             for (it in items.sortedBy { it.y }) {
                 if (it.line != null) {
                     val m = HashMap<Int, XCell>()
@@ -959,12 +977,12 @@ object DocLayout {
                         val txt = logicalOrder(s, it.line.rtl).joinToString(" ") { w -> w.text }
                         m[ci] = XCell(txt, s.count { w -> w.bold } * 2 > s.size, false, null)
                     }
-                    rows += m
+                    pRows += m
                 } else {
                     val t = it.table!!
                     val nc = t.xs.size - 1
-                    val base = rows.size
-                    repeat(t.ys.size - 1) { rows += HashMap() }
+                    val base = pRows.size
+                    repeat(t.ys.size - 1) { pRows += HashMap() }
                     fun col(c: Int) = if (rtl) nc - 1 - c else c
                     for (c in 0 until nc) {
                         val w = t.xs[c + 1] - t.xs[c]
@@ -975,63 +993,73 @@ object DocLayout {
                         val txt = cl.joinToString("\n") { l -> l.logical.joinToString(" ") { w -> w.text } }
                         val c0 = if (rtl) col(cell.c + cell.colSpan - 1) else cell.c
                         val bold = cell.words.isNotEmpty() && cell.words.count { w -> w.bold } * 2 >= cell.words.size
-                        for (r in cell.r until cell.r + cell.rowSpan) for (c in c0 until c0 + cell.colSpan)
-                            rows[base + r][c] = XCell(if (r == cell.r && c == c0) txt else "", bold, t.ruled, cell.fill)
+                        for (r in cell.r until cell.r + cell.rowSpan) for (c in c0 until c0 + cell.colSpan) {
+                            val prev = pRows[base + r][c]
+                            // never let an empty square of a merged cell wipe out text
+                            if (prev != null && prev.text.isNotEmpty() && !(r == cell.r && c == c0)) continue
+                            pRows[base + r][c] = XCell(if (r == cell.r && c == c0) txt else "", bold, t.ruled, cell.fill)
+                        }
                         if (cell.colSpan > 1 || cell.rowSpan > 1)
-                            merges += "${colName(c0)}${base + cell.r + 1}:${colName(c0 + cell.colSpan - 1)}${base + cell.r + cell.rowSpan}"
+                            pMerges += intArrayOf(base + cell.r, c0, base + cell.r + cell.rowSpan - 1, c0 + cell.colSpan - 1)
                     }
                 }
             }
-            val sb = StringBuilder()
-            for ((ri, m) in rows.withIndex()) {
-                if (m.isEmpty()) { sb.append("<row r=\"${ri + 1}\"/>"); continue }
-                sb.append("<row r=\"${ri + 1}\">")
-                for (ci in m.keys.sorted()) {
-                    val c = m[ci]!!
-                    val ref = colName(ci) + (ri + 1)
-                    val s = style(c)
-                    val st = if (s != 0) " s=\"$s\"" else ""
-                    val num = number(c.text)
-                    when {
-                        c.text.isEmpty() -> sb.append("<c r=\"$ref\"$st/>")
-                        num != null -> sb.append("<c r=\"$ref\"$st><v>$num</v></c>")
-                        else -> sb.append("<c r=\"$ref\"$st t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(c.text)}</t></is></c>")
-                    }
+            // later pages: skip the rows at the top that repeat page 1 (title, table header)
+            var skip = 0
+            val fs = firstSigs
+            if (fs == null) firstSigs = pRows.map { sig(it) }.filter { it.isNotEmpty() }.toSet()
+            else while (skip < pRows.size && (pRows[skip].isEmpty() || sig(pRows[skip]) in fs)) skip++
+            if (skip >= pRows.size) skip = 0   // the whole page repeats page 1: keep it
+            if (rows.isNotEmpty() && skip == 0) rows += HashMap()   // a table that continues stays joined
+            val off = rows.size - skip
+            for (r in skip until pRows.size) rows += pRows[r]
+            for (mg in pMerges) if (mg[0] >= skip)
+                merges += "${colName(mg[1])}${mg[0] + off + 1}:${colName(mg[3])}${mg[2] + off + 1}"
+        }
+        val sb = StringBuilder()
+        for ((ri, m) in rows.withIndex()) {
+            if (m.isEmpty()) { sb.append("<row r=\"${ri + 1}\"/>"); continue }
+            sb.append("<row r=\"${ri + 1}\">")
+            for (ci in m.keys.sorted()) {
+                val c = m[ci]!!
+                val ref = colName(ci) + (ri + 1)
+                val s = style(c)
+                val st = if (s != 0) " s=\"$s\"" else ""
+                val num = number(c.text)
+                when {
+                    c.text.isEmpty() -> sb.append("<c r=\"$ref\"$st/>")
+                    num != null -> sb.append("<c r=\"$ref\"$st><v>$num</v></c>")
+                    else -> sb.append("<c r=\"$ref\"$st t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(c.text)}</t></is></c>")
                 }
-                sb.append("</row>")
             }
-            // column widths: table columns, else from the text
-            val maxCol = rows.flatMap { it.keys }.maxOrNull() ?: 0
-            val cols = StringBuilder("<cols>")
-            for (ci in 0..maxCol) {
-                val chars = widths[ci]?.let { it / 5.2f + 1 } ?: (rows.mapNotNull { it[ci]?.text?.lines()?.maxOfOrNull { l -> l.length } }.maxOrNull()?.toFloat()?.plus(2) ?: 10f)
-                cols.append("<col min=\"${ci + 1}\" max=\"${ci + 1}\" width=\"${chars.coerceIn(6f, 70f)}\" customWidth=\"1\"/>")
-            }
-            cols.append("</cols>")
-            val mergeXml = if (merges.isEmpty()) "" else "<mergeCells count=\"${merges.size}\">" + merges.joinToString("") { "<mergeCell ref=\"$it\"/>" } + "</mergeCells>"
-            files["xl/worksheets/sheet$n.xml"] = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-                "<sheetViews><sheetView workbookViewId=\"0\"${if (rtl) " rightToLeft=\"1\"" else ""}/></sheetViews>$cols<sheetData>$sb</sheetData>$mergeXml</worksheet>").toByteArray()
-            sheets.append("<sheet name=\"${esc(sheetName(pi))}\" sheetId=\"$n\" r:id=\"rId$n\"/>")
-            wbRels.append("<Relationship Id=\"rId$n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$n.xml\"/>")
-            types.append("<Override PartName=\"/xl/worksheets/sheet$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
+            sb.append("</row>")
         }
-        if (n == 0) {
-            n = 1
-            files["xl/worksheets/sheet1.xml"] = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>".toByteArray()
-            sheets.append("<sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/>")
-            wbRels.append("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>")
-            types.append("<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
+        // column widths: table columns, else from the text
+        val maxCol = rows.flatMap { it.keys }.maxOrNull() ?: 0
+        val cols = StringBuilder("<cols>")
+        for (ci in 0..maxCol) {
+            val chars = widths[ci]?.let { it / 5.2f + 1 } ?: (rows.mapNotNull { it[ci]?.text?.lines()?.maxOfOrNull { l -> l.length } }.maxOrNull()?.toFloat()?.plus(2) ?: 10f)
+            cols.append("<col min=\"${ci + 1}\" max=\"${ci + 1}\" width=\"${chars.coerceIn(6f, 70f)}\" customWidth=\"1\"/>")
         }
+        cols.append("</cols>")
+        val mergeXml = if (merges.isEmpty()) "" else "<mergeCells count=\"${merges.size}\">" + merges.joinToString("") { "<mergeCell ref=\"$it\"/>" } + "</mergeCells>"
+        val data = if (rows.isEmpty()) "<sheetData/>" else "$cols<sheetData>$sb</sheetData>$mergeXml"
+        files["xl/worksheets/sheet1.xml"] = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+            "<sheetViews><sheetView workbookViewId=\"0\"${if (rtl) " rightToLeft=\"1\"" else ""}/></sheetViews>$data</worksheet>").toByteArray()
+        sheets.append("<sheet name=\"${esc(sheetName(0))}\" sheetId=\"1\" r:id=\"rId1\"/>")
+        wbRels.append("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>")
+        types.append("<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
+        val n = 1
         // styles: fonts 0 normal / 1 bold; borders 0 none / 1 thin; fills 0,1 required + colours
         val fillXml = StringBuilder("<fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>")
         for ((col, _) in fills) fillXml.append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF${hex(col)}\"/><bgColor indexed=\"64\"/></patternFill></fill>")
         val xfXml = StringBuilder()
         for ((k, _) in xfs) {
-            val (bold, border, f, fmt) = k.split("|")
+            val (bold, border, f, fmt, wrap) = k.split("|")
             val fid = f.toInt().coerceAtLeast(0)
             xfXml.append("<xf numFmtId=\"$fmt\"${if (fmt != "0") " applyNumberFormat=\"1\"" else ""} fontId=\"${if (bold == "true") 1 else 0}\" fillId=\"$fid\" borderId=\"${if (border == "true") 1 else 0}\" xfId=\"0\"" +
                 (if (bold == "true") " applyFont=\"1\"" else "") + (if (fid > 0) " applyFill=\"1\"" else "") + (if (border == "true") " applyBorder=\"1\"" else "") +
-                (if (border == "true" || fid > 0) " applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>" else "/>"))
+                (if (border == "true" || fid > 0 || wrap == "true") " applyAlignment=\"1\"><alignment vertical=\"center\"${if (wrap == "true") " wrapText=\"1\"" else ""}/></xf>" else "/>"))
         }
         val styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
             "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Arial\"/></font><font><b/><sz val=\"11\"/><name val=\"Arial\"/></font></fonts>" +

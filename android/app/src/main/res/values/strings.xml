@@ -303,6 +303,11 @@
     <string name="book_auto_state_off">Auto: off</string>
     <string name="book_auto_on">Turn the page and hold still: the photo is taken by itself</string>
     <string name="book_auto_unavailable">Auto capture is not supported on this camera</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="go_to_page_hint">Page number (1–%d)</string>
+    <string name="continuous_scroll">Continuous scrolling</string>
+    <string name="double_tap_zoom">Double-tap a page to zoom it</string>
+    <string name="go">Go</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">View</string>
     <string name="tool_text">Text</string>

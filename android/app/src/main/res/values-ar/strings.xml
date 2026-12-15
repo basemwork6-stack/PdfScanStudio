@@ -302,6 +302,11 @@
     <string name="book_auto_state_off">تلقائي: متوقف</string>
     <string name="book_auto_on">اقلب الصفحة وثبّت الجوال: تُلتقط الصورة وحدها</string>
     <string name="book_auto_unavailable">الالتقاط التلقائي غير مدعوم في هذه الكاميرا</string>
+    <string name="go_to_page">الذهاب إلى صفحة</string>
+    <string name="go_to_page_hint">رقم الصفحة (1–%d)</string>
+    <string name="continuous_scroll">تمرير متواصل</string>
+    <string name="double_tap_zoom">اضغط مرتين على الصفحة لتكبيرها</string>
+    <string name="go">اذهب</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

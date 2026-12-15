@@ -139,8 +139,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         }
         updatePin()
         pv.interceptDown = { val had = inlineEt != null; commitInline(); had }
-        findViewById<View>(R.id.prevPage).setOnClickListener { go(cur - 1) }
-        findViewById<View>(R.id.nextPage).setOnClickListener { go(cur + 1) }
+        findViewById<View>(R.id.prevPage).setOnClickListener { go(shownPage() - 1) }
+        findViewById<View>(R.id.nextPage).setOnClickListener { go(shownPage() + 1) }
+        pageLabel.textDirection = View.TEXT_DIRECTION_LTR
+        pageLabel.setOnClickListener { goToPageDialog() }
+        setupScrollList()
         pv.brushColor = Color.WHITE
         buildTools()
         thumbs.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
@@ -150,6 +153,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (inlineEt != null) { commitInline(); return }
+                if (zoomedSingle) { zoomedSingle = false; updateScrollMode(); return }
                 if (pv.tool == PageView.Tool.CROP) { setTool(PageView.Tool.PAN); return }
                 if (!dirty) { finish(); return }
                 MaterialAlertDialogBuilder(this@EditorActivity)
@@ -232,7 +236,9 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         if (isNew) dirty = true
         thumbs.adapter?.notifyDataSetChanged()
         if (pages.isEmpty()) throw RuntimeException(getString(R.string.empty_pdf))
+        scrollCache.evictAll()
         showPage(0)
+        updateScrollMode()
         if (isNew) toast(R.string.office_opened)
         val action = intent.getStringExtra(EXTRA_ACTION)
         intent.removeExtra(EXTRA_ACTION)
@@ -279,8 +285,219 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     private fun go(i: Int) {
-        if (i < 0 || i >= pages.size || i == cur) return
+        if (i < 0 || i >= pages.size) return
+        if (scrollMode) {
+            scrollPos = i
+            (scrollList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(i, 0)
+            pageLabel.text = getString(R.string.page_of, i + 1, pages.size)
+        }
+        if (i == cur) return
         showPage(i)
+    }
+
+    private fun shownPage() = if (scrollMode) scrollPos else cur
+
+    private fun goToPageDialog() {
+        if (pages.isEmpty()) return
+        val et = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = getString(R.string.go_to_page_hint, pages.size)
+            setText((shownPage() + 1).toString())
+            selectAll()
+        }
+        val box = FrameLayout(this).apply {
+            val m = Dialogs.dp(this@EditorActivity, 22f)
+            setPadding(m, Dialogs.dp(this@EditorActivity, 8f), m, 0)
+            addView(et)
+        }
+        val d = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.go_to_page)
+            .setView(box)
+            .setPositiveButton(R.string.go) { _, _ ->
+                et.text.toString().trim().toIntOrNull()?.let { go((it - 1).coerceIn(0, pages.size - 1)) }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        et.setOnEditorActionListener { _, _, _ -> d.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick(); true }
+        d.show()
+        et.requestFocus()
+    }
+
+    // ---------------------------------------------------------------- continuous scrolling
+    // With the View tool, pages are shown one under the other and scroll up and down.
+    // A double tap opens that page alone (zoom); Back returns to the list.
+    private lateinit var scrollList: RecyclerView
+    private var scrollMode = false
+    private var scrollPos = 0
+    private var zoomedSingle = false
+    private var listSig = ""
+    private val scrollCache = object : LruCache<String, Bitmap>(40 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+    private val continuous get() = Prefs.sp.getBoolean("continuous_scroll", true)
+
+    private fun setupScrollList() {
+        val lm = LinearLayoutManager(this)
+        scrollList = RecyclerView(this).apply {
+            layoutManager = lm
+            adapter = ScrollAdapter()
+            visibility = View.GONE
+            setBackgroundColor(ContextCompat.getColor(this@EditorActivity, R.color.canvas_bg))
+            clipToPadding = false
+            setPadding(0, Dialogs.dp(context, 6f), 0, Dialogs.dp(context, 52f))
+            setItemViewCacheSize(4)
+        }
+        fun centerPos(): Int {
+            val v = scrollList.findChildViewUnder(scrollList.width / 2f, scrollList.height / 2f) ?: return RecyclerView.NO_POSITION
+            return scrollList.getChildAdapterPosition(v)
+        }
+        scrollList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (dy == 0 && dx == 0) return
+                val p = centerPos()
+                if (p != RecyclerView.NO_POSITION && p != scrollPos) {
+                    scrollPos = p
+                    pageLabel.text = getString(R.string.page_of, p + 1, pages.size)
+                }
+            }
+            override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
+                // keep the editor's current page in step (menu actions work on it)
+                if (state == RecyclerView.SCROLL_STATE_IDLE && scrollMode && scrollPos != cur && scrollPos in pages.indices) showPage(scrollPos)
+            }
+        })
+        val gd = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                val v = scrollList.findChildViewUnder(e.x, e.y) ?: return false
+                val p = scrollList.getChildAdapterPosition(v)
+                if (p == RecyclerView.NO_POSITION) return false
+                scrollPos = p
+                zoomedSingle = true
+                updateScrollMode()
+                return true
+            }
+        })
+        scrollList.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: android.view.MotionEvent): Boolean { gd.onTouchEvent(e); return false }
+        })
+        canvasArea.addView(scrollList, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    private fun updateScrollMode() {
+        val want = pv.tool == PageView.Tool.PAN && continuous && !zoomedSingle && pages.isNotEmpty() && cur >= 0
+        if (want == scrollMode) return
+        scrollMode = want
+        if (want) {
+            commitInline()
+            saveOverlay()
+            scrollPos = cur
+            listSig = pages.joinToString(",") { "${it.origIndex}/${it.rotation}/${it.crop}" }
+            scrollList.adapter?.notifyDataSetChanged()
+            if (!Prefs.sp.getBoolean("hint_double_tap", false)) {
+                Prefs.sp.edit().putBoolean("hint_double_tap", true).apply()
+                toast(R.string.double_tap_zoom)
+            }
+            (scrollList.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(cur, 0)
+            scrollList.visibility = View.VISIBLE
+            pv.visibility = View.INVISIBLE
+            loading.visibility = View.GONE
+            updateLabel()
+            // page sizes for the list (cheap: no rendering)
+            val s = src
+            if (s != null && pages.any { it.widthPt <= 0f }) lifecycleScope.launch {
+                withContext(Dispatchers.IO) {
+                    for (ps in pages.toList()) if (ps.widthPt <= 0f) try { s.size(ps.origIndex).let { ps.widthPt = it.first; ps.heightPt = it.second } } catch (_: Throwable) {}
+                }
+                if (scrollMode) scrollList.adapter?.notifyDataSetChanged()
+            }
+        } else {
+            scrollList.visibility = View.GONE
+            pv.visibility = View.VISIBLE
+            val p = scrollPos.coerceIn(0, pages.size - 1)
+            if (pages.isNotEmpty() && p != cur) showPage(p) else updateLabel()
+        }
+    }
+
+    private fun scrollKey(ps: PageState) = "${ps.origIndex}:${ps.rotation}:${ps.overlayFile?.lastModified()}:${ps.crop}"
+
+    /** The page as the list shows it: overlay (brush / AI edits), crop and rotation applied. */
+    private fun scrollBitmap(ps: PageState, side: Int): Bitmap? {
+        val s = src ?: return null
+        val b = try { s.render(ps.origIndex, side) } catch (_: Throwable) { return null }
+        if (ps.widthPt <= 0f) { ps.widthPt = b.width.toFloat(); ps.heightPt = b.height.toFloat() }
+        var out = b
+        pendingWrites.toList().forEach { kotlinx.coroutines.runBlocking { it.join() } }
+        ps.overlayFile?.takeIf { it.exists() }?.let { f ->
+            BitmapFactory.decodeFile(f.path)?.let { ov ->
+                val c = android.graphics.Canvas(out)
+                c.drawBitmap(ov, null, android.graphics.Rect(0, 0, out.width, out.height), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                ov.recycle()
+            }
+        }
+        ps.crop?.let { r ->
+            val x = (r.left * out.width).toInt().coerceIn(0, out.width - 1); val y = (r.top * out.height).toInt().coerceIn(0, out.height - 1)
+            val w = ((r.right - r.left) * out.width).toInt().coerceIn(1, out.width - x); val h = ((r.bottom - r.top) * out.height).toInt().coerceIn(1, out.height - y)
+            val c = Bitmap.createBitmap(out, x, y, w, h); if (c !== out) { out.recycle(); out = c }
+        }
+        if (ps.rotation % 360 != 0) {
+            val m = android.graphics.Matrix().apply { postRotate(ps.rotation.toFloat()) }
+            val r = Bitmap.createBitmap(out, 0, 0, out.width, out.height, m, true); if (r !== out) { out.recycle(); out = r }
+        }
+        return out
+    }
+
+    /** Height / width of the page as shown in the list. */
+    private fun scrollAspect(ps: PageState): Float {
+        var w = if (ps.widthPt > 0f) ps.widthPt else 595f
+        var h = if (ps.heightPt > 0f) ps.heightPt else 842f
+        ps.crop?.let { w *= (it.right - it.left); h *= (it.bottom - it.top) }
+        if (ps.rotation % 180 != 0) { val t = w; w = h; h = t }
+        return (h / w).coerceIn(0.1f, 10f)
+    }
+
+    inner class ScrollAdapter : RecyclerView.Adapter<ScrollAdapter.VH>() {
+        inner class VH(val img: ImageView) : RecyclerView.ViewHolder(img)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val ctx = parent.context
+            val img = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.FIT_XY
+                setBackgroundColor(Color.WHITE)
+                elevation = Dialogs.dp(ctx, 2f).toFloat()
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 100).apply {
+                    val m = Dialogs.dp(ctx, 8f); setMargins(m, m / 2, m, m / 2)
+                }
+            }
+            return VH(img)
+        }
+
+        override fun getItemCount() = pages.size
+
+        override fun onBindViewHolder(h: VH, position: Int) {
+            val ps = pages[position]
+            val m = Dialogs.dp(this@EditorActivity, 8f)
+            val listW = (if (scrollList.width > 0) scrollList.width else resources.displayMetrics.widthPixels) - 2 * m
+            val lp = h.img.layoutParams
+            lp.height = (listW * scrollAspect(ps)).toInt()
+            h.img.layoutParams = lp
+            h.img.contentDescription = getString(R.string.page_of, position + 1, pages.size)
+            val key = scrollKey(ps)
+            h.img.tag = key
+            val cached = scrollCache.get(key)
+            if (cached != null && !cached.isRecycled) { h.img.setImageBitmap(cached); return }
+            h.img.setImageBitmap(thumbCache.get(ps.origIndex)?.takeIf { ps.rotation == 0 && ps.crop == null && !it.isRecycled })
+            val side = (kotlin.math.max(listW, 400) * kotlin.math.max(1f, scrollAspect(ps))).toInt().coerceIn(600, 2200)
+            lifecycleScope.launch {
+                val b = withContext(Dispatchers.IO) { if (h.img.tag == key) scrollBitmap(ps, side) else null } ?: return@launch
+                scrollCache.put(key, b)
+                if (h.img.tag == key) h.img.setImageBitmap(b)
+                // the real size can differ from the guess: fix the height once
+                val want = (listW * b.height / b.width.toFloat()).toInt()
+                if (h.img.tag == key && kotlin.math.abs(want - h.img.layoutParams.height) > 2) {
+                    h.img.layoutParams = h.img.layoutParams.apply { height = want }
+                }
+            }
+        }
     }
 
     private fun saveOverlay() {
@@ -305,7 +522,11 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         undo.clear()
         val ps = pages[i]
         updateLabel()
-        loading.visibility = View.VISIBLE
+        if (scrollMode) {
+            val sig = pages.joinToString(",") { "${it.origIndex}/${it.rotation}/${it.crop}" }
+            if (sig != listSig) { listSig = sig; scrollList.adapter?.notifyDataSetChanged() }
+        }
+        if (!scrollMode) loading.visibility = View.VISIBLE
         val s = src ?: return
         lifecycleScope.launch {
             val (bmp, ov) = withContext(Dispatchers.IO) {
@@ -330,7 +551,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     private fun updateLabel() {
-        pageLabel.text = getString(R.string.page_of, cur + 1, pages.size)
+        pageLabel.text = getString(R.string.page_of, shownPage() + 1, pages.size)
     }
 
     private fun pxPerPt(): Float {
@@ -404,6 +625,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         currentTool.text = getString(R.string.tools_header, if (lbl != null) getString(lbl) else "")
         if (!toolsPinned && t != PageView.Tool.PICK) toolsScroll.visibility = View.GONE
         buildOptions(t)
+        if (t == PageView.Tool.PAN) zoomedSingle = false
+        updateScrollMode()
     }
 
     private fun defaultTextColor(): Int {
@@ -1024,12 +1247,21 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.editor, menu)
+        menu.findItem(R.id.m_continuous)?.isChecked = continuous
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (pages.isEmpty() && item.itemId != android.R.id.home) return true
         when (item.itemId) {
+            R.id.m_goto -> goToPageDialog()
+            R.id.m_continuous -> {
+                val v = !continuous
+                Prefs.sp.edit().putBoolean("continuous_scroll", v).apply()
+                item.isChecked = v
+                if (v) { zoomedSingle = false; if (pv.tool != PageView.Tool.PAN) setTool(PageView.Tool.PAN) }
+                updateScrollMode()
+            }
             R.id.m_save -> save(false)
             R.id.m_save_as -> save(true)
             R.id.m_share -> exportAsync { f ->
