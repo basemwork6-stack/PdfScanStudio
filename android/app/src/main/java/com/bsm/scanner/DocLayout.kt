@@ -919,7 +919,13 @@ object DocLayout {
     fun number(t: String): String? {
         val s = t.trim().map { c ->
             when (c) { in '٠'..'٩' -> '0' + (c - '٠'); in '۰'..'۹' -> '0' + (c - '۰'); '٫' -> '.'; '٬' -> ','; else -> c }
-        }.joinToString("").replace(",", "").replace(" ", "")
+        }.joinToString("").replace(" ", "").let { m ->
+            // 310,504.45 also read as 310.504,45 or 310,504,45 (OCR mixes up the marks):
+            // groups of three, then two digits at the end = thousands and decimals
+            val g = Regex("(-?\\d{1,3})((?:[.,]\\d{3})+)[.,](\\d{1,2})").matchEntire(m)
+            if (g != null) g.groupValues[1] + g.groupValues[2].replace(".", "").replace(",", "") + "." + g.groupValues[3]
+            else m.replace(",", "")
+        }
         if (s.length in 1..15 && s.matches(Regex("-?\\d+(\\.\\d+)?")) && !(s.length > 1 && s.startsWith("0") && !s.startsWith("0."))) return s
         return null
     }
