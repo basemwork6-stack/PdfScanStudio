@@ -42,11 +42,12 @@ import kotlin.math.min
 object Office {
     const val MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     const val MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    const val MIME_PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
     val OPEN_MIMES = arrayOf(
-        "application/pdf", MIME_DOCX, MIME_XLSX, "application/msword", "application/vnd.ms-excel", "image/*"
+        "application/pdf", MIME_DOCX, MIME_XLSX, MIME_PPTX, "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint", "image/*"
     )
 
-    enum class Kind { PDF, DOCX, XLSX, OLD_OFFICE, IMAGE, OTHER }
+    enum class Kind { PDF, DOCX, XLSX, PPTX, OLD_OFFICE, IMAGE, OTHER }
 
     fun kindOf(ctx: Context, uri: Uri): Kind {
         val m = try { FileUtil.mime(ctx, uri) } catch (_: Exception) { "" }
@@ -54,7 +55,8 @@ object Office {
         return when {
             m == MIME_DOCX || n.endsWith(".docx") -> Kind.DOCX
             m == MIME_XLSX || n.endsWith(".xlsx") -> Kind.XLSX
-            m == "application/msword" || m == "application/vnd.ms-excel" || n.endsWith(".doc") || n.endsWith(".xls") -> Kind.OLD_OFFICE
+            m == MIME_PPTX || n.endsWith(".pptx") -> Kind.PPTX
+            m == "application/msword" || m == "application/vnd.ms-excel" || m == "application/vnd.ms-powerpoint" || n.endsWith(".doc") || n.endsWith(".xls") || n.endsWith(".ppt") -> Kind.OLD_OFFICE
             m == "application/pdf" || n.endsWith(".pdf") -> Kind.PDF
             m.startsWith("image/") -> Kind.IMAGE
             else -> Kind.OTHER
@@ -71,6 +73,7 @@ object Office {
             when (kind) {
                 Kind.DOCX -> docxToPdf(src, out)
                 Kind.XLSX -> xlsxToPdf(src, out)
+                Kind.PPTX -> PptxView.toPdf(src, out)
                 else -> throw IllegalArgumentException(ctx.getString(R.string.unsupported_file))
             }
         } finally { src.delete() }
@@ -556,43 +559,6 @@ object Office {
         }
     }
 
-    /** Text of each page as lines of words (empty list for pages without a text layer). */
-    private fun pdfLines(pdf: File, progress: (Int, Int) -> Unit): List<List<List<WordCollector.Word>>> =
-        PDDocument.load(pdf).use { doc ->
-            val n = doc.numberOfPages
-            List(n) { i -> progress(i, n); try { WordCollector.pageLines(doc, i) } catch (_: Exception) { emptyList() } }
-        }
-
-    /** Returns false when the PDF has no text at all (a scanned document). */
-    fun pdfToDocx(pdf: File, out: File, progress: (Int, Int) -> Unit = { _, _ -> }): Boolean {
-        val pages = pdfLines(pdf, progress)
-        if (pages.all { it.isEmpty() }) return false
-        val body = StringBuilder()
-        pages.forEachIndexed { pi, lines ->
-            if (pi > 0) body.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
-            var lastBottom = -1f
-            for (ws in lines) {
-                val text = ws.joinToString(" ") { it.text }.trim()
-                if (text.isEmpty()) continue
-                val top = ws.minOf { it.box.top }
-                val h = ws.maxOf { it.box.height() }
-                // blank line where the PDF had a gap
-                if (lastBottom >= 0 && top - lastBottom > h * 1.2f) body.append("<w:p/>")
-                lastBottom = ws.maxOf { it.box.bottom }
-                val sz = (h * 1.6f).toInt().coerceIn(16, 72)  // half-points
-                val rtl = isRtl(text)
-                body.append("<w:p><w:pPr>")
-                if (rtl) body.append("<w:bidi/><w:jc w:val=\"right\"/>")
-                body.append("<w:spacing w:after=\"40\"/></w:pPr><w:r><w:rPr>")
-                if (rtl) body.append("<w:rtl/>")
-                body.append("<w:sz w:val=\"$sz\"/><w:szCs w:val=\"$sz\"/></w:rPr><w:t xml:space=\"preserve\">")
-                body.append(esc(text)).append("</w:t></w:r></w:p>")
-            }
-        }
-        writeDocx(body.toString(), out)
-        return true
-    }
-
     private fun writeDocx(body: String, out: File) {
         val document = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>$body<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>"""
@@ -620,87 +586,6 @@ object Office {
         para(title, true, 32)
         for (p in paras) if (p.isNotBlank()) para(p.trim(), false, 24)
         writeDocx(body.toString(), out)
-    }
-
-    private fun colName(i: Int): String {
-        var n = i + 1; val sb = StringBuilder()
-        while (n > 0) { val r = (n - 1) % 26; sb.insert(0, ('A' + r)); n = (n - 1) / 26 }
-        return sb.toString()
-    }
-
-    /** Splits a text line into cells where the words are far apart. */
-    private fun cells(ws: List<WordCollector.Word>, rtl: Boolean): List<Pair<Float, String>> {
-        val sorted = ws.sortedBy { it.box.left }
-        val groups = ArrayList<ArrayList<WordCollector.Word>>()
-        for (w in sorted) {
-            val g = groups.lastOrNull()
-            val gap = if (g == null) Float.MAX_VALUE else w.box.left - g.last().box.right
-            if (g != null && gap < max(w.box.height(), 4f) * 1.0f) g += w else groups += arrayListOf(w)
-        }
-        val res = groups.map { g ->
-            val ordered = if (rtl) g.reversed() else g
-            Pair(g.first().box.left, ordered.joinToString(" ") { it.text })
-        }
-        return if (rtl) res.reversed() else res
-    }
-
-    /** Each PDF page becomes a sheet; columns follow the horizontal gaps between words. */
-    fun pdfToXlsx(pdf: File, out: File, progress: (Int, Int) -> Unit = { _, _ -> }): Boolean {
-        val pages = pdfLines(pdf, progress)
-        if (pages.all { it.isEmpty() }) return false
-        val files = linkedMapOf<String, String>()
-        val sheetsXml = StringBuilder(); val relsXml = StringBuilder(); val types = StringBuilder()
-        var sheetNo = 0
-        pages.forEachIndexed { pi, lines ->
-            if (lines.isEmpty() && pages.size > 1) return@forEachIndexed
-            sheetNo++
-            val allText = lines.flatten().joinToString(" ") { it.text }
-            val rtl = isRtl(allText)
-            // column anchors: cluster the x positions of cell starts
-            val rows = lines.map { cells(it, isRtl(it.joinToString(" ") { w -> w.text })) }
-            val anchors = ArrayList<Float>()
-            for (r in rows) for ((x, _) in r) if (anchors.none { kotlin.math.abs(it - x) < 12f }) anchors += x
-            anchors.sort()
-            val sb = StringBuilder()
-            rows.forEachIndexed { ri, r ->
-                sb.append("<row r=\"${ri + 1}\">")
-                val used = HashSet<Int>()
-                for ((x, t) in r) {
-                    var ci = anchors.indexOfFirst { kotlin.math.abs(it - x) < 12f }.coerceAtLeast(0)
-                    if (rtl) ci = anchors.size - 1 - ci
-                    while (ci in used) ci++
-                    used += ci
-                    val ref = colName(ci) + (ri + 1)
-                    val num = t.replace(",", "").trim()
-                    if (num.matches(Regex("-?\\d+(\\.\\d+)?")) && num.length < 15)
-                        sb.append("<c r=\"$ref\"><v>$num</v></c>")
-                    else sb.append("<c r=\"$ref\" t=\"inlineStr\"><is><t xml:space=\"preserve\">${esc(t)}</t></is></c>")
-                }
-                sb.append("</row>")
-            }
-            files["xl/worksheets/sheet$sheetNo.xml"] = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"${if (rtl) " rightToLeft=\"1\"" else ""}/></sheetViews><sheetData>$sb</sheetData></worksheet>"""
-            sheetsXml.append("<sheet name=\"${esc("Page ${pi + 1}")}\" sheetId=\"$sheetNo\" r:id=\"rId$sheetNo\"/>")
-            relsXml.append("<Relationship Id=\"rId$sheetNo\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$sheetNo.xml\"/>")
-            types.append("<Override PartName=\"/xl/worksheets/sheet$sheetNo.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
-        }
-        val stylesId = sheetNo + 1
-        relsXml.append("<Relationship Id=\"rId$stylesId\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>")
-        val all = linkedMapOf(
-            "[Content_Types].xml" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>$types</Types>""",
-            "_rels/.rels" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""",
-            "xl/workbook.xml" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>$sheetsXml</sheets></workbook>""",
-            "xl/_rels/workbook.xml.rels" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">$relsXml</Relationships>""",
-            "xl/styles.xml" to """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>""",
-        )
-        all.putAll(files)
-        zipOut(out, all)
-        return true
     }
 
     /** Plain text of the whole PDF (for the summary). */

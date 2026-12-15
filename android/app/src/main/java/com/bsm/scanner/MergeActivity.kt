@@ -83,7 +83,7 @@ class MergeActivity : BaseActivity() {
         for (u in uris) {
             when (Office.kindOf(this, u)) {
                 Office.Kind.PDF -> items += PdfOps.MergeItem.Pdf(u)
-                Office.Kind.DOCX, Office.Kind.XLSX -> office += u
+                Office.Kind.DOCX, Office.Kind.XLSX, Office.Kind.PPTX -> office += u
                 Office.Kind.OLD_OFFICE -> Toast.makeText(this, R.string.old_office_unsupported, Toast.LENGTH_LONG).show()
                 else -> items += PdfOps.MergeItem.Image(u)
             }

@@ -40,16 +40,43 @@ object DocTools {
 
     fun baseName(name: String) = name.substringBeforeLast('.').ifBlank { "document" }
 
-    /** Converts [pdf] to Word ("docx") or Excel ("xlsx") and saves it to the save folder. */
+    /**
+     * Converts [pdf] to Word ("docx"), Excel ("xlsx") or PowerPoint ("pptx") and saves it to the save folder.
+     * Word asks whether the result should look exactly like the PDF or be flowing, editable text.
+     */
     fun convertPdf(act: BaseActivity, pdf: File, name: String, kind: String) {
-        val dlg = progress(act, if (kind == "docx") R.string.converting_word else R.string.converting_excel)
-        val mime = if (kind == "docx") Office.MIME_DOCX else Office.MIME_XLSX
+        if (kind == "docx") {
+            val items = arrayOf(act.getString(R.string.conv_exact) + "\n" + act.getString(R.string.conv_exact_hint),
+                act.getString(R.string.conv_flow) + "\n" + act.getString(R.string.conv_flow_hint))
+            MaterialAlertDialogBuilder(act).setTitle(R.string.conv_mode_title)
+                .setItems(items) { _, which -> withOcr(act, pdf) { convertNow(act, pdf, name, kind, which == 0) } }
+                .setNegativeButton(R.string.cancel, null).show()
+        } else withOcr(act, pdf) { convertNow(act, pdf, name, kind, true) }
+    }
+
+    /** For scans: offers the OCR language files first, so the text can be read. */
+    private fun withOcr(act: BaseActivity, pdf: File, then: () -> Unit) {
+        if (Ocr.ready(act)) { then(); return }
+        act.lifecycleScope.launch {
+            val scan = withContext(Dispatchers.IO) { PdfConvert.needsOcr(pdf) }
+            if (scan) Ocr.ensure(act, then) else then()
+        }
+    }
+
+    private fun convertNow(act: BaseActivity, pdf: File, name: String, kind: String, exact: Boolean) {
+        val dlg = progress(act, when (kind) { "docx" -> R.string.converting_word; "xlsx" -> R.string.converting_excel; else -> R.string.converting_ppt })
+        val k = when (kind) { "docx" -> PdfConvert.Kind.DOCX; "xlsx" -> PdfConvert.Kind.XLSX; else -> PdfConvert.Kind.PPTX }
+        val mime = when (kind) { "docx" -> Office.MIME_DOCX; "xlsx" -> Office.MIME_XLSX; else -> Office.MIME_PPTX }
         val fileName = baseName(name) + "." + kind
+        val msg = dlg.findViewById<TextView>(android.R.id.message)
+        val base = msg?.text?.toString() ?: ""
         act.lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
                     val out = File(act.cacheDir, "conv_${System.nanoTime()}.$kind")
-                    val ok = if (kind == "docx") Office.pdfToDocx(pdf, out) else Office.pdfToXlsx(pdf, out)
+                    val ok = PdfConvert.run(act, pdf, out, k, exact) { i, n ->
+                        if (n > 1) act.runOnUiThread { msg?.text = "$base  ${minOf(i + 1, n)}/$n" }
+                    }
                     if (!ok) null else FileUtil.saveToPublic(act, out, fileName, mime).also { out.delete() }
                 }
                 dlg.dismiss()

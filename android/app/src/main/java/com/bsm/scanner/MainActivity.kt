@@ -468,6 +468,11 @@ class MainActivity : BaseActivity() {
                 T(R.drawable.ic_document_scanner, R.string.cam_doc, R.color.t_red) { CameraActivity.open(this, CameraActivity.DOC) },
                 T(R.drawable.ic_burst_mode, R.string.cam_batch, R.color.t_orange) { CameraActivity.open(this, CameraActivity.BATCH) },
                 T(R.drawable.ic_badge, R.string.cam_id, R.color.t_blue) { CameraActivity.open(this, CameraActivity.ID) },
+                T(R.drawable.ic_person, R.string.cam_photo, R.color.t_red) { CameraActivity.open(this, CameraActivity.PHOTO) },
+                T(R.drawable.ic_slideshow, R.string.cam_board, R.color.t_teal) { CameraActivity.open(this, CameraActivity.BOARD) },
+                T(R.drawable.ic_description, R.string.cam_word, R.color.t_blue) { CameraActivity.open(this, CameraActivity.WORD) },
+                T(R.drawable.ic_table_view, R.string.cam_excel, R.color.t_green) { CameraActivity.open(this, CameraActivity.EXCEL) },
+                T(R.drawable.ic_collections, R.string.cam_notes, R.color.t_orange) { CameraActivity.open(this, CameraActivity.NOTES) },
                 T(R.drawable.ic_menu_book, R.string.cam_book, R.color.t_green) { CameraActivity.open(this, CameraActivity.BOOK) },
                 T(R.drawable.ic_schedule, R.string.cam_time, R.color.t_purple) { CameraActivity.open(this, CameraActivity.TIME) },
                 T(R.drawable.ic_text_snippet, R.string.cam_ocr, R.color.t_teal) { CameraActivity.open(this, CameraActivity.OCR) },
@@ -486,7 +491,7 @@ class MainActivity : BaseActivity() {
                 T(R.drawable.ic_image, R.string.t_to_images, R.color.t_purple) { pickPdf { f, n -> toImages(f, n) } },
                 T(R.drawable.ic_view_day, R.string.t_long_image, R.color.t_teal) { pickPdf { f, n -> longImage(f, n) } },
                 T(R.drawable.ic_picture_as_pdf, R.string.t_office_to_pdf, R.color.t_red) {
-                    pick(arrayOf(Office.MIME_DOCX, Office.MIME_XLSX, "application/msword", "application/vnd.ms-excel")) { openEditor(it) }
+                    pick(arrayOf(Office.MIME_DOCX, Office.MIME_XLSX, Office.MIME_PPTX, "application/msword", "application/vnd.ms-excel")) { openEditor(it) }
                 },
                 T(R.drawable.ic_collections, R.string.t_images_to_pdf, R.color.t_blue) { startActivity(Intent(this, MergeActivity::class.java)) },
             ),
@@ -660,8 +665,7 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    private fun toPpt(f: File, n: String) =
-        runTool(R.string.working, DocTools.baseName(n) + ".pptx", MIME_PPTX, "pptx", { out, p -> PdfTools.toPptx(f, out, p) })
+    private fun toPpt(f: File, n: String) = DocTools.convertPdf(this, f, n, "pptx")
 
     private fun longImage(f: File, n: String) =
         runTool(R.string.working, DocTools.baseName(n) + "_long.jpg", "image/jpeg", "jpg", { out, p -> PdfTools.longImage(this, f, out, p) })

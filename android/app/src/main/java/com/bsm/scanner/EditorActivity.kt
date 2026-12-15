@@ -179,7 +179,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         srcUri = uri
         docName = FileUtil.displayName(this, uri)
         val kind = Office.kindOf(this, uri)
-        val office = kind == Office.Kind.DOCX || kind == Office.Kind.XLSX || kind == Office.Kind.OLD_OFFICE
+        val office = kind == Office.Kind.DOCX || kind == Office.Kind.XLSX || kind == Office.Kind.PPTX || kind == Office.Kind.OLD_OFFICE
         val image = kind == Office.Kind.IMAGE
         if (office || image) {
             // Word / Excel / a picture: shown as a new PDF that the user can save
@@ -1044,6 +1044,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             R.id.m_add_pages -> addPagesMenu()
             R.id.m_to_word -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "docx") }
             R.id.m_to_excel -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "xlsx") }
+            R.id.m_to_ppt -> exportAsync { f -> DocTools.convertPdf(this, f, docName, "pptx") }
             R.id.m_summary -> exportAsync { f -> DocTools.summary(this, f, docName) }
             R.id.m_move_prev -> movePage(-1)
             R.id.m_move_next -> movePage(1)
@@ -1153,7 +1154,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 try {
                     when (Office.kindOf(this@EditorActivity, u)) {
                         Office.Kind.PDF -> items += PdfOps.MergeItem.Pdf(u)
-                        Office.Kind.DOCX, Office.Kind.XLSX ->
+                        Office.Kind.DOCX, Office.Kind.XLSX, Office.Kind.PPTX ->
                             items += PdfOps.MergeItem.Pdf(Uri.fromFile(withContext(Dispatchers.IO) { Office.toPdf(this@EditorActivity, u) }))
                         Office.Kind.OLD_OFFICE -> toast(R.string.old_office_unsupported)
                         else -> items += PdfOps.MergeItem.Image(u)

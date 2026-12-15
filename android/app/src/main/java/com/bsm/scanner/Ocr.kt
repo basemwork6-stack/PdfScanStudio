@@ -93,6 +93,62 @@ object Ocr {
             .setNegativeButton(R.string.cancel, null).show()
     }
 
+    /**
+     * Words with their places on a page image, for converting scans. [k] turns image pixels into
+     * page points. Call from a background thread.
+     */
+    fun words(ctx: Context, src: Bitmap, k: Float): List<DocLayout.Word> {
+        val g = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        Canvas(g).drawBitmap(src, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
+        val tess = TessBaseAPI()
+        val out = ArrayList<DocLayout.Word>()
+        try {
+            if (!tess.init(root(ctx).absolutePath, LANGS.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY))
+                throw RuntimeException("OCR init failed")
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+            tess.setImage(g)
+            tess.utF8Text
+            val it = tess.resultIterator ?: return out
+            try {
+                it.begin()
+                do {
+                    val t = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim() ?: continue
+                    if (t.isEmpty() || it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD) < 25f) continue
+                    val r = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
+                    val line = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
+                    val lh = line.height().coerceAtLeast(r.height()).toFloat()
+                    val size = (lh * 0.72f * k).coerceIn(4f, 120f)
+                    val base = (line.bottom - lh * 0.22f) * k
+                    out += DocLayout.Word(t, r.left * k, base - size * 0.8f, r.right * k, base + size * 0.2f, base,
+                        size, false, false, inkColour(src, r), "", hidden = true)
+                } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
+            } finally { it.delete() }
+        } finally {
+            tess.recycle(); g.recycle()
+        }
+        return out
+    }
+
+    /** The colour of the darkest part of a word box (its letters); plain dark grey counts as black. */
+    private fun inkColour(b: Bitmap, r: android.graphics.Rect): Int {
+        val px = ArrayList<Int>()
+        val sx = max(1, r.width() / 30); val sy = max(1, r.height() / 10)
+        var y = r.top.coerceAtLeast(0)
+        while (y < r.bottom.coerceAtMost(b.height)) {
+            var x = r.left.coerceAtLeast(0)
+            while (x < r.right.coerceAtMost(b.width)) { px += b.getPixel(x, y); x += sx }
+            y += sy
+        }
+        if (px.isEmpty()) return 0
+        px.sortBy { android.graphics.Color.red(it) + android.graphics.Color.green(it) + android.graphics.Color.blue(it) }
+        val ink = px.subList(0, max(1, px.size / 8))
+        val rr = ink.sumOf { android.graphics.Color.red(it) } / ink.size
+        val gg = ink.sumOf { android.graphics.Color.green(it) } / ink.size
+        val bb = ink.sumOf { android.graphics.Color.blue(it) } / ink.size
+        val spread = maxOf(rr, gg, bb) - minOf(rr, gg, bb)
+        return if (spread < 40 && maxOf(rr, gg, bb) < 110) 0 else (rr shl 16) or (gg shl 8) or bb
+    }
+
     /** Recognises the text of [src]. Call from a background thread. */
     fun recognize(ctx: Context, src: Bitmap): String {
         // grey, and a size Tesseract likes (text height ~30 px)

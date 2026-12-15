@@ -336,8 +336,10 @@ object DocLayout {
         val key = n.lowercase().replace(" ", "")
         knownFonts[key]?.let { return it }
         if (n.isBlank()) return "Arial"
-        if (n.contains(' ')) return n
-        return n.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+        if (!n.contains(' ')) n = n.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+        // the weight is set on the text itself, not in the font name
+        n = n.replace(Regex("(\\s+(Bold|Italic|Oblique|Regular|Book|Roman|Semi\\s?Bold|Demi\\s?Bold|Extra\\s?Bold|Black|Heavy|Medium|Light|Thin))+$", RegexOption.IGNORE_CASE), "")
+        return knownFonts[n.lowercase().replace(" ", "")] ?: n.ifBlank { "Arial" }
     }
 
     private fun runsXml(words: List<Word>, rtlPara: Boolean, sb: StringBuilder) {
@@ -611,13 +613,17 @@ object DocLayout {
                 prev = max(prev, b.y1)
             }
         }
-        val ns = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" " +
-            "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
-            "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
         val rtlDoc = pages.flatMap { it.words }.let { ws -> ws.count { it.arabic } * 2 > ws.size }
         val sect = "<w:sectPr><w:pgSz w:w=\"${tw(first.w)}\" w:h=\"${tw(first.h)}\"/>" +
             "<w:pgMar w:top=\"${tw(mT)}\" w:right=\"${tw(mR)}\" w:bottom=\"${tw(mB)}\" w:left=\"${tw(mL)}\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>" +
             (if (rtlDoc) "<w:bidi/>" else "") + "</w:sectPr>"
+        writeDocx(body, sect, rels, media, out)
+    }
+
+    private fun writeDocx(body: CharSequence, sect: String, rels: CharSequence, media: Map<String, ByteArray>, out: File) {
+        val ns = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" " +
+            "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
+            "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\""
         val doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document $ns><w:body>$body$sect</w:body></w:document>"
         val styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
             "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:cs=\"Arial\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault>" +
@@ -638,6 +644,135 @@ object DocLayout {
         files["word/document.xml"] = doc.toByteArray()
         files["word/styles.xml"] = styles.toByteArray()
         files.putAll(media)
+        zip(out, files)
+    }
+
+    // ------------------------------------------------------------------ exact layout
+    /** Pieces of text placed at their own spot: one per line part (columns stay apart). */
+    class Spot(val words: List<Word>, val rtl: Boolean) {
+        val x0 = words.minOf { it.x0 }; val x1 = words.maxOf { it.x1 }
+        val y0 = words.minOf { it.y0 }; val y1 = words.maxOf { it.y1 }
+        val base = words.map { it.base }.sorted()[words.size / 2]
+        val size = words.map { it.size }.sorted()[words.size / 2]
+        val hidden = words.all { it.hidden }
+    }
+
+    fun spots(page: Page): List<Spot> {
+        val visible = page.words.filter { !it.hidden }
+        val words = if (visible.isEmpty()) page.words else visible
+        return lines(words).flatMap { l -> l.segments().map { s -> Spot(logicalOrder(s, l.rtl), l.rtl) } }
+    }
+
+    /** Word boxes of a page whose text is invisible (OCR): the caller paints them out of the background. */
+    fun eraseBoxes(page: Page): List<FloatArray> =
+        if (page.words.any { !it.hidden }) emptyList()
+        else page.words.map { floatArrayOf(it.x0 - 1, it.base - it.size * 0.85f, it.x1 + 1, it.base + it.size * 0.3f) }
+
+    /**
+     * Word file that looks like the PDF: each page's drawing (without its text) is the background,
+     * and the text sits on top in frames at the same places, still editable.
+     */
+    fun toDocxExact(pages: List<Page>, backgrounds: List<ByteArray?>, out: File) {
+        val body = StringBuilder()
+        val media = LinkedHashMap<String, ByteArray>()
+        val rels = StringBuilder()
+        val first = pages.firstOrNull() ?: Page(595f, 842f, emptyList(), emptyList(), emptyList(), emptyList())
+        for ((pi, page) in pages.withIndex()) {
+            for (s in spots(page)) {
+                val slack = s.size * 1.5f + (s.x1 - s.x0) * 0.12f
+                val w = (s.x1 - s.x0) + slack
+                val x = if (s.rtl) s.x1 - w + 1 else s.x0 - 1
+                val y = s.base - s.size * 0.95f
+                val lh = s.size * 1.2f
+                body.append("<w:p><w:pPr><w:framePr w:w=\"${tw(w)}\" w:h=\"${tw(lh)}\" w:hRule=\"atLeast\" w:wrap=\"around\" w:hAnchor=\"page\" w:vAnchor=\"page\" ")
+                body.append("w:x=\"${tw(x.coerceAtLeast(0f))}\" w:y=\"${tw(y.coerceAtLeast(0f))}\"/>")
+                if (s.rtl) body.append("<w:bidi/>")
+                body.append("<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"${tw(lh)}\" w:lineRule=\"exact\"/>")
+                // in a right-to-left paragraph "left" is the start, which is the right side
+                body.append("<w:jc w:val=\"left\"/></w:pPr>")
+                runsXml(s.words, s.rtl, body)
+                body.append("</w:p>")
+            }
+            val bg = backgrounds.getOrNull(pi)
+            body.append("<w:p><w:pPr>${if (pi > 0) "<w:pageBreakBefore/>" else ""}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"20\" w:lineRule=\"exact\"/></w:pPr>")
+            if (bg != null) {
+                val id = pi + 1; val rid = "rIdBg$id"; val name = "page$id.jpg"
+                media["word/media/$name"] = bg
+                rels.append("<Relationship Id=\"$rid\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/$name\"/>")
+                body.append(picXml(id, rid, page.w, page.h, Pic(0f, 0f, page.w, page.h, bg, "jpg"), true))
+            }
+            body.append("</w:p>")
+        }
+        val sect = "<w:sectPr><w:pgSz w:w=\"${tw(first.w)}\" w:h=\"${tw(first.h)}\"/>" +
+            "<w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/></w:sectPr>"
+        writeDocx(body, sect, rels, media, out)
+    }
+
+    /** PowerPoint: one slide per page, the page drawing as background and text boxes on top. */
+    fun toPptx(pages: List<Page>, backgrounds: List<ByteArray?>, out: File) {
+        val files = LinkedHashMap<String, ByteArray>()
+        fun put(name: String, text: String) { files[name] = text.toByteArray() }
+        val first = pages.firstOrNull() ?: Page(595f, 842f, emptyList(), emptyList(), emptyList(), emptyList())
+        val cx = emu(first.w).coerceIn(914400L, 51206400L); val cy = emu(first.h).coerceIn(914400L, 51206400L)
+        val slideTypes = StringBuilder(); val presRels = StringBuilder(); val sldIds = StringBuilder()
+        val nsP = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\""
+        val grp = "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
+        for ((i, page) in pages.withIndex()) {
+            val n = i + 1
+            // pages of another size are scaled into the slide
+            val k = min(cx.toDouble() / emu(page.w), cy.toDouble() / emu(page.h))
+            fun e(pt: Float) = (emu(pt) * k).toLong()
+            val ox = (cx - e(page.w)) / 2; val oy = (cy - e(page.h)) / 2
+            val sb = StringBuilder("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<p:sld $nsP><p:cSld><p:spTree>$grp")
+            var id = 2
+            val srels = StringBuilder("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>")
+            backgrounds.getOrNull(i)?.let { bg ->
+                files["ppt/media/page$n.jpg"] = bg
+                srels.append("<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/page$n.jpg\"/>")
+                sb.append("<p:pic><p:nvPicPr><p:cNvPr id=\"${id++}\" name=\"Page $n\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>")
+                sb.append("<p:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"$ox\" y=\"$oy\"/><a:ext cx=\"${e(page.w)}\" cy=\"${e(page.h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>")
+            }
+            for (s in spots(page)) {
+                val slack = s.size * 1.5f + (s.x1 - s.x0) * 0.12f
+                val w = (s.x1 - s.x0) + slack
+                val x = if (s.rtl) s.x1 - w + 1 else s.x0 - 1
+                val y = s.base - s.size * 0.95f
+                sb.append("<p:sp><p:nvSpPr><p:cNvPr id=\"${id++}\" name=\"Text $id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>")
+                sb.append("<p:spPr><a:xfrm><a:off x=\"${ox + e(x)}\" y=\"${oy + e(y)}\"/><a:ext cx=\"${e(w)}\" cy=\"${e(s.size * 1.2f)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>")
+                sb.append("<p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:noAutofit/></a:bodyPr><a:lstStyle/><a:p>")
+                sb.append("<a:pPr algn=\"${if (s.rtl) "r" else "l"}\"${if (s.rtl) " rtl=\"1\"" else ""}><a:lnSpc><a:spcPct val=\"100000\"/></a:lnSpc></a:pPr>")
+                for ((wi, wd) in s.words.withIndex()) {
+                    val t = wd.text + if (wi < s.words.size - 1) " " else ""
+                    val f = esc(fontName(wd.font))
+                    val sz = (wd.size * k * 100).roundToInt().coerceIn(100, 400000)
+                    sb.append("<a:r><a:rPr lang=\"${if (wd.arabic) "ar-SA" else "en-US"}\" sz=\"$sz\" b=\"${if (wd.bold) 1 else 0}\" i=\"${if (wd.italic) 1 else 0}\" dirty=\"0\">")
+                    sb.append("<a:solidFill><a:srgbClr val=\"${hex(wd.color)}\"/></a:solidFill><a:latin typeface=\"$f\"/><a:cs typeface=\"$f\"/></a:rPr><a:t>${esc(t)}</a:t></a:r>")
+                }
+                sb.append("</a:p></p:txBody></p:sp>")
+            }
+            sb.append("</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>")
+            put("ppt/slides/slide$n.xml", sb.toString())
+            put("ppt/slides/_rels/slide$n.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">$srels</Relationships>")
+            slideTypes.append("<Override PartName=\"/ppt/slides/slide$n.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>")
+            presRels.append("<Relationship Id=\"rId${n + 1}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide$n.xml\"/>")
+            sldIds.append("<p:sldId id=\"${255 + n}\" r:id=\"rId${n + 1}\"/>")
+        }
+        val themeRel = pages.size + 2
+        val x = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+        val relNs = "xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\""
+        val R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        put("[Content_Types].xml", "$x<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>" +
+            "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/><Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>" +
+            "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/><Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>$slideTypes</Types>")
+        put("_rels/.rels", "$x<Relationships $relNs><Relationship Id=\"rId1\" Type=\"$R/officeDocument\" Target=\"ppt/presentation.xml\"/></Relationships>")
+        put("ppt/presentation.xml", "$x<p:presentation $nsP><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>$sldIds</p:sldIdLst><p:sldSz cx=\"$cx\" cy=\"$cy\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>")
+        put("ppt/_rels/presentation.xml.rels", "$x<Relationships $relNs><Relationship Id=\"rId1\" Type=\"$R/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>$presRels<Relationship Id=\"rId$themeRel\" Type=\"$R/theme\" Target=\"theme/theme1.xml\"/></Relationships>")
+        val emptyTree = "<p:cSld><p:spTree>$grp</p:spTree></p:cSld>"
+        put("ppt/slideMasters/slideMaster1.xml", "$x<p:sldMaster $nsP>$emptyTree<p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst></p:sldMaster>")
+        put("ppt/slideMasters/_rels/slideMaster1.xml.rels", "$x<Relationships $relNs><Relationship Id=\"rId1\" Type=\"$R/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/><Relationship Id=\"rId2\" Type=\"$R/theme\" Target=\"../theme/theme1.xml\"/></Relationships>")
+        put("ppt/slideLayouts/slideLayout1.xml", "$x<p:sldLayout $nsP type=\"blank\" preserve=\"1\">$emptyTree<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>")
+        put("ppt/slideLayouts/_rels/slideLayout1.xml.rels", "$x<Relationships $relNs><Relationship Id=\"rId1\" Type=\"$R/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>")
+        put("ppt/theme/theme1.xml", PPTX_THEME)
         zip(out, files)
     }
 
@@ -793,6 +928,9 @@ object DocLayout {
         all.putAll(files)
         zip(out, all)
     }
+
+    val PPTX_THEME = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="BSM"><a:themeElements><a:clrScheme name="BSM"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="B3121B"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme><a:fontScheme name="BSM"><a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="BSM"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"""
 
     private fun zip(out: File, files: Map<String, ByteArray>) {
         ZipOutputStream(FileOutputStream(out)).use { z ->

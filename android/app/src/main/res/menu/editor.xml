@@ -13,6 +13,7 @@
     <item android:id="@+id/m_delete_pages" android:title="@string/delete_pages" />
     <item android:id="@+id/m_to_word" android:title="@string/tool_pdf_to_word" />
     <item android:id="@+id/m_to_excel" android:title="@string/tool_pdf_to_excel" />
+    <item android:id="@+id/m_to_ppt" android:title="@string/t_to_ppt" />
     <item android:id="@+id/m_summary" android:title="@string/tool_summary" />
     <item android:id="@+id/m_enhance" android:title="@string/enhance_document" />
 </menu>
