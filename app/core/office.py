@@ -2,7 +2,8 @@
 
 * Word/Excel -> PDF: uses Microsoft Office when it is installed (exact layout), otherwise a
   built-in converter (text, styles, tables, images, right-to-left) that renders with MuPDF.
-* PDF -> Word/Excel: built-in writer of .docx / .xlsx files (text with sizes/bold/colours,
+* PDF -> Word/Excel/PowerPoint: see convert.py / xlsx_exact.py (exact look); below is the
+  "flowing text" Word writer. Built-in writer of .docx / .xlsx files (text with sizes/bold/colours,
   images and tables; scanned pages are inserted as pictures, with OCR text when available).
 Old binary .doc / .xls files need Microsoft Office.
 """
@@ -24,7 +25,8 @@ from .paths import find_arabic_font
 
 WORD_EXTS = {".docx", ".doc", ".docm", ".rtf", ".odt"}
 EXCEL_EXTS = {".xlsx", ".xls", ".xlsm", ".csv", ".ods"}
-OFFICE_EXTS = WORD_EXTS | EXCEL_EXTS
+POWERPOINT_EXTS = {".pptx", ".ppt", ".pptm", ".ppsx", ".pps", ".odp"}
+OFFICE_EXTS = WORD_EXTS | EXCEL_EXTS | POWERPOINT_EXTS
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -63,6 +65,11 @@ def _com_export(src: str, dst: str) -> bool:
             doc = app.Documents.Open(os.path.abspath(src), False, True)  # ConfirmConversions, ReadOnly
             doc.ExportAsFixedFormat(os.path.abspath(dst), 17)  # wdExportFormatPDF
             doc.Close(0)
+        elif ext in POWERPOINT_EXTS:
+            app = win32com.client.DispatchEx("PowerPoint.Application")
+            pres = app.Presentations.Open(os.path.abspath(src), True, False, False)  # ReadOnly, Untitled, WithWindow
+            pres.SaveAs(os.path.abspath(dst), 32)  # ppSaveAsPDF
+            pres.Close()
         else:
             app = win32com.client.DispatchEx("Excel.Application")
             app.Visible = False
@@ -369,8 +376,13 @@ def office_to_pdf(src: str, dst: str, prefer_office: bool = True) -> str:
         elif ext in (".xlsx", ".xlsm", ".csv"):
             body, wide = _xlsx_html(src)
             _render_html(body, dst, "", landscape=wide)
+        elif ext in (".pptx", ".pptm", ".ppsx"):
+            from .pptx_read import pptx_to_pdf
+            pptx_to_pdf(src, dst, _doc_font())
         else:
-            raise RuntimeError("unsupported")
+            from .i18n import tr
+            raise RuntimeError(tr("هذا النوع من الملفات (الصيغ القديمة doc وxls وppt) يحتاج إلى Microsoft Office مثبتاً. "
+                                  "احفظه بصيغة docx أو xlsx أو pptx ثم افتحه."))
     finally:
         shutil.rmtree(img_dir, ignore_errors=True)
     return "builtin"
@@ -529,6 +541,78 @@ def _page_image(page, dpi=150) -> tuple[bytes, float, float]:
     return pix.tobytes("jpeg", jpg_quality=85), page.rect.width, page.rect.height
 
 
+def word_available() -> bool:
+    """True when Microsoft Word is installed (it can open PDFs and save them as .docx)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Word.Application\CLSID"))
+        return True
+    except Exception:
+        return False
+
+
+def word_pdf_to_docx(src: str, dst: str) -> bool:
+    """Let Microsoft Word convert the PDF (its own 'PDF reflow'). False if Word is not available."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError:
+        return False
+    pythoncom.CoInitialize()
+    app = None
+    try:
+        app = win32com.client.DispatchEx("Word.Application")
+        app.Visible = False
+        app.DisplayAlerts = 0
+        doc = app.Documents.Open(os.path.abspath(src), False, True, False)  # ConfirmConversions, ReadOnly, AddToRecent
+        doc.SaveAs2(os.path.abspath(dst), 16)  # wdFormatDocumentDefault
+        doc.Close(0)
+        return os.path.isfile(dst) and os.path.getsize(dst) > 0
+    except Exception:
+        return False
+    finally:
+        try:
+            if app is not None:
+                app.Quit()
+        except Exception:
+            pass
+        pythoncom.CoUninitialize()
+
+
+def _ocr_lines_func():
+    try:
+        from . import ocr
+        return ocr.recognize_lines if ocr.available() else None
+    except Exception:
+        return None
+
+
+def convert_pdf_to(src: str, dst: str, kind: str, mode: str = "exact", progress=None, ocr_func=None) -> str:
+    """kind: docx | xlsx | pptx. mode (Word only): exact | flow | word. Returns the mode used."""
+    lines = _ocr_lines_func()
+    if kind == "pptx":
+        from .convert import pdf_to_pptx
+        pdf_to_pptx(src, dst, progress=progress, ocr_lines=lines)
+        return "exact"
+    if kind == "xlsx":
+        pdf_to_xlsx(src, dst, progress=progress, ocr_lines=lines)
+        return "exact"
+    if mode == "word":
+        if word_pdf_to_docx(src, dst):
+            return "word"
+        mode = "exact"
+    if mode == "exact":
+        from .convert import pdf_to_docx_exact
+        pdf_to_docx_exact(src, dst, progress=progress, ocr_lines=lines)
+        return "exact"
+    pdf_to_docx(src, dst, progress=progress, ocr_func=ocr_func)
+    return "flow"
+
+
 def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
     """Write the PDF's text (with sizes, bold, colours), images and tables into a .docx.
     Pages without text (scans) are inserted as pictures, plus OCR text when ocr_func is given."""
@@ -547,13 +631,20 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
             items.append((t.bbox[1], "table", t))
         d = page.get_text("dict", sort=True)
         text_found = False
-        for b in d["blocks"]:
+        from .convert import _blocks_from_dict
+        for b in d["blocks"]:  # pictures
+            if b.get("type") != 1:
+                continue
             r = fitz.Rect(b["bbox"])
             if any(r.intersects(tr) and (r & tr).get_area() > 0.5 * max(1, r.get_area()) for tr in t_rects):
                 continue
             items.append((b["bbox"][1], "block", b))
-            if b.get("type") == 0 and any(s["text"].strip() for ln in b["lines"] for s in ln["spans"]):
-                text_found = True
+        for blk in _blocks_from_dict(page):  # text in reading order, whatever order the PDF stored it
+            r = fitz.Rect(blk.bbox)
+            if any(r.intersects(tr) and (r & tr).get_area() > 0.5 * max(1, r.get_area()) for tr in t_rects):
+                continue
+            items.append((blk.bbox[1], "text", blk))
+            text_found = True
         if not text_found and not tables:
             data, w, h = _page_image(page)
             out.image(data, "jpeg", w, h, page_break_before=pno > 0)
@@ -574,7 +665,7 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
                 if pb:
                     out.para([], page_break_before=True)
                 out.table([[c if c is not None else "" for c in r] for r in rows], rtl=rtl)
-            elif payload.get("type") == 1:
+            elif kind == "block" and payload.get("type") == 1:
                 img = payload.get("image")
                 if img:
                     ext = payload.get("ext", "png").lower()
@@ -589,6 +680,20 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
                         out.image(img, "jpeg" if ext == "jpg" else ext, bw, bh, page_break_before=pb)
                     else:
                         continue
+            elif kind == "text":
+                runs = []
+                for li, ln in enumerate(payload.lines):
+                    for sp in ln.spans:
+                        runs.append((sp.text, sp.size, sp.bold, sp.color))
+                    if li < len(payload.lines) - 1 and runs and not runs[-1][0].endswith(" "):
+                        last = runs[-1]
+                        runs[-1] = (last[0] + " ", last[1], last[2], last[3])
+                if not runs:
+                    continue
+                align = "center" if payload.align == "center" else ("both" if payload.align == "justify" else None)
+                if align is None and payload.align == "end" and not payload.rtl:
+                    align = "right"
+                out.para(runs, rtl=payload.rtl, align=align, page_break_before=pb)
             else:
                 runs = []
                 for li, ln in enumerate(payload["lines"]):
@@ -738,7 +843,17 @@ def _lines_to_rows(page) -> list[list[str]]:
     return rows
 
 
-def pdf_to_xlsx(src: str, dst: str, progress=None) -> int:
+def pdf_to_xlsx(src: str, dst: str, progress=None, ocr_lines=None) -> int:
+    """One sheet per page that keeps the tables' look (merged cells, widths, borders, colours);
+    scanned tables are read with OCR. Falls back to the simple table export on any error."""
+    try:
+        from .xlsx_exact import pdf_to_xlsx_exact
+        return pdf_to_xlsx_exact(src, dst, progress=progress, ocr_lines=ocr_lines)
+    except Exception:
+        return pdf_to_xlsx_simple(src, dst, progress=progress)
+
+
+def pdf_to_xlsx_simple(src: str, dst: str, progress=None) -> int:
     """Tables of the PDF to Excel sheets (one per table; pages without a table give their lines)."""
     doc = fitz.open(src)
     sheets = []

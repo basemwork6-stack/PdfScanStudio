@@ -15,7 +15,7 @@ from ..core.i18n import is_rtl, tr
 from . import theme
 from .common import PDF_FILTER, run_with_progress
 
-OFFICE_FILTER = tr("مستندات Word وExcel (*.docx *.doc *.docm *.rtf *.odt *.xlsx *.xls *.xlsm *.csv *.ods)")
+OFFICE_FILTER = tr("مستندات Word وExcel وPowerPoint (*.docx *.doc *.docm *.rtf *.odt *.xlsx *.xls *.xlsm *.csv *.ods *.pptx *.ppt *.pptm *.ppsx *.pps)")
 
 
 def parse_pages(text: str, count: int) -> list[int]:
@@ -130,6 +130,40 @@ def _tidy_point(s: str) -> str:
     if s and s[-1] not in ".!?؟:" :
         s += "."
     return s
+
+
+class TextResultDialog(QDialog):
+    """Shows recognised text (OCR, QR codes) with copy / open-link buttons."""
+
+    def __init__(self, parent, title: str, text: str, links=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setLayoutDirection(Qt.RightToLeft if is_rtl() else Qt.LeftToRight)
+        self.edit = QPlainTextEdit(text)
+        lay = QVBoxLayout(self)
+        if not text.strip():
+            lay.addWidget(QLabel(tr("لم يُعثر على نص")))
+        lay.addWidget(self.edit, 1)
+        row = QHBoxLayout()
+        copy = QPushButton(theme.icon("mdi6.content-copy"), tr("نسخ الكل"))
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(self.edit.toPlainText()))
+        row.addWidget(copy)
+        for url in (links or [])[:3]:
+            b = QPushButton(theme.icon("mdi6.open-in-new"), tr("فتح الرابط"))
+            b.setToolTip(url)
+
+            def go(_=False, u=url):
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl(u))
+            b.clicked.connect(go)
+            row.addWidget(b)
+        row.addStretch()
+        close = QPushButton(tr("إغلاق"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+        self.resize(560, 420)
 
 
 class SummaryDialog(QDialog):
@@ -280,10 +314,61 @@ def _ocr_page(page):
     return ocr.recognize(arr[:, :, ::-1].copy())
 
 
-def convert_pdf(parent, src: str, kind: str, title: str | None = None, on_saved=None):
-    """kind: 'docx' or 'xlsx'. src: a PDF path."""
+class WordModeDialog(QDialog):
+    """How to build the Word file: exact look, flowing text, or Microsoft Word's own converter."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("تحويل PDF إلى Word"))
+        self.setLayoutDirection(Qt.RightToLeft if is_rtl() else Qt.LeftToRight)
+        from PySide6.QtWidgets import QRadioButton
+        lay = QVBoxLayout(self)
+        self.opts = []
+        items = [("exact", tr("مطابق للأصل (موصى به)"),
+                  tr("كل صفحة تبدو كالأصل تماماً: الجداول والصور والألوان في مكانها، والنص قابل للتعديل فوقها.")),
+                 ("flow", tr("نص متدفق سهل التعديل"),
+                  tr("فقرات وجداول عادية يسهل تعديلها وإعادة ترتيبها، لكن الشكل قد يختلف قليلاً."))]
+        if office.word_available():
+            items.append(("word", tr("باستخدام Microsoft Word"),
+                          tr("يستخدم محوّل Word المثبت في جهازك.")))
+        last = settings.get("convert/word_mode") or "exact"
+        for key, label, hint in items:
+            rb = QRadioButton(label)
+            rb.setChecked(key == last)
+            h = QLabel(hint)
+            h.setWordWrap(True)
+            h.setObjectName("subtitle")
+            h.setContentsMargins(24, 0, 0, 6)
+            lay.addWidget(rb)
+            lay.addWidget(h)
+            self.opts.append((key, rb))
+        if not any(rb.isChecked() for _, rb in self.opts):
+            self.opts[0][1].setChecked(True)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText(tr("تحويل"))
+        bb.button(QDialogButtonBox.Cancel).setText(tr("إلغاء"))
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.setMinimumWidth(460)
+
+    def mode(self) -> str:
+        for key, rb in self.opts:
+            if rb.isChecked():
+                return key
+        return "exact"
+
+
+def convert_pdf(parent, src: str, kind: str, title: str | None = None, on_saved=None, mode: str | None = None):
+    """kind: 'docx', 'xlsx' or 'pptx'. src: a PDF path."""
     base = os.path.splitext(os.path.basename(title or src))[0]
-    filt = "Word (*.docx)" if kind == "docx" else "Excel (*.xlsx)"
+    if kind == "docx" and mode is None:
+        dlg = WordModeDialog(parent)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        mode = dlg.mode()
+        settings.set("convert/word_mode", mode)
+    filt = {"docx": "Word (*.docx)", "xlsx": "Excel (*.xlsx)", "pptx": "PowerPoint (*.pptx)"}[kind]
     dst, _ = QFileDialog.getSaveFileName(parent, tr("حفظ باسم"), settings.save_path(f"{base}.{kind}"), filt)
     if not dst:
         return
@@ -291,9 +376,7 @@ def convert_pdf(parent, src: str, kind: str, title: str | None = None, on_saved=
         dst += "." + kind
 
     def job(progress=None):
-        if kind == "docx":
-            return office.pdf_to_docx(src, dst, progress=progress, ocr_func=_ocr_page)
-        return office.pdf_to_xlsx(src, dst, progress=progress)
+        return office.convert_pdf_to(src, dst, kind, mode or "exact", progress=progress, ocr_func=_ocr_page)
 
     run_with_progress(parent, tr("جارٍ التحويل..."), job, on_done=lambda _: _saved(parent, dst, on_saved))
 
@@ -370,10 +453,12 @@ class ToolsPage(QWidget):
         grid = QGridLayout()
         grid.setSpacing(14)
         tiles = [
-            ("mdi6.file-multiple-outline", "دمج ملفات PDF وWord وExcel والصور في PDF واحد", "#1e88e5", self.go_merge.emit),
+            ("mdi6.file-multiple-outline", "دمج ملفات PDF وOffice والصور في PDF واحد", "#1e88e5", self.go_merge.emit),
             ("mdi6.file-word-outline", "تحويل PDF إلى Word", "#2b579a", lambda: self._pick_pdf("docx")),
             ("mdi6.file-excel-outline", "تحويل PDF إلى Excel", "#217346", lambda: self._pick_pdf("xlsx")),
-            ("mdi6.file-pdf-box", "تحويل Word أو Excel إلى PDF", "#8A0303", self._office_to_pdf),
+            ("mdi6.file-powerpoint-outline", "تحويل PDF إلى PowerPoint", "#c43e1c", lambda: self._pick_pdf("pptx")),
+            ("mdi6.file-pdf-box", "تحويل Word أو Excel أو PowerPoint إلى PDF", "#8A0303", self._office_to_pdf),
+            ("mdi6.folder-open-outline", "فتح ملف Word أو Excel أو PowerPoint", "#6d4c41", self._open_office),
             ("mdi6.file-remove-outline", "حذف عدة صفحات من PDF", "#e53935", self._delete_pages),
             ("mdi6.text-box-search-outline", "تلخيص ملف PDF", "#8e24aa", self._summary),
         ]
@@ -385,8 +470,9 @@ class ToolsPage(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(slot)
             grid.addWidget(b, i // 3, i % 3)
-        note = QLabel(tr("إذا كان Microsoft Office مثبتاً يُستخدم لتحويل Word وExcel إلى PDF بنفس التنسيق تماماً، "
-                         "وإلا يستخدم البرنامج محوّله الداخلي. الصفحات الممسوحة تُقرأ بخاصية التعرف على النص في ويندوز."))
+        note = QLabel(tr("التحويل من PDF يحافظ على شكل الصفحة كما هو (الجداول والصور والألوان) مع نص قابل للتعديل، "
+                         "والصفحات الممسوحة تُقرأ بخاصية التعرف على النص في ويندوز. إذا كان Microsoft Office مثبتاً "
+                         "يُستخدم لفتح ملفات Word وExcel وPowerPoint بنفس تنسيقها تماماً، وإلا يستخدم البرنامج محوّله الداخلي."))
         note.setWordWrap(True)
         note.setObjectName("subtitle")
         lay = QVBoxLayout(self)
@@ -409,8 +495,13 @@ class ToolsPage(QWidget):
             convert_pdf(self, p, kind)
 
     def _office_to_pdf(self):
-        files, _ = QFileDialog.getOpenFileNames(self, tr("اختر ملفات Word أو Excel"), settings.save_dir(), OFFICE_FILTER)
+        files, _ = QFileDialog.getOpenFileNames(self, tr("اختر ملفات Word أو Excel أو PowerPoint"), settings.save_dir(), OFFICE_FILTER)
         office_files_to_pdf(self, files, on_saved=self.open_pdf.emit)
+
+    def _open_office(self):
+        p, _ = QFileDialog.getOpenFileName(self, tr("فتح ملف Word أو Excel أو PowerPoint"), settings.save_dir(), OFFICE_FILTER)
+        if p:
+            self.open_pdf.emit(p)
 
     def _delete_pages(self):
         p = self._ask_pdf()

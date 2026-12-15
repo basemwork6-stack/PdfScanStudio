@@ -30,6 +30,7 @@ def keep(entry):
 datas = [(f, "models") for f in glob.glob("models/*.pb")]
 datas += [("assets/icon.ico", "assets"), ("assets/splash.png", "assets")]
 datas += [(f, "assets/fonts") for f in glob.glob("assets/fonts/*")]
+datas += [(f, "assets/templates") for f in glob.glob("assets/templates/*")]
 datas += collect_data_files("qtawesome")
 
 a = Analysis(

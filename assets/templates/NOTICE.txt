@@ -1,0 +1,2 @@
+blank.pptx - empty presentation template from python-pptx (MIT License, Copyright (c) 2013 Steve Canny).
+haarcascade_frontalface_default.xml - face detector from OpenCV (Intel License Agreement, see the file header).

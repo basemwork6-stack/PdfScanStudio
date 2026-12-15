@@ -14,9 +14,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem, 
 
 from ..core.i18n import tr
 from ..core.pdf_ops import IMAGE_EXTS, is_image
-OFFICE_EXTS = {".docx", ".doc", ".docm", ".rtf", ".odt", ".xlsx", ".xls", ".xlsm", ".csv", ".ods"}
+OFFICE_EXTS = {".docx", ".doc", ".docm", ".rtf", ".odt", ".xlsx", ".xls", ".xlsm", ".csv", ".ods",
+               ".pptx", ".ppt", ".pptm", ".ppsx", ".pps", ".odp"}
 
-OPEN_FILTER_ALL = tr("الملفات المدعومة (*.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif *.docx *.doc *.xlsx *.xls *.csv);;PDF (*.pdf);;الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp);;Word / Excel (*.docx *.doc *.xlsx *.xls *.csv);;كل الملفات (*.*)")
+OPEN_FILTER_ALL = tr("الملفات المدعومة (*.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif *.docx *.doc *.xlsx *.xls *.csv *.pptx *.ppt *.ppsx);;PDF (*.pdf);;الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp);;Word / Excel / PowerPoint (*.docx *.doc *.xlsx *.xls *.csv *.pptx *.ppt *.ppsx);;كل الملفات (*.*)")
 IMAGE_FILTER = tr("الصور (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.gif *.webp *.jfif)")
 PDF_FILTER = "PDF (*.pdf)"
 
@@ -38,9 +39,11 @@ def thumbnail_for(path: str, size: int = 140) -> QIcon:
         ext = os.path.splitext(path)[1].lower()
         if ext in OFFICE_EXTS:
             from . import theme
-            word = ext in (".docx", ".doc", ".docm", ".rtf", ".odt")
-            return theme.icon("mdi6.file-word-box" if word else "mdi6.file-excel-box",
-                              color="#2b579a" if word else "#217346")
+            if ext in (".docx", ".doc", ".docm", ".rtf", ".odt"):
+                return theme.icon("mdi6.file-word-box", color="#2b579a")
+            if ext in (".pptx", ".ppt", ".pptm", ".ppsx", ".pps", ".odp"):
+                return theme.icon("mdi6.file-powerpoint-box", color="#c43e1c")
+            return theme.icon("mdi6.file-excel-box", color="#217346")
         if is_image(path):
             img = QImage(path)
             if img.isNull():  # formats Qt can't read -> use PyMuPDF

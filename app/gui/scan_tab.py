@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButto
                                QHBoxLayout, QLabel, QListWidget, QMessageBox, QPushButton, QRadioButton, QScrollArea,
                                QSlider, QSplitter, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from ..core import enhance, pdf_ops, scanner, settings
+from PySide6.QtWidgets import QMenu
+
+from ..core import enhance, pdf_ops, scan_tools, scanner, settings
 from ..core.i18n import tr
 from . import theme
 from .common import (OPEN_FILTER_ALL, IMAGE_FILTER, PDF_FILTER, FileListWidget, bgr_to_qimage, print_files, run_with_progress,
@@ -335,6 +337,30 @@ class ScanTab(QWidget):
         act("تدوير لليمين", "mdi6.rotate-right", lambda: self.rotate_current(90), icon_only=True)
         self.crop_act = act("قص", "mdi6.crop", self.toggle_crop, checkable=True)
         act("تحسين المستند", "mdi6.auto-fix", self.enhance_current)
+        tools_btn = QToolButton()
+        tools_btn.setText(tr("أدوات"))
+        tools_btn.setIcon(theme.icon("mdi6.magic-staff"))
+        tools_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        tools_btn.setPopupMode(QToolButton.InstantPopup)
+        tools_btn.setToolTip(tr("أدوات الماسح: التنظيف السحري، السبورة، الكتاب، الطابع الزمني، صور الهوية، قراءة الرموز"))
+        self.tools_menu = QMenu(self)
+        for text, icon_name, slot in [
+                ("تنظيف سحري (إزالة الظلال والتموج والبقع)", "mdi6.auto-fix", lambda: self.apply_selected(scan_tools.magic_clean)),
+                ("فلتر السبورة البيضاء", "mdi6.presentation", lambda: self.apply_selected(scan_tools.whiteboard)),
+                ("إضافة الطابع الزمني (التاريخ والوقت)", "mdi6.clock-outline", lambda: self.apply_selected(scan_tools.add_timestamp)),
+                (None, None, None),
+                ("تقسيم صفحتي الكتاب (اليمنى أولاً)", "mdi6.book-open-page-variant-outline", lambda: self.split_book(True)),
+                ("تقسيم صفحتي الكتاب (اليسرى أولاً)", "mdi6.book-open-variant", lambda: self.split_book(False)),
+                (None, None, None),
+                ("صانع صور الهوية والجواز", "mdi6.card-account-details-outline", self.id_photo),
+                ("قراءة رمز QR أو الباركود", "mdi6.qrcode-scan", self.read_codes),
+                ("استخراج النص من الصورة", "mdi6.text-recognition", self.extract_text)]:
+            if text is None:
+                self.tools_menu.addSeparator()
+            else:
+                self.tools_menu.addAction(theme.icon(icon_name), tr(text), slot)
+        tools_btn.setMenu(self.tools_menu)
+        ptb.addWidget(tools_btn)
         act("تراجع", "mdi6.undo", self.undo_current, "Ctrl+Z")
         ptb.addSeparator()
         act("تصغير", "mdi6.magnify-minus-outline", lambda: self.preview.zoom_by(1 / 1.25), icon_only=True)
@@ -418,6 +444,14 @@ class ScanTab(QWidget):
         self.sel_lbl.setObjectName("subtitle")
         top.addWidget(self.sel_lbl)
         top.addStretch()
+        conv = QPushButton(theme.icon("mdi6.file-swap-outline"), tr("تحويل إلى"))
+        conv.setToolTip(tr("تحويل الصفحات المحددة أو كلها إلى Word أو Excel أو PowerPoint بنفس الشكل مع نص قابل للتعديل"))
+        conv_menu = QMenu(self)
+        for text, icon_name, kind in [("Word", "mdi6.file-word-outline", "docx"), ("Excel", "mdi6.file-excel-outline", "xlsx"),
+                                      ("PowerPoint", "mdi6.file-powerpoint-outline", "pptx")]:
+            conv_menu.addAction(theme.icon(icon_name), text, lambda k=kind: self.convert_scans(k))
+        conv.setMenu(conv_menu)
+        top.addWidget(conv)
         for icon_name, text, slot in [
                 ("mdi6.printer-outline", tr("طباعة"), self.print_selected),
                 ("mdi6.share-variant-outline", tr("مشاركة"), self.share_selected),
@@ -769,6 +803,108 @@ class ScanTab(QWidget):
         opt = enhance.EnhanceOptions(scale=1, use_ai=False, denoise=1, sharpen=1, auto_contrast=False,
                                      document_mode=True, grayscale=self.mode.currentData() != "color")
         self._edit(lambda img: enhance.enhance_array(img, opt))
+
+    # ---------------------------------------------------------- scanner tools
+    def _targets(self) -> list[str]:
+        sel = self.selected_files()
+        if len(sel) > 1:
+            return sel
+        p = self.current_path()
+        return [p] if p else []
+
+    def apply_selected(self, fn):
+        """Apply fn(img) -> img to the selected pages (or the current one), with undo."""
+        paths = self._targets()
+        if not paths:
+            if self._need_pages():
+                pass
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for p in paths:
+                with open(p, "rb") as f:
+                    self._history.setdefault(p, []).append(f.read())
+                img = enhance.read_image(p)
+                if img.ndim == 3 and img.shape[2] == 4:
+                    img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
+                enhance.write_image(p, fn(img), quality=95)
+            for i in range(self.list.count()):
+                it = self.list.item(i)
+                if it.data(Qt.UserRole) in paths:
+                    it.setIcon(thumbnail_for(it.data(Qt.UserRole), self.thumb_size.value()))
+            self.show_current()
+        finally:
+            QApplication.restoreOverrideCursor()
+        self.status.emit(tr("تم تطبيق الأداة على {n} صفحة", n=len(paths)))
+
+    def split_book(self, right_first: bool):
+        p = self.current_path()
+        if not p:
+            self._need_pages()
+            return
+        import time
+        img = enhance.read_image(p)
+        row = self.list.currentRow()
+        new = []
+        for k, part in enumerate(scan_tools.split_book(img, right_first)):
+            dst = os.path.join(self.work_dir, f"{int(time.time() * 1000)}_book_{k + 1}.png")
+            enhance.write_image(dst, part)
+            new.append(dst)
+        self.list.takeItem(row)
+        self.list.add_files(new)
+        for k in range(len(new)):  # put the two halves where the spread was
+            it = self.list.takeItem(self.list.count() - len(new) + k)
+            self.list.insertItem(row + k, it)
+        self.list.setCurrentRow(row)
+        self._update_count()
+
+    def id_photo(self):
+        from .id_photo import IdPhotoDialog
+        dlg = IdPhotoDialog(self, self.current_path())
+        dlg.add_to_scans.connect(lambda paths: (self.list.add_files(paths), self.list.setCurrentRow(self.list.count() - 1)))
+        dlg.exec()
+
+    def read_codes(self):
+        p = self.current_path()
+        if not p:
+            self._need_pages()
+            return
+        codes = scan_tools.read_codes(enhance.read_image(p))
+        if not codes:
+            QMessageBox.information(self, tr("قراءة الرموز"), tr("لم يُعثر على رمز QR أو باركود في هذه الصفحة"))
+            return
+        from .doc_tools import TextResultDialog
+        TextResultDialog(self, tr("قراءة الرموز"), "\n".join(f"[{k}] {t}" for k, t in codes),
+                         links=[t for _, t in codes if t.startswith(("http://", "https://"))]).exec()
+
+    def extract_text(self):
+        p = self.current_path()
+        if not p:
+            self._need_pages()
+            return
+        from ..core import ocr
+        img = enhance.read_image(p)
+
+        def job(progress=None):
+            return ocr.recognize(img if img.ndim == 3 else cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+
+        def done(text):
+            if text is None:
+                QMessageBox.information(self, tr("استخراج النص"), tr("خاصية التعرف على النص غير متاحة في هذا الجهاز"))
+                return
+            from .doc_tools import TextResultDialog
+            TextResultDialog(self, tr("استخراج النص"), text or "").exec()
+
+        run_with_progress(self, tr("جارٍ التعرف على النص..."), job, on_done=done)
+
+    def convert_scans(self, kind: str):
+        if not self._need_pages():
+            return
+        files = self.selected_files() if len(self.list.selectedItems()) > 1 else self.list.files()
+        tmp = os.path.join(tempfile.mkdtemp(prefix="bsm_conv_"), "scan.pdf")
+        pdf_ops.merge_to_pdf(files, tmp, page_size="A4")
+        from .doc_tools import convert_pdf
+        convert_pdf(self, tmp, kind, title="scan.pdf", mode="exact" if kind == "docx" else None)
 
     def undo_current(self):
         p = self.current_path()

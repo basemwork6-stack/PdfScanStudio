@@ -83,4 +83,39 @@ assert fitz.open(os.path.join(_d, "w.pdf")).page_count >= 1 and fitz.open(os.pat
 _s, _k = summ.summarize("The cat sat on the mat. Cats like mats very much. The dog barked loudly at night.", 0.5)
 assert _s and _k, (_s, _k)
 print("document tools OK")
+# v3.1: exact-layout PDF -> Word / PowerPoint / Excel, PowerPoint -> PDF, scanner tools
+from app.core import convert, scan_tools, xlsx_exact
+_t = os.path.join(_d, "tab.pdf")
+_doc = fitz.open()
+_pg = _doc.new_page()
+_pg.insert_text((72, 60), "Title line", fontsize=16)
+for _r in range(4):
+    for _c in range(3):
+        _rc = fitz.Rect(72 + _c * 120, 100 + _r * 24, 192 + _c * 120, 124 + _r * 24)
+        _pg.draw_rect(_rc, color=(0, 0, 0), width=0.8)
+        _pg.insert_text((_rc.x0 + 4, _rc.y1 - 7), f"R{_r}C{_c}", fontsize=10)
+_doc.save(_t)
+print("docx:", office.convert_pdf_to(_t, os.path.join(_d, "e.docx"), "docx", "exact"))
+assert "R2C1" in zipfile.ZipFile(os.path.join(_d, "e.docx")).read("word/document.xml").decode()
+print("pptx:", office.convert_pdf_to(_t, os.path.join(_d, "e.pptx"), "pptx"))
+assert "ppt/slides/slide1.xml" in zipfile.ZipFile(os.path.join(_d, "e.pptx")).namelist()
+print("pptx->pdf:", office.office_to_pdf(os.path.join(_d, "e.pptx"), os.path.join(_d, "e2.pdf"), prefer_office=False))
+assert "R2C1" in fitz.open(os.path.join(_d, "e2.pdf"))[0].get_text()
+office.convert_pdf_to(_t, os.path.join(_d, "e.xlsx"), "xlsx")
+_x = zipfile.ZipFile(os.path.join(_d, "e.xlsx")).read("xl/worksheets/sheet1.xml").decode()
+assert "R2C1" in _x and "<cols>" in _x, _x[:400]
+_img = np.full((400, 600, 3), 230, np.uint8)
+cv2.putText(_img, "Book", (40, 200), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 0), 3)
+assert scan_tools.magic_clean(_img).shape == _img.shape and len(scan_tools.split_book(_img)) == 2
+assert scan_tools.add_timestamp(_img).shape == _img.shape
+_sheet, _n = scan_tools.id_sheet(scan_tools.crop_id(_img, 40, 60), 210, 297)
+assert _n > 4, _n
+if sys.platform == "win32" and ocr.available():
+    _o = np.full((120, 700, 3), 255, np.uint8)
+    cv2.putText(_o, "Hello layout 2026", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 0, 0), 3)
+    _lines = ocr.recognize_lines(_o)
+    print("OCR lines:", _lines)
+    assert _lines and _lines[0][1][2] > _lines[0][1][0]
+print("word available:", office.word_available())
+print("v3.1 converters OK")
 print("SMOKE TEST OK")

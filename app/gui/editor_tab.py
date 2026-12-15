@@ -559,6 +559,7 @@ class EditorTab(QWidget):
         self.doc_menu = QMenu(self)
         for text, icon_name, slot in [("تحويل إلى Word", "mdi6.file-word-outline", lambda: self.convert_to("docx")),
                                       ("تحويل إلى Excel", "mdi6.file-excel-outline", lambda: self.convert_to("xlsx")),
+                                      ("تحويل إلى PowerPoint", "mdi6.file-powerpoint-outline", lambda: self.convert_to("pptx")),
                                       ("تلخيص الملف", "mdi6.text-box-search-outline", self.summarize),
                                       ("حذف عدة صفحات...", "mdi6.file-remove", self.delete_pages_dialog)]:
             self.doc_menu.addAction(theme.icon(icon_name), tr(text), slot)

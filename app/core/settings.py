@@ -32,6 +32,7 @@ DEFAULTS = {
     "editor/font_size": 14.0,
     "editor/brush_size": 20,
     "editor/pin_tools": False,
+    "convert/word_mode": "exact",  # exact | flow | word
 }
 
 

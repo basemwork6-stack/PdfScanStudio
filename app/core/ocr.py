@@ -100,3 +100,57 @@ def recognize(bgr: np.ndarray, lang: str | None = None) -> str | None:
         elif not best and text:
             best = text
     return best
+
+
+def recognize_lines(bgr: np.ndarray, lang: str | None = None):
+    """OCR with positions. Returns a list of (line_text, (x0, y0, x1, y1), [(word, (x0, y0, x1, y1)), ...])
+    in pixels of the given image, or None when OCR is not available. Same engine choice as recognize()."""
+    if sys.platform != "win32":
+        return None
+    try:
+        engines = _engine(lang)
+    except Exception:
+        return None
+    if not engines:
+        return None
+    from winrt.windows.media.ocr import OcrEngine
+    limit = int(OcrEngine.max_image_dimension or 2600)
+    h, w = bgr.shape[:2]
+    f = 1.0
+    if max(h, w) > limit:
+        import cv2
+        f = limit / max(h, w)
+        bgr = cv2.resize(bgr, (int(w * f), int(h * f)), interpolation=cv2.INTER_AREA)
+    best, best_n = None, -1
+    seen = set()
+    for eng in engines:
+        tag = eng.recognizer_language.language_tag
+        if tag in seen:
+            continue
+        seen.add(tag)
+        try:
+            res = _recognize(eng, bgr)
+        except Exception:
+            continue
+        out = []
+        for line in res.lines:
+            words = []
+            for wd in line.words:
+                r = wd.bounding_rect
+                words.append((wd.text, (r.x / f, r.y / f, (r.x + r.width) / f, (r.y + r.height) / f)))
+            if not words:
+                continue
+            x0 = min(b[0] for _, b in words)
+            y0 = min(b[1] for _, b in words)
+            x1 = max(b[2] for _, b in words)
+            y1 = max(b[3] for _, b in words)
+            out.append((line.text, (x0, y0, x1, y1), words))
+        text = "".join(t for t, _, _ in out)
+        letters = [c for c in text if c.isalpha()]
+        arabic = sum(1 for c in letters if "؀" <= c <= "ۿ")
+        if tag.startswith("ar") and letters and arabic / len(letters) > 0.3:
+            return out
+        n = len(text.replace(" ", ""))
+        if n > best_n and not tag.startswith("ar") or best is None:
+            best, best_n = out, n
+    return best or []
