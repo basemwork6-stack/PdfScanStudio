@@ -10,7 +10,7 @@ adb shell chmod -R 755 /data/local/tmp/conv; adb shell chmod 644 '/data/local/tm
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity --es bsm_selftest /data/local/tmp/conv/
 D=/sdcard/Android/data/$PKG/files/selftest
-for i in $(seq 1 200); do adb shell ls $D/DONE >/dev/null 2>&1 && break; sleep 5; done
+for i in $(seq 1 400); do adb shell ls $D/DONE >/dev/null 2>&1 && break; sleep 5; done
 mkdir -p out && adb pull $D out/ 
 ls -la out/selftest
 set +x

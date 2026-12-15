@@ -68,8 +68,9 @@ object PdfConvert {
                     val k = 72f / dpi
                     val words: List<DocLayout.Word>; val rules: List<DocLayout.Rule>; val fills = ArrayList<DocLayout.Fill>()
                     try {
-                        words = Ocr.words(ctx, bmp, k)
                         rules = ruleLines(bmp, k, fills)
+                        // the table lines are taken out of the picture before reading it
+                        words = Ocr.words(ctx, bmp, k, rules.map { r -> DocLayout.Rule(r.x0 / k, r.y0 / k, r.x1 / k, r.y1 / k) })
                     } finally { bmp.recycle() }
                     page = DocLayout.Page(page.w, page.h, words, page.rules + rules, page.fills + fills, page.pics)
                 }

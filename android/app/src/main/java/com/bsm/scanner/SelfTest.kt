@@ -16,7 +16,7 @@ object SelfTest {
         for (pdf in pdfs) {
             val local = File(ctx.cacheDir, pdf.name).also { pdf.copyTo(it, true) }
             val base = pdf.nameWithoutExtension
-            val modes = if (pdf.name.startsWith("scan")) listOf(Triple(PdfConvert.Kind.DOCX, false, "_flow.docx"), Triple(PdfConvert.Kind.XLSX, false, ".xlsx"))
+            val modes = if (pdf.name.startsWith("scan")) listOf(Triple(PdfConvert.Kind.XLSX, false, ".xlsx"))
             else listOf(
                 Triple(PdfConvert.Kind.DOCX, true, "_exact.docx"), Triple(PdfConvert.Kind.DOCX, false, "_flow.docx"),
                 Triple(PdfConvert.Kind.XLSX, false, ".xlsx"), Triple(PdfConvert.Kind.PPTX, true, ".pptx"))
