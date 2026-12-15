@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "2.1" + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
             else abiFilters += listOf("arm64-v8a", "armeabi-v7a")
