@@ -225,14 +225,14 @@ object DocLayout {
                 val ls = lines(inside)
                 val extraY = ArrayList<Float>()
                 for (r in 0 until ys.size - 1) {
+                    // a row break only where several columns change line together; a stray bit of
+                    // text in one column (a smudge read as a word) sits in whichever row it falls
                     val band = ls.filter { it.cy() > ys[r] && it.cy() < ys[r + 1] }.sortedBy { it.y0 }
+                        .filter { l -> l.words.map { w -> xs.indexOfLast { it <= w.cx } }.toSet().size >= 2 }
                     for (k in 1 until band.size) {
                         val a = band[k - 1]; val b = band[k]
-                        if (b.y0 - a.y1 < -1f) continue
-                        // a row break only where several columns change line together
-                        val colsA = a.words.map { w -> xs.indexOfLast { it <= w.cx } }.toSet()
-                        val colsB = b.words.map { w -> xs.indexOfLast { it <= w.cx } }.toSet()
-                        if (colsA.size >= 2 && colsB.size >= 2) extraY += (a.y1 + b.y0) / 2
+                        if (b.y0 - a.y1 < -1f && b.cy() - a.cy() < (a.y1 - a.y0) * 0.6f) continue
+                        extraY += if (b.y0 > a.y1) (a.y1 + b.y0) / 2 else (a.cy() + b.cy()) / 2
                     }
                 }
                 if (extraY.isNotEmpty()) { ys = (ys + extraY).sorted(); virtY += extraY }
@@ -244,7 +244,9 @@ object DocLayout {
                 if (ls > 3 || (bx1 - bx0) * (by1 - by0) > page.w * page.h * 0.3f) continue
             }
             fun straddles(x: Float, ya: Float, yb: Float) = inside.any { it.x0 < x - 1 && it.x1 > x + 1 && it.cy > ya && it.cy < yb }
-            fun straddlesY(y: Float, xa: Float, xb: Float) = inside.any { it.y0 < y - 1 && it.y1 > y + 1 && it.cx > xa && it.cx < xb }
+            // a word box much taller than the text (an OCR blob over two rows) does not join rows
+            val hMed = inside.map { it.y1 - it.y0 }.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
+            fun straddlesY(y: Float, xa: Float, xb: Float) = inside.any { it.y0 < y - 1 && it.y1 > y + 1 && it.cx > xa && it.cx < xb && (hMed <= 0f || it.y1 - it.y0 < hMed * 1.7f) }
             fun vCovered(x: Float, ya: Float, yb: Float) = if (x in virtX) !straddles(x, ya, yb) else gv.filter { abs((it.x0 + it.x1) / 2 - x) < 3f }
                 .sumOf { (min(it.y1, yb) - max(it.y0, ya)).coerceAtLeast(0f).toDouble() } >= (yb - ya) * 0.5f
             fun hCovered(y: Float, xa: Float, xb: Float) = if (y in virtY) !straddlesY(y, xa, xb) else gh.filter { abs((it.y0 + it.y1) / 2 - y) < 3f }
@@ -1043,9 +1045,13 @@ object DocLayout {
         }
         cols.append("</cols>")
         val mergeXml = if (merges.isEmpty()) "" else "<mergeCells count=\"${merges.size}\">" + merges.joinToString("") { "<mergeCell ref=\"$it\"/>" } + "</mergeCells>"
-        val data = if (rows.isEmpty()) "<sheetData/>" else "$cols<sheetData>$sb</sheetData>$mergeXml"
+        // printing or "export to PDF" fits the width of the table on the paper
+        val wide = maxCol >= 6
+        val page = "<pageMargins left=\"0.4\" right=\"0.4\" top=\"0.5\" bottom=\"0.5\" header=\"0.3\" footer=\"0.3\"/>" +
+            "<pageSetup paperSize=\"9\" orientation=\"${if (wide) "landscape" else "portrait"}\" fitToWidth=\"1\" fitToHeight=\"0\"/>"
+        val data = if (rows.isEmpty()) "<sheetData/>" else "$cols<sheetData>$sb</sheetData>$mergeXml$page"
         files["xl/worksheets/sheet1.xml"] = ("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-            "<sheetViews><sheetView workbookViewId=\"0\"${if (rtl) " rightToLeft=\"1\"" else ""}/></sheetViews>$data</worksheet>").toByteArray()
+            "<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetViews><sheetView workbookViewId=\"0\"${if (rtl) " rightToLeft=\"1\"" else ""}/></sheetViews>$data</worksheet>").toByteArray()
         sheets.append("<sheet name=\"${esc(sheetName(0))}\" sheetId=\"1\" r:id=\"rId1\"/>")
         wbRels.append("<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>")
         types.append("<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
