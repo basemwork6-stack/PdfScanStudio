@@ -147,8 +147,11 @@ object Ocr {
             val g0 = groups.lastOrNull()
             if (g0 != null && abs(baseOf(g0[0]) - baseOf(r)) < est(g0[0]) * 0.35f && r.line == g0[0].line) g0 += r else groups += arrayListOf(r)
         }
+        // a line of one or two words gets no extreme size (OCR boxes can be too tall or too short)
+        val pageSize = raw.map { est(it) }.sorted().let { if (it.isEmpty()) 12f else it[it.size / 2] }
         for (gr in groups) {
-            val size = gr.map { est(it) }.sorted()[gr.size / 2]
+            var size = gr.map { est(it) }.sorted()[gr.size / 2]
+            if (gr.size < 3) size = size.coerceIn(pageSize * 0.7f, pageSize * 1.6f)
             val base = gr.map { baseOf(it) }.sorted()[gr.size / 2]
             val sz = (size * k).coerceIn(4f, 120f)
             for (r in gr) out += DocLayout.Word(r.t, r.r.left * k, r.r.top * k, r.r.right * k, r.r.bottom * k, base * k,
@@ -169,11 +172,15 @@ object Ocr {
         }
         if (px.isEmpty()) return 0
         px.sortBy { android.graphics.Color.red(it) + android.graphics.Color.green(it) + android.graphics.Color.blue(it) }
-        val ink = px.subList(0, max(1, px.size / 8))
+        // light letters on a dark or coloured band: the ink is the lightest part
+        val mid = px[px.size / 2]
+        val darkBox = android.graphics.Color.red(mid) + android.graphics.Color.green(mid) + android.graphics.Color.blue(mid) < 330
+        val ink = if (darkBox) px.subList(px.size - max(1, px.size / 8), px.size) else px.subList(0, max(1, px.size / 8))
         val rr = ink.sumOf { android.graphics.Color.red(it) } / ink.size
         val gg = ink.sumOf { android.graphics.Color.green(it) } / ink.size
         val bb = ink.sumOf { android.graphics.Color.blue(it) } / ink.size
         val spread = maxOf(rr, gg, bb) - minOf(rr, gg, bb)
+        if (darkBox && minOf(rr, gg, bb) > 200) return 0xFFFFFF
         return if (spread < 40 && maxOf(rr, gg, bb) < 110) 0 else (rr shl 16) or (gg shl 8) or bb
     }
 
