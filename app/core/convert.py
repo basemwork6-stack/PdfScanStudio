@@ -227,7 +227,10 @@ def _seg_chars(span: dict, style) -> list:
         c = ch["c"]
         x0, x1 = ch["bbox"][0], ch["bbox"][2]
         w = x1 - x0
-        if unicodedata.category(c) == "Mn" and out:  # harakat stay with their letter
+        if unicodedata.category(c) == "Mn" and w < 0.3 and not (out and _AR.match(out[-1][1][:1])):
+            continue  # a stray mark after a number or at the start: it would corrupt the number
+        if unicodedata.category(c) == "Mn" and out:
+            # harakat stay with their letter
             out[-1] = out[-1][:1] + (out[-1][1] + c,) + out[-1][2:]
             continue
         x = (x0 + x1) / 2
@@ -240,6 +243,10 @@ def _seg_chars(span: dict, style) -> list:
             if not _AR.match(prev or " ") and after and _AR.match(after):
                 # at the start of a word some writers drop the article's alef: «الاسم» came out «لاسم»
                 out.append((lam["bbox"][2] + 0.01, "ا", style, lam["bbox"][2], lam["bbox"][2]))
+        elif (w < 0.3 and _AR.match(c) and k + 1 < len(chars) and _AR.match(chars[k + 1]["c"])
+              and abs(chars[k + 1]["bbox"][2] - x0) < 0.3 and chars[k + 1]["bbox"][2] - chars[k + 1]["bbox"][0] > 0.3):
+            # other ligatures written the same way («ميزان» came out «مزيان»): this letter follows the next one
+            x = chars[k + 1]["bbox"][0] - 0.01
         elif w < 0.3 and out:
             out[-1] = out[-1][:1] + (out[-1][1] + c,) + out[-1][2:]
             continue
@@ -257,7 +264,49 @@ def _line_dir(text: str) -> bool:
     return ar > 0 and ar >= lat * 0.6
 
 
-def _rows(segments: list) -> list:
+def _vrules(page) -> list:
+    """Vertical lines drawn on the page (table rules) as (x, y0, y1)."""
+    out = []
+    try:
+        drawings = page.get_drawings()
+    except Exception:
+        return out
+    for d in drawings:
+        for it in d.get("items", ()):
+            if it[0] == "l":
+                a, b = it[1], it[2]
+                if abs(a.x - b.x) < 1.0 and abs(a.y - b.y) > 4:
+                    out.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
+            elif it[0] == "re":
+                r = it[1]
+                if r.width < 2.0 and r.height > 4:
+                    out.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+                elif d.get("color") is not None and r.height > 4:  # outlined box: both sides are rules
+                    out += [(r.x0, r.y0, r.y1), (r.x1, r.y0, r.y1)]
+    return out
+
+
+def _kind(c: str) -> str:
+    c = c[:1]
+    if c.isdigit():
+        return "d"
+    if _AR.match(c):
+        return "a"
+    if c.isalpha():
+        return "l"
+    return ""
+
+
+def _glued_cells(a, b, size: float) -> bool:
+    """Two neighbouring cells with no rule between them («01120091النقدية», «8,474,336.52SAR»):
+    no space, a small gap and a change of script."""
+    ka, kb = _kind(a[1]), _kind(b[1])
+    if not ka or not kb or ka == kb or {ka, kb} == {"a"}:
+        return False
+    return b[3] - a[4] > size * 0.1
+
+
+def _rows(segments: list, rules: list | None = None) -> list:
     """Join pieces of the same visual line and rebuild the text in reading order from the
     position of every character (works whatever order the PDF stored the text in)."""
     segs = sorted(segments, key=lambda l: (l[0][1], l[0][0]))
@@ -289,9 +338,14 @@ def _rows(segments: list) -> list:
                 continue
             uniq.append(ch)
         # split at wide gaps (table cells / columns on the same baseline)
+        top = min(x[0][1] for x in r)
+        bottom = max(x[0][3] for x in r)
+        mid = (top + bottom) / 2
+        cuts = sorted(x for x, y0, y1 in (rules or ()) if y0 - 1 <= mid <= y1 + 1)
         pieces, cur = [], []
         for ch in uniq:
-            if cur and ch[1].strip() and ch[3] - max(c[4] for c in cur if c[1].strip() or True) > size * 2.0:
+            ruled = bool(cur) and (any(cur[-1][0] < x < ch[0] for x in cuts) or _glued_cells(cur[-1], ch, size))
+            if cur and (ruled or ch[1].strip() and ch[3] - max(c[4] for c in cur) > size * 2.0):
                 pieces.append(cur)
                 cur = []
             cur.append(ch)
@@ -412,7 +466,7 @@ def _blocks_from_dict(page) -> list:
                 chars += _seg_chars(s, st)
             if chars and "".join(c[1] for c in chars).strip():
                 segments.append((tuple(ln["bbox"]), chars, size))
-    return _paragraphs(_rows(segments), page.rect.width)
+    return _paragraphs(_rows(segments, _vrules(page)), page.rect.width)
 
 
 def _render(page, dpi: int) -> tuple[bytes, str] | tuple[None, None]:

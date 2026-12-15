@@ -200,6 +200,24 @@ def _gaps(intervals, lo, hi, min_gap):
 
 
 def refine_grid(g: Grid, lines: list) -> Grid:
+    return complete_grid(_refine_grid(g, lines))
+
+
+def complete_grid(g: Grid) -> Grid:
+    """Where a table has a missing border the detector leaves holes with no cell; text there
+    would be lost, so every hole becomes a cell of its own."""
+    cover = set()
+    for r0, c0, r1, c1 in g.cells:
+        for rr in range(r0, r1 + 1):
+            for cc in range(c0, c1 + 1):
+                cover.add((rr, cc))
+    holes = [(r, c, r, c) for r in range(len(g.ys) - 1) for c in range(len(g.xs) - 1) if (r, c) not in cover]
+    if holes:
+        g.cells = sorted(list(g.cells) + holes)
+    return g
+
+
+def _refine_grid(g: Grid, lines: list) -> Grid:
     """Ruled tables often have no line between data rows (or between two columns, e.g. account
     number and name): split such cells where the text clearly forms rows / columns."""
     def centre(l):
@@ -311,6 +329,20 @@ def _fix_number_columns(sh: Sheet):
                     cl.value = "0"
 
 
+def _fit_rows(sh: Sheet):
+    """Rows tall enough for cells with several lines, so no line is hidden."""
+    spans = {(r0, c0): r1 for r0, c0, r1, c1 in sh.merges}
+    for (r, c), cell in list(sh.cells.items()):
+        n = str(cell.value or "").count("\n") + 1
+        if n < 2:
+            continue
+        r1 = spans.get((r, c), r)
+        need = n * cell.size * 1.3 + 2
+        have = sum(sh.row_heights.get(rr, 15) for rr in range(r, r1 + 1))
+        if have < need:
+            sh.row_heights[r1] = min(409, sh.row_heights.get(r1, 15) + need - have)
+
+
 def page_to_sheet(name: str, lines: list, grids: list, pw: float) -> Sheet:
     sh = Sheet(name)
     all_text = " ".join(_line_text(l) for l in lines)
@@ -395,6 +427,10 @@ def page_to_sheet(name: str, lines: list, grids: list, pw: float) -> Sheet:
                 cell.fill = g.fills.get((r0, c0))
                 sc0, sc1 = cmap[c0], cmap[c1 + 1] - 1
                 sc1 = max(sc0, sc1)
+                prev = sh.cells.get((r + r0, sc0))
+                if prev is not None and prev.value and cell.value:  # two narrow cells fell on one column
+                    prev.value = (str(prev.value) + " " + str(cell.value)).strip()
+                    continue
                 sh.cells[(r + r0, sc0)] = cell
                 for rr in range(r + r0, r + r1 + 1):  # border on every cell of a merged range
                     for cc in range(sc0, sc1 + 1):
@@ -405,6 +441,7 @@ def page_to_sheet(name: str, lines: list, grids: list, pw: float) -> Sheet:
             r += len(g.ys) - 1
             last_bottom = g.ys[-1]
     _fix_number_columns(sh)
+    _fit_rows(sh)
     sh.col_widths = [max(4.0, xs[i + 1] - xs[i]) for i in range(ncol)]
     if sh.rtl:  # in a right-to-left sheet column A is on the right
         flip = lambda c: ncol - 1 - c  # noqa: E731
@@ -474,7 +511,7 @@ def as_number(v: str):
 
 
 def write_sheets(path: str, sheets: list[Sheet]):
-    fonts, fills, xfs = [("000000", 11.0, False, False)], [None], [(0, 0, 0, None, 0)]
+    fonts, fills, xfs = [("000000", 11.0, False, False)], [None], [(0, 0, 0, None, 0, False)]
     font_ix, fill_ix, xf_ix = {fonts[0]: 0}, {None: 0}, {xfs[0]: 0}
 
     def style(c: Cell, numfmt: int = 0) -> int:
@@ -485,7 +522,8 @@ def write_sheets(path: str, sheets: list[Sheet]):
         if c.fill not in fill_ix:
             fill_ix[c.fill] = len(fills)
             fills.append(c.fill)
-        xk = (font_ix[fk], fill_ix[c.fill], 1 if c.border else 0, c.halign, numfmt)
+        # several lines wrap; one line shrinks to fit so nothing is cut off or shown as ####
+        xk = (font_ix[fk], fill_ix[c.fill], 1 if c.border else 0, c.halign, numfmt, "\n" in str(c.value or ""))
         if xk not in xf_ix:
             xf_ix[xk] = len(xfs)
             xfs.append(xk)
@@ -561,11 +599,12 @@ def write_sheets(path: str, sheets: list[Sheet]):
                   '<border>' + "".join(f'<{s} style="thin"><color rgb="FF000000"/></{s}>' for s in ("left", "right", "top", "bottom"))
                   + '<diagonal/></border>')
     xf_xml = ""
-    for fo, fi, bo, ha, nf in xfs:
+    for fo, fi, bo, ha, nf, wr in xfs:
         fill_id = 0 if fi == 0 else fi + 1
         al = f' horizontal="{ha}"' if ha else ""
         xf_xml += (f'<xf numFmtId="{nf}" applyNumberFormat="1" fontId="{fo}" fillId="{fill_id}" borderId="{bo}" xfId="0" applyFont="1" applyFill="1" '
-                   f'applyBorder="1" applyAlignment="1"><alignment{al} vertical="center" wrapText="1"/></xf>')
+                   f'applyBorder="1" applyAlignment="1"><alignment{al} vertical="center" '
+                   f'{"wrapText" if wr else "shrinkToFit"}="1"/></xf>')
     styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
               '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
               f'<fonts count="{len(fonts)}">{font_xml}</fonts><fills count="{len(fills) + 1}">{fill_xml}</fills>'

@@ -414,8 +414,14 @@ def _x(t: str) -> str:
     return html.escape(t, quote=False)
 
 
+# an empty cell paragraph that doesn't make the row taller than the PDF's row
+_EMPTY_P = ('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'
+            '<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>')
+
+
 class _Docx:
     def __init__(self):
+        self.page = (11906, 16838)  # page size in twips (A4 portrait unless the PDF says otherwise)
         self.body = []
         self.media = []  # (name, bytes)
 
@@ -446,7 +452,7 @@ class _Docx:
         n = len(self.media) + 1
         name = f"image{n}.{ext}"
         self.media.append((name, data))
-        maxw = 481.0  # A4 text width with 2.2 cm margins
+        maxw = self.page[0] / 20.0 - 124.7  # page text width (2.2 cm margins)
         if width_pt > maxw:
             height_pt *= maxw / width_pt
             width_pt = maxw
@@ -518,7 +524,7 @@ class _Docx:
             while c < nc:
                 cell = cover.get((r, c))
                 if cell is None:
-                    tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths[c]}" w:type="dxa"/></w:tcPr><w:p/></w:tc>')
+                    tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths[c]}" w:type="dxa"/></w:tcPr>{_EMPTY_P}</w:tc>')
                     c += 1
                     continue
                 r0, c0, r1, c1 = cell
@@ -529,13 +535,17 @@ class _Docx:
                 shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>' if fill else ""
                 if r0 < r:
                     tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}<w:vMerge/>'
-                               f'<w:tcBorders>{borders}</w:tcBorders>{shd}</w:tcPr><w:p/></w:tc>')
+                               f'<w:tcBorders>{borders}</w:tcBorders>{shd}</w:tcPr>{_EMPTY_P}</w:tc>')
                 else:
                     vm = '<w:vMerge w:val="restart"/>' if r1 > r0 else ""
                     paras = []
                     box = (xs[c0], ys[r0], xs[c1 + 1], ys[r1 + 1])
                     for ln in cell_lines(cell):
                         lx0, lx1 = ln.bbox[0], ln.bbox[2]
+                        # Word's font may be wider than the PDF's: shrink lines that nearly fill the cell
+                        # so they stay on one line instead of wrapping out of sight
+                        avail = max(1.0, box[2] - box[0] - 3.0)
+                        shrink = min(1.0, 0.88 * avail / max(1.0, lx1 - lx0))
                         lm, rm = lx0 - box[0], box[2] - lx1
                         jc = ""
                         if abs(lm - rm) < max(3.0, (box[2] - box[0]) * 0.12) and lm > 3:
@@ -551,7 +561,7 @@ class _Docx:
                                 rp += "<w:b/><w:bCs/>"
                             if sp.color and sp.color != "000000":
                                 rp += f'<w:color w:val="{sp.color}"/>'
-                            hs = max(2, int(round(sp.size * 2)))
+                            hs = max(2, int(round(sp.size * 2 * shrink)))
                             rp += f'<w:sz w:val="{hs}"/><w:szCs w:val="{hs}"/>'
                             if _has_ar(sp.text):
                                 rp += "<w:rtl/>"
@@ -562,9 +572,9 @@ class _Docx:
                     tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}{vm}<w:tcBorders>{borders}</w:tcBorders>'
                                f'{shd}<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="30" w:type="dxa"/>'
                                f'<w:bottom w:w="0" w:type="dxa"/><w:right w:w="30" w:type="dxa"/></w:tcMar>'
-                               f'<w:vAlign w:val="center"/></w:tcPr>{"".join(paras) or "<w:p/>"}</w:tc>')
+                               f'<w:vAlign w:val="center"/></w:tcPr>{"".join(paras) or _EMPTY_P}</w:tc>')
                 c = c1 + 1
-            trs.append(f'<w:tr><w:trPr><w:trHeight w:val="{h}" w:hRule="exact"/><w:cantSplit/></w:trPr>{"".join(tcs)}</w:tr>')
+            trs.append(f'<w:tr><w:trPr><w:trHeight w:val="{h}" w:hRule="atLeast"/><w:cantSplit/></w:trPr>{"".join(tcs)}</w:tr>')
         if page_break_before:
             self.body.append('<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>')
         total = sum(widths)
@@ -583,7 +593,8 @@ class _Docx:
                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
                'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'
                + "".join(self.body) +
-               '<w:p/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+               '<w:p/><w:sectPr><w:pgSz w:w="%d" w:h="%d"%s/>' % (self.page[0], self.page[1],
+                                                                   ' w:orient="landscape"' if self.page[0] > self.page[1] else "") +
                '<w:pgMar w:top="1134" w:right="1247" w:bottom="1134" w:left="1247" w:header="708" w:footer="708" w:gutter="0"/>'
                '</w:sectPr></w:body></w:document>')
         exts = sorted({n.rsplit(".", 1)[1] for n, _ in self.media})
@@ -706,6 +717,8 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
     Pages without text (scans) are inserted as pictures, plus OCR text when ocr_func is given."""
     doc = fitz.open(src)
     out = _Docx()
+    if len(doc):
+        out.page = (int(round(doc[0].rect.width * 20)), int(round(doc[0].rect.height * 20)))
     for pno, page in enumerate(doc):
         first = True
         tables = []
