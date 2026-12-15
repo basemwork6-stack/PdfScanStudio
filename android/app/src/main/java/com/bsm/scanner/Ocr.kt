@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -98,33 +99,49 @@ object Ocr {
      * page points. Call from a background thread.
      */
     fun words(ctx: Context, src: Bitmap, k: Float): List<DocLayout.Word> {
-        val g = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        Canvas(g).drawBitmap(src, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }) })
+        // grey from the darkest channel: coloured text (red titles, blue links) stays dark for OCR
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        for (i in px.indices) { val c = px[i]; val m = minOf((c shr 16) and 255, (c shr 8) and 255, c and 255); px[i] = (0xFF shl 24) or (m shl 16) or (m shl 8) or m }
+        val g = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
         val tess = TessBaseAPI()
-        val out = ArrayList<DocLayout.Word>()
+        class Raw(val t: String, val r: android.graphics.Rect, val line: android.graphics.Rect)
+        val raw = ArrayList<Raw>()
         try {
             if (!tess.init(root(ctx).absolutePath, LANGS.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY))
                 throw RuntimeException("OCR init failed")
             tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
             tess.setImage(g)
             tess.utF8Text
-            val it = tess.resultIterator ?: return out
+            val it = tess.resultIterator ?: return emptyList()
             try {
                 it.begin()
                 do {
                     val t = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim() ?: continue
                     if (t.isEmpty() || it.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD) < 25f) continue
-                    val r = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
-                    val line = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE)
-                    val lh = line.height().coerceAtLeast(r.height()).toFloat()
-                    val size = (lh * 0.72f * k).coerceIn(4f, 120f)
-                    val base = (line.bottom - lh * 0.22f) * k
-                    out += DocLayout.Word(t, r.left * k, base - size * 0.8f, r.right * k, base + size * 0.2f, base,
-                        size, false, false, inkColour(src, r), "", hidden = true)
+                    raw += Raw(t, it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD), it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE))
                 } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
             } finally { it.delete() }
         } finally {
             tess.recycle(); g.recycle()
+        }
+        // font size from the word's height: Arabic boxes include letters above and below the line,
+        // digits and capitals are about 0.72 of the size; one size and baseline for each text line
+        fun est(r: Raw): Float = if (DocLayout.hasArabic(r.t)) r.r.height() / 1.2f else r.r.height() / 0.74f
+        fun baseOf(r: Raw): Float = if (DocLayout.hasArabic(r.t)) r.r.bottom - est(r) * 0.22f else r.r.bottom.toFloat()
+        val out = ArrayList<DocLayout.Word>()
+        val groups = ArrayList<ArrayList<Raw>>()
+        for (r in raw.sortedBy { baseOf(it) }) {
+            val g0 = groups.lastOrNull()
+            if (g0 != null && abs(baseOf(g0[0]) - baseOf(r)) < est(g0[0]) * 0.35f && r.line == g0[0].line) g0 += r else groups += arrayListOf(r)
+        }
+        for (gr in groups) {
+            val size = gr.map { est(it) }.sorted()[gr.size / 2]
+            val base = gr.map { baseOf(it) }.sorted()[gr.size / 2]
+            val sz = (size * k).coerceIn(4f, 120f)
+            for (r in gr) out += DocLayout.Word(r.t, r.r.left * k, r.r.top * k, r.r.right * k, r.r.bottom * k, base * k,
+                sz, false, false, inkColour(src, r.r), "", hidden = true)
         }
         return out
     }

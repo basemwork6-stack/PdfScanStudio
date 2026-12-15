@@ -26,6 +26,18 @@ object PdfConvert {
         }
     } catch (_: Throwable) { false }
 
+    /** Table lines drawn in a scan or photo (found at about 1600 px wide, enough for thin lines). */
+    private fun ruleLines(b: Bitmap, k: Float): List<DocLayout.Rule> {
+        val s = minOf(1f, 1600f / b.width)
+        val sb = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true) else b
+        val w = sb.width; val h = sb.height
+        val px = IntArray(w * h)
+        sb.getPixels(px, 0, w, 0, 0, w, h)
+        if (sb !== b) sb.recycle()
+        for (i in px.indices) { val c = px[i]; px[i] = (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 150 + (c and 255) * 29) shr 8 }
+        return DocLayout.findRules(px, w, h, k / s)
+    }
+
     /** Returns false when nothing could be read from the file. */
     fun run(ctx: Context, pdf: File, out: File, kind: Kind, exact: Boolean, progress: (Int, Int) -> Unit = { _, _ -> }): Boolean {
         PDDocument.load(pdf).use { doc ->
@@ -41,8 +53,13 @@ object PdfConvert {
                     // a scan: read the words from the picture
                     val dpi = 220f
                     val bmp: Bitmap = PDFRenderer(doc).renderImageWithDPI(i, dpi, ImageType.RGB)
-                    val words = try { Ocr.words(ctx, bmp, 72f / dpi) } finally { bmp.recycle() }
-                    page = DocLayout.Page(page.w, page.h, words, page.rules, page.fills, page.pics)
+                    val k = 72f / dpi
+                    val words: List<DocLayout.Word>; val rules: List<DocLayout.Rule>
+                    try {
+                        words = Ocr.words(ctx, bmp, k)
+                        rules = ruleLines(bmp, k)
+                    } finally { bmp.recycle() }
+                    page = DocLayout.Page(page.w, page.h, words, page.rules + rules, page.fills, page.pics)
                 }
                 pages += page
                 if (withBg) bgs += try { PdfShim.renderNoText(doc, i, 150f, DocLayout.eraseBoxes(page)) } catch (_: Throwable) { null }

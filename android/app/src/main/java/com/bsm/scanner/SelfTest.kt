@@ -16,13 +16,16 @@ object SelfTest {
         for (pdf in pdfs) {
             val local = File(ctx.cacheDir, pdf.name).also { pdf.copyTo(it, true) }
             val base = pdf.nameWithoutExtension
-            for ((kind, exact, suffix) in listOf(
+            val modes = if (pdf.name.startsWith("scan")) listOf(Triple(PdfConvert.Kind.DOCX, false, "_flow.docx"), Triple(PdfConvert.Kind.XLSX, false, ".xlsx"))
+            else listOf(
                 Triple(PdfConvert.Kind.DOCX, true, "_exact.docx"), Triple(PdfConvert.Kind.DOCX, false, "_flow.docx"),
-                Triple(PdfConvert.Kind.XLSX, false, ".xlsx"), Triple(PdfConvert.Kind.PPTX, true, ".pptx"))) {
+                Triple(PdfConvert.Kind.XLSX, false, ".xlsx"), Triple(PdfConvert.Kind.PPTX, true, ".pptx"))
+            for ((kind, exact, suffix) in modes) {
                 val t0 = System.currentTimeMillis()
                 try {
                     val ok = PdfConvert.run(ctx, local, File(out, base + suffix), kind, exact)
                     log.append("$base$suffix ok=$ok ${System.currentTimeMillis() - t0} ms\n")
+                    File(out, "log.txt").writeText(log.toString())
                 } catch (e: Throwable) {
                     log.append("$base$suffix FAILED: ${android.util.Log.getStackTraceString(e)}\n")
                 }

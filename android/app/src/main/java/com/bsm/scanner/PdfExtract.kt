@@ -23,14 +23,15 @@ object PdfExtract {
         val cb = p.cropBox
         val rot = ((p.rotation % 360) + 360) % 360
         val (w, h) = if (rot == 90 || rot == 270) cb.height to cb.width else cb.width to cb.height
+        val g = GfxCollector(p, images)
+        if (rot == 0) try { g.processPage(p) } catch (_: Throwable) {}
         val words = try {
-            val s = StyledStripper()
+            // table lines between letters also separate words (cells written without spaces)
+            val s = StyledStripper(g.rules.filter { !it.horizontal && it.x1 - it.x0 <= 3f })
             s.startPage = index + 1; s.endPage = index + 1
             s.getText(doc)
             s.words
         } catch (_: Throwable) { arrayListOf() }
-        val g = GfxCollector(p, images)
-        if (rot == 0) try { g.processPage(p) } catch (_: Throwable) {}
         return DocLayout.Page(w, h, words, g.rules, g.fills, g.pics)
     }
 
@@ -53,7 +54,7 @@ object PdfExtract {
      * positions: Arabic words are read right to left, so the text comes out in reading order
      * whatever order the PDF stored it in.
      */
-    private class StyledStripper : PDFTextStripper() {
+    private class StyledStripper(private val walls: List<DocLayout.Rule> = emptyList()) : PDFTextStripper() {
         val chars = ArrayList<Ch>()
 
         init {
@@ -93,14 +94,19 @@ object PdfExtract {
                 val lsize = l.map { it.size }.sorted()[l.size / 2]
                 val split = if (spaced) 0.55f * lsize else gapThreshold(l, lsize)
                 var cur = ArrayList<Ch>()
+                val lineRtl = l.any { it.arabic } && l.count { it.arabic } >= l.count { c -> c.u.any { it.isLetter() } && !c.arabic }
+                fun wall(a: Ch, b: Ch) = walls.any { r -> val x = (r.x0 + r.x1) / 2
+                    x > a.x1 - 1f && x < b.x0 + 1f && r.y0 < a.base && r.y1 > a.base - a.size * 0.5f }
                 for (c in l) {
                     if (c.kashida) { if (cur.isNotEmpty()) cur += c; continue }
-                    if (c.u.isBlank()) { if (cur.isNotEmpty()) { out += word(cur); cur = ArrayList() }; continue }
+                    if (c.u.isBlank()) { if (cur.isNotEmpty()) { out += word(cur, lineRtl); cur = ArrayList() }; continue }
                     val p = cur.lastOrNull { !it.mark }
-                    if (p != null && !c.mark && (c.x0 - p.x1 > split * min(p.size, c.size) / lsize || abs(c.size - p.size) > 0.3f * p.size)) { out += word(cur); cur = ArrayList() }
+                    // where Arabic meets digits or Latin letters, even a small gap starts a new word
+                    val scriptChange = p != null && !c.mark && p.arabic != c.arabic && (ltrChar(p) || ltrChar(c)) && c.x0 - p.x1 > 0.06f * lsize
+                    if (p != null && !c.mark && (scriptChange || wall(p, c) || c.x0 - p.x1 > split * min(p.size, c.size) / lsize || abs(c.size - p.size) > 0.3f * p.size)) { out += word(cur, lineRtl); cur = ArrayList() }
                     cur += c
                 }
-                if (cur.isNotEmpty()) out += word(cur)
+                if (cur.isNotEmpty()) out += word(cur, lineRtl)
             }
             return out
         }
@@ -123,9 +129,50 @@ object PdfExtract {
             return max(base, (low.last() + high.first()) / 2)
         }
 
-        private val open = "([{<«"; private val close = ")]}>»"
+        private fun ltrChar(c: Ch) = c.u.any { it.isDigit() || (it.isLetter() && !DocLayout.hasArabic(it.toString())) }
 
-        private fun word(all: List<Ch>): DocLayout.Word {
+        /** Digits and Latin words inside Arabic text are written left to right: put them back in that order. */
+        private fun fixRuns(text: String): String {
+            fun strong(ch: Char) = ch.isDigit() || (ch.isLetter() && !DocLayout.hasArabic(ch.toString()))
+            val sb = StringBuilder(); var i = 0
+            while (i < text.length) {
+                if (!strong(text[i])) { sb.append(text[i]); i++; continue }
+                var j = i
+                // a run: strong left-to-right characters, with . , : / - between them
+                while (j + 1 < text.length && (strong(text[j + 1]) || (text[j + 1] in ".,:/-_%" && j + 2 < text.length && strong(text[j + 2])))) j++
+                sb.append(text.substring(i, j + 1).reversed()); i = j + 1
+            }
+            return sb.toString()
+        }
+
+        private val open = "([{<«"; private val close = ")]}>»"
+        private fun mirror(ch: Char) = open.indexOf(ch).let { i -> if (i >= 0) close[i] else close.indexOf(ch).let { j -> if (j >= 0) open[j] else ch } }
+
+        /**
+         * Brackets in right-to-left text are drawn mirrored, so the PDF holds the shape seen, not the
+         * character typed. Turn them back, except inside left-to-right runs (Latin, numbers).
+         */
+        private fun brackets(t: String, arabicWord: Boolean, lineRtl: Boolean): String {
+            if (!lineRtl || t.none { it in open || it in close }) return t
+            fun strong(ch: Char?) = ch != null && (ch.isDigit() || (ch.isLetter() && !DocLayout.hasArabic(ch.toString())))
+            if (arabicWord) {
+                // some programs store the typed character, others the mirrored shape: only fix words
+                // whose brackets read backwards (a closing one first, or an opening one at the end)
+                var depth = 0; var wrong = t.last() in open
+                for (ch in t) { if (ch in open) depth++ else if (ch in close) { if (depth == 0) wrong = true else depth-- } }
+                if (!wrong) return t
+                return t.mapIndexed { i, ch ->
+                    if ((ch in open || ch in close) && !(strong(t.getOrNull(i - 1)) && strong(t.getOrNull(i + 1)))) mirror(ch) else ch
+                }.joinToString("")
+            }
+            // a Latin / number word: brackets at its edges belong to the right-to-left sentence
+            val lead = t.takeWhile { it in open || it in close }; val trail = t.takeLastWhile { it in open || it in close }
+            if (lead.isEmpty() && trail.isEmpty() || lead.length == t.length) return t
+            val mid = t.substring(lead.length, t.length - trail.length)
+            return trail.reversed().map { mirror(it) }.joinToString("") + mid + lead.reversed().map { mirror(it) }.joinToString("")
+        }
+
+        private fun word(all: List<Ch>, lineRtl: Boolean): DocLayout.Word {
             val cs = all.filter { !it.kashida }.ifEmpty { all }
             val rtl = cs.any { it.arabic }
             val ordered: List<Ch> = if (!rtl) cs else {
@@ -141,9 +188,8 @@ object PdfExtract {
                 bases.flatMap { listOf(it) + (attach[it] ?: emptyList()) }
             }
             var text = Normalizer.normalize(ordered.joinToString("") { it.u }, Normalizer.Form.NFKC)
-            if (rtl && text.isNotEmpty() && (text.first() in close || text.last() in open)) {
-                text = text.map { ch -> open.indexOf(ch).let { i -> if (i >= 0) close[i] else close.indexOf(ch).let { j -> if (j >= 0) open[j] else ch } } }.joinToString("")
-            }
+            if (rtl) text = fixRuns(text)
+            text = brackets(text, rtl, lineRtl)
             val size = cs.map { it.size }.sorted()[cs.size / 2]
             val x0 = all.minOf { it.x0 }; val x1 = all.maxOf { it.x1 }
             val base = cs.map { it.base }.sorted()[cs.size / 2]

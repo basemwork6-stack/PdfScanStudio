@@ -45,6 +45,7 @@ object DocLayout {
         val y0 = words.minOf { it.y0 }; val y1 = words.maxOf { it.y1 }
         val base = words.map { it.base }.sorted()[words.size / 2]
         val size = words.map { it.size }.sorted()[words.size / 2]
+        fun cy() = (y0 + y1) / 2
         val rtl: Boolean = run {
             val a = words.sumOf { w -> w.text.count { hasArabic(it.toString()) } }
             val l = words.sumOf { w -> w.text.count { it in 'A'..'Z' || it in 'a'..'z' } }
@@ -117,7 +118,8 @@ object DocLayout {
 
     // ------------------------------------------------------------------ tables
     class Cell(var r: Int, var c: Int, var rowSpan: Int = 1, var colSpan: Int = 1, val words: ArrayList<Word> = ArrayList(), var fill: Int? = null)
-    class Table(val xs: List<Float>, val ys: List<Float>, val cells: List<Cell>, val ruled: Boolean, val rtl: Boolean) {
+    class Table(val xs: List<Float>, val ys: List<Float>, val cells: List<Cell>, val ruled: Boolean, val rtl: Boolean,
+                val virtX: Set<Float> = emptySet(), val virtY: Set<Float> = emptySet()) {
         val x0 get() = xs.first(); val x1 get() = xs.last(); val y0 get() = ys.first(); val y1 get() = ys.last()
         fun contains(w: Word) = w.cx > x0 - 1 && w.cx < x1 + 1 && w.cy > y0 - 1 && w.cy < y1 + 1
     }
@@ -176,7 +178,7 @@ object DocLayout {
             val bx0 = g.minOf { it.x0 }; val bx1 = g.maxOf { it.x1 }
             val by0 = g.minOf { it.y0 }; val by1 = g.maxOf { it.y1 }
             if (bx1 - bx0 < 30f || by1 - by0 < 8f) continue
-            val ys = cluster(gh.map { (it.y0 + it.y1) / 2 }, 2.5f)
+            var ys = cluster(gh.map { (it.y0 + it.y1) / 2 }, 2.5f)
             if (ys.size < 2) continue
             val inside = page.words.filter { it.cx in bx0..bx1 && it.cy in by0..by1 }
             var xs: List<Float>
@@ -192,15 +194,49 @@ object DocLayout {
                 if (xs.size < 3) continue
             }
             if (xs.size < 2) continue
+            // columns and rows the program drew without a line: a clear gap in the text of a column
+            // (number | name), and text lines inside a tall row (ledgers draw no line under each row)
+            val virtX = HashSet<Float>(); val virtY = HashSet<Float>()
+            if (ruledCols) {
+                val sizeIn = inside.map { it.size }.sorted().let { if (it.isEmpty()) avg else it[it.size / 2] }
+                val extraX = ArrayList<Float>()
+                for (c in 0 until xs.size - 1) {
+                    val ws = inside.filter { it.cx > xs[c] && it.cx < xs[c + 1] }
+                    if (ws.size < 4) continue
+                    val inner = textColumns(ws, xs[c], xs[c + 1], sizeIn * 1.1f).drop(1).dropLast(1)
+                    for (x in inner) {
+                        val left = ws.filter { it.x1 < x }.map { (it.cy / sizeIn).toInt() }.toSet()
+                        val right = ws.filter { it.x0 > x }.map { (it.cy / sizeIn).toInt() }.toSet()
+                        if (left.size >= 3 && right.size >= 3) extraX += x
+                    }
+                }
+                if (extraX.isNotEmpty()) { xs = (xs + extraX).sorted(); virtX += extraX }
+                val ls = lines(inside)
+                val extraY = ArrayList<Float>()
+                for (r in 0 until ys.size - 1) {
+                    val band = ls.filter { it.cy() > ys[r] && it.cy() < ys[r + 1] }.sortedBy { it.y0 }
+                    for (k in 1 until band.size) {
+                        val a = band[k - 1]; val b = band[k]
+                        if (b.y0 - a.y1 < -1f) continue
+                        // a row break only where several columns change line together
+                        val colsA = a.words.map { w -> xs.indexOfLast { it <= w.cx } }.toSet()
+                        val colsB = b.words.map { w -> xs.indexOfLast { it <= w.cx } }.toSet()
+                        if (colsA.size >= 2 && colsB.size >= 2) extraY += (a.y1 + b.y0) / 2
+                    }
+                }
+                if (extraY.isNotEmpty()) { ys = (ys + extraY).sorted(); virtY += extraY }
+            }
             val nr = ys.size - 1; val nc = xs.size - 1
             // a frame around a block of text (or the whole page) is not a table
             if (nr * nc == 1) {
                 val ls = lines.count { it.y0 >= by0 && it.y1 <= by1 }
                 if (ls > 3 || (bx1 - bx0) * (by1 - by0) > page.w * page.h * 0.3f) continue
             }
-            fun vCovered(x: Float, ya: Float, yb: Float) = gv.filter { abs((it.x0 + it.x1) / 2 - x) < 3f }
+            fun straddles(x: Float, ya: Float, yb: Float) = inside.any { it.x0 < x - 1 && it.x1 > x + 1 && it.cy > ya && it.cy < yb }
+            fun straddlesY(y: Float, xa: Float, xb: Float) = inside.any { it.y0 < y - 1 && it.y1 > y + 1 && it.cx > xa && it.cx < xb }
+            fun vCovered(x: Float, ya: Float, yb: Float) = if (x in virtX) !straddles(x, ya, yb) else gv.filter { abs((it.x0 + it.x1) / 2 - x) < 3f }
                 .sumOf { (min(it.y1, yb) - max(it.y0, ya)).coerceAtLeast(0f).toDouble() } >= (yb - ya) * 0.5f
-            fun hCovered(y: Float, xa: Float, xb: Float) = gh.filter { abs((it.y0 + it.y1) / 2 - y) < 3f }
+            fun hCovered(y: Float, xa: Float, xb: Float) = if (y in virtY) !straddlesY(y, xa, xb) else gh.filter { abs((it.y0 + it.y1) / 2 - y) < 3f }
                 .sumOf { (min(it.x1, xb) - max(it.x0, xa)).coerceAtLeast(0f).toDouble() } >= (xb - xa) * 0.5f
             // owner[r][c] = index of the cell covering grid square r,c
             val owner = Array(nr) { IntArray(nc) { -1 } }
@@ -215,7 +251,7 @@ object DocLayout {
                 for (rr in r until r + rs) for (cc in c until c + cs) owner[rr][cc] = cells.size
                 cells += cell
             }
-            val t = Table(xs, ys, cells, true, inside.count { it.arabic } >= inside.size / 2 && inside.any { it.arabic })
+            val t = Table(xs, ys, cells, true, inside.count { it.arabic } >= inside.size / 2 && inside.any { it.arabic }, virtX, virtY)
             for (w in inside) {
                 val c = xs.indexOfLast { it <= w.cx }.coerceIn(0, nc - 1)
                 val r = ys.indexOfLast { it <= w.cy }.coerceIn(0, nr - 1)
@@ -474,9 +510,10 @@ object DocLayout {
         if (pageBreak || before > 4f) sb.append("<w:p><w:pPr>${if (pageBreak) "<w:pageBreakBefore/>" else ""}<w:spacing w:before=\"0\" w:after=\"0\" w:line=\"${tw(max(before, 1f)).coerceAtLeast(20)}\" w:lineRule=\"exact\"/></w:pPr></w:p>")
         val nc = t.xs.size - 1; val nr = t.ys.size - 1
         val cols = (0 until nc).map { t.xs[it + 1] - t.xs[it] }
-        val order = if (t.rtl) (nc - 1 downTo 0).toList() else (0 until nc).toList()
-        sb.append("<w:tbl><w:tblPr>")
-        if (t.rtl) sb.append("<w:bidiVisual/>")
+        // columns are written left to right as they look: phone apps (WPS and others) do not all
+        // honour right-to-left tables, and the look must not depend on that
+        val order = (0 until nc).toList()
+        sb.append("<w:tbl><w:tblPr><w:bidiVisual w:val=\"0\"/>")
         sb.append("<w:tblW w:w=\"${tw(t.x1 - t.x0)}\" w:type=\"dxa\"/><w:tblLayout w:type=\"fixed\"/>")
         val b = if (t.ruled) "single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000" else "nil"
         sb.append("<w:tblBorders><w:top w:val=\"$b\"/><w:left w:val=\"$b\"/><w:bottom w:val=\"$b\"/><w:right w:val=\"$b\"/><w:insideH w:val=\"$b\"/><w:insideV w:val=\"$b\"/></w:tblBorders>")
@@ -486,7 +523,9 @@ object DocLayout {
         val byPos = HashMap<Long, Cell>()
         for (cell in t.cells) for (r in cell.r until cell.r + cell.rowSpan) for (c in cell.c until cell.c + cell.colSpan) byPos[r * 1000L + c] = cell
         for (r in 0 until nr) {
-            sb.append("<w:tr><w:trPr><w:trHeight w:val=\"${tw(t.ys[r + 1] - t.ys[r])}\" w:hRule=\"atLeast\"/></w:trPr>")
+            // rows of one text line keep their height exactly, so a wider substitute font cannot stretch the table
+            val single = t.cells.filter { it.r == r && it.rowSpan == 1 }.all { lines(it.words).size <= 1 }
+            sb.append("<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"${tw(t.ys[r + 1] - t.ys[r])}\" w:hRule=\"${if (single) "exact" else "atLeast"}\"/></w:trPr>")
             var k = 0
             while (k < order.size) {
                 val c = order[k]
@@ -497,7 +536,21 @@ object DocLayout {
                 sb.append("<w:tc><w:tcPr><w:tcW w:w=\"${tw(w)}\" w:type=\"dxa\"/>")
                 if (span > 1) sb.append("<w:gridSpan w:val=\"$span\"/>")
                 if (cell.rowSpan > 1) sb.append(if (cell.r == r) "<w:vMerge w:val=\"restart\"/>" else "<w:vMerge/>")
+                if (t.ruled && (t.virtX.isNotEmpty() || t.virtY.isNotEmpty())) {
+                    // edges the original did not draw stay invisible
+                    val top = t.ys[r] in t.virtY; val bottom = t.ys[r + 1] in t.virtY
+                    val left = t.xs[cell.c] in t.virtX; val right = t.xs[cell.c + span] in t.virtX
+                    if (top || bottom || left || right) {
+                        sb.append("<w:tcBorders>")
+                        if (top) sb.append("<w:top w:val=\"nil\"/>")
+                        if (left) sb.append("<w:left w:val=\"nil\"/>")
+                        if (bottom) sb.append("<w:bottom w:val=\"nil\"/>")
+                        if (right) sb.append("<w:right w:val=\"nil\"/>")
+                        sb.append("</w:tcBorders>")
+                    }
+                }
                 cell.fill?.let { sb.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(it)}\"/>") }
+                if (single) sb.append("<w:noWrap/>")
                 sb.append("<w:vAlign w:val=\"center\"/></w:tcPr>")
                 if (cell.r == r) cellParas(cell, t.xs[cell.c], t.xs[cell.c + span], t.ys[r], sb)
                 else sb.append("<w:p/>")
@@ -613,10 +666,9 @@ object DocLayout {
                 prev = max(prev, b.y1)
             }
         }
-        val rtlDoc = pages.flatMap { it.words }.let { ws -> ws.count { it.arabic } * 2 > ws.size }
         val sect = "<w:sectPr><w:pgSz w:w=\"${tw(first.w)}\" w:h=\"${tw(first.h)}\"/>" +
             "<w:pgMar w:top=\"${tw(mT)}\" w:right=\"${tw(mR)}\" w:bottom=\"${tw(mB)}\" w:left=\"${tw(mL)}\" w:header=\"0\" w:footer=\"0\" w:gutter=\"0\"/>" +
-            (if (rtlDoc) "<w:bidi/>" else "") + "</w:sectPr>"
+            "</w:sectPr>"
         writeDocx(body, sect, rels, media, out)
     }
 
@@ -647,6 +699,66 @@ object DocLayout {
         zip(out, files)
     }
 
+    // ------------------------------------------------------------------ lines in a picture
+    /**
+     * Table lines in a scanned page or photo: long thin dark runs, horizontal and vertical.
+     * [lum] is the grey image (0..255) of [w] x [h] pixels; [k] turns pixels into points.
+     */
+    fun findRules(lum: IntArray, w: Int, h: Int, k: Float): List<Rule> {
+        if (w < 50 || h < 50) return emptyList()
+        // paper brightness per 32 px block, so shadows and uneven light do not count as ink
+        val bs = 32; val bw = (w + bs - 1) / bs; val bh = (h + bs - 1) / bs
+        val paper = IntArray(bw * bh)
+        for (by in 0 until bh) for (bx in 0 until bw) {
+            var m = 0
+            var y = by * bs; while (y < min(h, by * bs + bs)) { var x = bx * bs; while (x < min(w, bx * bs + bs)) { m = max(m, lum[y * w + x]); x += 2 }; y += 2 }
+            paper[by * bw + bx] = m
+        }
+        val dark = BooleanArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val p = paper[(y / bs) * bw + x / bs]
+            dark[y * w + x] = p > 60 && lum[y * w + x] < p * 0.86f
+        }
+        val out = ArrayList<Rule>()
+        fun collect(horizontal: Boolean) {
+            val n = if (horizontal) h else w; val len = if (horizontal) w else h
+            val minLen = if (horizontal) w / 9 else h / 22
+            // runs per scan line: start, end
+            val runs = ArrayList<IntArray>()   // line, a, b
+            for (i in 0 until n) {
+                var j = 0
+                while (j < len) {
+                    if (!(if (horizontal) dark[i * w + j] else dark[j * w + i])) { j++; continue }
+                    var e = j; var gap = 0; var last = j
+                    while (e < len && gap <= 2) { if (if (horizontal) dark[i * w + e] else dark[e * w + i]) { last = e; gap = 0 } else gap++; e++ }
+                    if (last - j >= minLen) runs += intArrayOf(i, j, last)
+                    j = e
+                }
+            }
+            // neighbouring scan lines with overlapping runs make one line; thick bands are not lines
+            val used = BooleanArray(runs.size)
+            for (a in runs.indices) {
+                if (used[a]) continue
+                used[a] = true
+                var l0 = runs[a][0]; var l1 = l0; var s0 = runs[a][1]; var s1 = runs[a][2]
+                var grew = true
+                while (grew) {
+                    grew = false
+                    for (b in a + 1 until runs.size) {
+                        if (used[b]) continue
+                        val r = runs[b]
+                        if (r[0] > l1 + 1) break
+                        if (r[0] >= l0 - 1 && r[2] > s0 && r[1] < s1) { used[b] = true; l1 = max(l1, r[0]); s0 = min(s0, r[1]); s1 = max(s1, r[2]); grew = true }
+                    }
+                }
+                if (l1 - l0 > 7) continue
+                out += if (horizontal) Rule(s0 * k, l0 * k, s1 * k, (l1 + 1) * k) else Rule(l0 * k, s0 * k, (l1 + 1) * k, s1 * k)
+            }
+        }
+        collect(true); collect(false)
+        return out
+    }
+
     // ------------------------------------------------------------------ exact layout
     /** Pieces of text placed at their own spot: one per line part (columns stay apart). */
     class Spot(val words: List<Word>, val rtl: Boolean) {
@@ -666,7 +778,7 @@ object DocLayout {
     /** Word boxes of a page whose text is invisible (OCR): the caller paints them out of the background. */
     fun eraseBoxes(page: Page): List<FloatArray> =
         if (page.words.any { !it.hidden }) emptyList()
-        else page.words.map { floatArrayOf(it.x0 - 1, it.base - it.size * 0.85f, it.x1 + 1, it.base + it.size * 0.3f) }
+        else page.words.map { floatArrayOf(it.x0 - 1.5f, min(it.y0, it.base - it.size * 0.8f) - 1.5f, it.x1 + 1.5f, max(it.y1, it.base + it.size * 0.25f) + 1.5f) }
 
     /**
      * Word file that looks like the PDF: each page's drawing (without its text) is the background,
@@ -798,11 +910,19 @@ object DocLayout {
         val files = LinkedHashMap<String, ByteArray>()
         val sheets = StringBuilder(); val wbRels = StringBuilder(); val types = StringBuilder()
         val fills = LinkedHashMap<Int, Int>()   // colour -> fill id
-        val xfs = LinkedHashMap<String, Int>()  // "bold|border|fill" -> style id
-        xfs["false|false|-1"] = 0
+        val xfs = LinkedHashMap<String, Int>()  // "bold|border|fill|numFmt" -> style id
+        xfs["false|false|-1|0"] = 0
         fun style(c: XCell): Int {
             val f = c.fill?.let { col -> fills.getOrPut(col and 0xFFFFFF) { fills.size + 2 } } ?: -1
-            return xfs.getOrPut("${c.bold}|${c.border}|$f") { xfs.size }
+            // numbers keep the look they had: 1,250,000 / 1,173.91
+            val t = c.text.trim()
+            val fmt = if (number(t) == null) 0 else when {
+                t.contains(',') && Regex("\\.\\d\\d$").containsMatchIn(t) -> 4
+                t.contains(',') -> 3
+                Regex("\\.\\d\\d$").containsMatchIn(t) -> 2
+                else -> 0
+            }
+            return xfs.getOrPut("${c.bold}|${c.border}|$f|$fmt") { xfs.size }
         }
         var n = 0
         for ((pi, page) in pages.withIndex()) {
@@ -900,9 +1020,9 @@ object DocLayout {
         for ((col, _) in fills) fillXml.append("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF${hex(col)}\"/><bgColor indexed=\"64\"/></patternFill></fill>")
         val xfXml = StringBuilder()
         for ((k, _) in xfs) {
-            val (bold, border, f) = k.split("|")
+            val (bold, border, f, fmt) = k.split("|")
             val fid = f.toInt().coerceAtLeast(0)
-            xfXml.append("<xf numFmtId=\"0\" fontId=\"${if (bold == "true") 1 else 0}\" fillId=\"$fid\" borderId=\"${if (border == "true") 1 else 0}\" xfId=\"0\"" +
+            xfXml.append("<xf numFmtId=\"$fmt\"${if (fmt != "0") " applyNumberFormat=\"1\"" else ""} fontId=\"${if (bold == "true") 1 else 0}\" fillId=\"$fid\" borderId=\"${if (border == "true") 1 else 0}\" xfId=\"0\"" +
                 (if (bold == "true") " applyFont=\"1\"" else "") + (if (fid > 0) " applyFill=\"1\"" else "") + (if (border == "true") " applyBorder=\"1\"" else "") +
                 (if (border == "true" || fid > 0) " applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>" else "/>"))
         }

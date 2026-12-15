@@ -488,8 +488,8 @@ class CameraActivity : BaseActivity() {
 
     private suspend fun handlePhoto(f: File) {
         when (mode) {
-            DOC -> { shots += f; if (!returnMode) finishShots() else updateDone() }
-            BATCH -> { shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
+            DOC -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; if (!returnMode) finishShots() else updateDone() }
+            BATCH -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             TIME -> {
                 withContext(Dispatchers.IO) {
                     val b = decode(f) ?: return@withContext
@@ -529,10 +529,11 @@ class CameraActivity : BaseActivity() {
                 f.delete()
                 runOcr(b)
             }
-            WORD, EXCEL -> { shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
+            WORD, EXCEL -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             BOARD -> {
                 withContext(Dispatchers.IO) {
-                    val b = decode(f) ?: return@withContext
+                    val b0 = decode(f) ?: return@withContext
+                    val b = try { straighten(b0) } catch (_: Throwable) { null } ?: b0
                     FileUtil.saveBitmap(cleanBoard(b), f, quality = 92)
                 }
                 shots += f
@@ -552,6 +553,32 @@ class CameraActivity : BaseActivity() {
                 cropQuestion.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(f)))
             }
         }
+    }
+
+    /** Finds the sheet of paper in the photo and turns it into a straight, flat page (or returns null). */
+    private fun straighten(b: Bitmap): Bitmap? {
+        val s = 400f / maxOf(b.width, b.height)
+        val sm = Bitmap.createScaledBitmap(b, maxOf(1, (b.width * s).toInt()), maxOf(1, (b.height * s).toInt()), true)
+        val w = sm.width; val h = sm.height
+        val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h); sm.recycle()
+        for (i in px.indices) { val c = px[i]; px[i] = (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 150 + (c and 255) * 29) shr 8 }
+        val q = DocDetect.quad(px, w, h) ?: return null
+        for (i in q.indices) q[i] /= s
+        val (ow, oh) = DocDetect.outSize(q)
+        if (ow < 200 || oh < 200) return null
+        val m = android.graphics.Matrix()
+        if (!m.setPolyToPoly(q, 0, floatArrayOf(0f, 0f, ow.toFloat(), 0f, ow.toFloat(), oh.toFloat(), 0f, oh.toFloat()), 0, 4)) return null
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        Canvas(out).apply { drawColor(Color.WHITE); drawBitmap(b, m, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)) }
+        return out
+    }
+
+    /** Document photo: straightened page when the paper's edges are clear. */
+    private fun straightenFile(f: File) {
+        val b = decode(f) ?: return
+        val st = try { straighten(b) } catch (_: Throwable) { null } ?: return
+        FileUtil.saveBitmap(st, f, quality = 92)
+        st.recycle()
     }
 
     /** Whiteboard / slide photo: even white background, stronger strokes. */
@@ -612,7 +639,8 @@ class CameraActivity : BaseActivity() {
                     out
                 }
                 dlg.dismiss()
-                DocTools.convertPdf(this@CameraActivity, pdf, pdf.name, kind)
+                // photos convert best as an editable document (a photo background would look blurred)
+                DocTools.convertPdf(this@CameraActivity, pdf, pdf.name, kind, exact = false)
             } catch (e: Throwable) {
                 dlg.dismiss()
                 Dialogs.message(this@CameraActivity, R.string.error, e.message ?: e.toString())

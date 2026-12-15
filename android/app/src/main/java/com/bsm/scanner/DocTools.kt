@@ -44,7 +44,8 @@ object DocTools {
      * Converts [pdf] to Word ("docx"), Excel ("xlsx") or PowerPoint ("pptx") and saves it to the save folder.
      * Word asks whether the result should look exactly like the PDF or be flowing, editable text.
      */
-    fun convertPdf(act: BaseActivity, pdf: File, name: String, kind: String) {
+    fun convertPdf(act: BaseActivity, pdf: File, name: String, kind: String, exact: Boolean? = null) {
+        if (exact != null) { withOcr(act, pdf) { convertNow(act, pdf, name, kind, exact) }; return }
         if (kind == "docx") {
             val items = arrayOf(act.getString(R.string.conv_exact) + "\n" + act.getString(R.string.conv_exact_hint),
                 act.getString(R.string.conv_flow) + "\n" + act.getString(R.string.conv_flow_hint))
