@@ -232,7 +232,14 @@ def _seg_chars(span: dict, style) -> list:
             continue
         x = (x0 + x1) / 2
         if w < 0.3 and c in _ALEFS and k + 1 < len(chars) and chars[k + 1]["c"] == "ل":
-            x = chars[k + 1]["bbox"][0] - 0.01
+            # lam-alef ligature: the alef belongs after the lam (left of it on the page)
+            lam = chars[k + 1]
+            x = lam["bbox"][0] - 0.01
+            prev = chars[k - 1]["c"] if k else ""
+            after = chars[k + 2]["c"] if k + 2 < len(chars) else ""
+            if not _AR.match(prev or " ") and after and _AR.match(after):
+                # at the start of a word some writers drop the article's alef: «الاسم» came out «لاسم»
+                out.append((lam["bbox"][2] + 0.01, "ا", style, lam["bbox"][2], lam["bbox"][2]))
         elif w < 0.3 and out:
             out[-1] = out[-1][:1] + (out[-1][1] + c,) + out[-1][2:]
             continue
@@ -299,6 +306,24 @@ def _rows(segments: list) -> list:
     return out
 
 
+def _fix_brackets(spans: list):
+    """Some PDF writers store the bracket shape seen in right-to-left text, others the typed
+    character: if the brackets read backwards (a closing one first), swap them."""
+    text = "".join(sp.text for sp in spans)
+    first = re.search(r"[()\[\]]", text)
+    if not first or first.group(0) not in ")]":
+        return
+    depth = 0
+    for ch in text:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+    swap = str.maketrans("()[]", ")(][")
+    for sp in spans:
+        sp.text = sp.text.translate(swap)
+
+
 def _make_line(chars: list, top: float, bottom: float):
     text = "".join(c[1] for c in chars)
     if not text.strip():
@@ -318,6 +343,7 @@ def _make_line(chars: list, top: float, bottom: float):
             res.append(Span(t, st.size, st.bold, st.italic, st.color, st.font))
     if not res:
         return None
+    _fix_brackets(res)
     res[0].text = res[0].text.lstrip() or res[0].text
     res[-1].text = res[-1].text.rstrip() or res[-1].text
     xs = [c[3] for c in chars if c[1].strip()] or [chars[0][3]]
@@ -510,13 +536,39 @@ def _group_ocr_lines(lines: list, pw: float) -> list:
     return out
 
 
+def prepare_scan(bgr):
+    """Photographed / scanned page: cut out of its background, straightened, same pixel size."""
+    from . import scan_tools
+    import cv2
+    h, w = bgr.shape[:2]
+    try:
+        out = scan_tools.deskew(scan_tools.flatten_page(bgr))
+    except Exception:
+        return bgr
+    if out.shape[:2] != (h, w):
+        out = cv2.resize(out, (w, h), interpolation=cv2.INTER_AREA)
+    return out
+
+
+def ocr_for_tables(ocr_lines, bgr):
+    """OCR on a copy without table rules (they confuse the reader into joining cells)."""
+    if not ocr_lines:
+        return None
+    from . import scan_tools
+    try:
+        return ocr_lines(scan_tools.without_rules(bgr))
+    except Exception:
+        return ocr_lines(bgr)
+
+
 def _scanned_page(page, dpi: int, ocr_lines, text_lines=None) -> PageModel:
     """text_lines: [(text, bbox_pt)] from an invisible text layer (no OCR needed)."""
     bgr = _page_bgr(page, dpi)
     f = dpi / 72.0
     pw, ph = page.rect.width, page.rect.height
     if text_lines is None:
-        res = ocr_lines(bgr) if ocr_lines else None
+        bgr = prepare_scan(bgr)
+        res = ocr_for_tables(ocr_lines, bgr)
         text_lines = [(t, (b[0] / f, b[1] / f, b[2] / f, b[3] / f)) for t, b, *_ in (res or []) if t.strip()]
     lines = []
     if text_lines:

@@ -242,3 +242,90 @@ def id_sheet(photo: np.ndarray, paper_w_mm: float, paper_h_mm: float, copies: in
             cv2.rectangle(sheet, (x - 1, y - 1), (x + w, y + h), (200, 200, 200), 1)
             n += 1
     return sheet, n
+
+
+# ------------------------------------------------------------------ scans before OCR
+def find_page(img: np.ndarray):
+    """Corners of a sheet of paper photographed on a background, or None."""
+    h, w = img.shape[:2]
+    f = 800 / max(h, w)
+    small = cv2.resize(img, (int(w * f), int(h * f))) if f < 1 else img.copy()
+    f = min(f, 1.0)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 40, 120)
+    edges = cv2.dilate(edges, np.ones((3, 3), np.uint8))
+    cnts, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    area = small.shape[0] * small.shape[1]
+    for c in sorted(cnts, key=cv2.contourArea, reverse=True)[:5]:
+        a = cv2.contourArea(c)
+        if a < area * 0.3 or a > area * 0.97:
+            continue
+        approx = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
+        if len(approx) == 4 and cv2.isContourConvex(approx):
+            # only a real sheet on a darker background (not a table frame on white paper)
+            m = np.zeros(gray.shape, np.uint8)
+            cv2.fillConvexPoly(m, approx.reshape(4, 2), 255)
+            inside, outside = gray[m > 0].mean(), gray[m == 0].mean() if (m == 0).any() else 255
+            if outside < inside - 25:
+                return approx.reshape(4, 2).astype(np.float32) / f
+            return None
+    return None
+
+
+def flatten_page(img: np.ndarray) -> np.ndarray:
+    """Cut a photographed sheet out of its background and straighten its perspective."""
+    pts = find_page(img)
+    if pts is None:
+        return img
+    s = pts.sum(axis=1)
+    d = np.diff(pts, axis=1).ravel()
+    tl, br = pts[np.argmin(s)], pts[np.argmax(s)]
+    tr, bl = pts[np.argmin(d)], pts[np.argmax(d)]
+    wd = int(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl)))
+    ht = int(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr)))
+    if wd < 100 or ht < 100:
+        return img
+    m = cv2.getPerspectiveTransform(np.array([tl, tr, br, bl], np.float32),
+                                    np.array([[0, 0], [wd - 1, 0], [wd - 1, ht - 1], [0, ht - 1]], np.float32))
+    return cv2.warpPerspective(img, m, (wd, ht), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def skew_angle(img: np.ndarray) -> float:
+    """Tilt of the page in degrees, from its long horizontal lines (table rules) or text rows."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    h, w = gray.shape
+    bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 12)
+    hor = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, w // 20), 1)))
+    src = hor if hor.sum() > 255 * w * 0.5 else cv2.dilate(bw, cv2.getStructuringElement(cv2.MORPH_RECT, (max(9, w // 60), 1)))
+    lines = cv2.HoughLinesP(src, 1, np.pi / 720, threshold=max(50, w // 8), minLineLength=w // 6, maxLineGap=w // 50)
+    if lines is None:
+        return 0.0
+    angles = []
+    for x1, y1, x2, y2 in lines[:, 0]:
+        a = np.degrees(np.arctan2(y2 - y1, x2 - x1))
+        if abs(a) < 12:
+            angles.append(a)
+    return float(np.median(angles)) if angles else 0.0
+
+
+def deskew(img: np.ndarray) -> np.ndarray:
+    a = skew_angle(img)
+    if abs(a) < 0.15:
+        return img
+    h, w = img.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), a, 1.0)
+    return cv2.warpAffine(img, m, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+
+
+def without_rules(img: np.ndarray) -> np.ndarray:
+    """Copy of the page with table lines and rules painted over (OCR reads cells better)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+    h, w = gray.shape
+    bw = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 25, 12)
+    hor = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(25, w // 30), 1)))
+    ver = cv2.morphologyEx(bw, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(25, h // 40))))
+    mask = cv2.dilate(hor | ver, np.ones((3, 3), np.uint8))
+    out = img.copy()
+    paper = np.median(img[bw == 0], axis=0) if (bw == 0).any() else 255
+    out[mask > 0] = paper
+    return out

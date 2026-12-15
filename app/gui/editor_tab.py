@@ -279,6 +279,7 @@ class PageView(QGraphicsView):
     clicked = Signal(QPointF)
     wheel_zoom = Signal(int)
     stroke_started = Signal(QPointF)
+    page_step = Signal(int)  # scrolling past the end of a page: +1 next page, -1 previous page
 
     def __init__(self):
         super().__init__()
@@ -325,8 +326,19 @@ class PageView(QGraphicsView):
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
             self.wheel_zoom.emit(1 if e.angleDelta().y() > 0 else -1)
-        else:
-            super().wheelEvent(e)
+            return
+        dy = e.angleDelta().y()
+        bar = self.verticalScrollBar()
+        down = dy < 0
+        at_edge = dy != 0 and (bar.value() >= bar.maximum() if down else bar.value() <= bar.minimum())
+        if not at_edge or e.modifiers() & Qt.ShiftModifier:
+            self._edge_push = 0
+            return super().wheelEvent(e)
+        # continuous scrolling: keep turning the wheel at the page edge to move to the next/previous page
+        self._edge_push = getattr(self, "_edge_push", 0) + abs(dy)
+        if self._edge_push >= (120 if bar.maximum() == 0 else 240):
+            self._edge_push = 0
+            self.page_step.emit(1 if down else -1)
 
     def _update_ring(self, p):
         if self.tool not in ("brush", "ai_erase") or self.page_item is None:
@@ -450,6 +462,7 @@ class EditorTab(QWidget):
         self._inline = None
         self.view.inline_active = lambda: self._inline is not None
         self.view.finish_inline = self.commit_inline
+        self.view.page_step.connect(self._scroll_page)
         self.view.wheel_zoom.connect(lambda d: self.set_zoom(self.zoom * (1.15 if d > 0 else 1 / 1.15)))
 
         self.thumbs = QListWidget()
@@ -480,6 +493,9 @@ class EditorTab(QWidget):
 
         self.page_label = QLabel(tr("لا يوجد ملف مفتوح — افتح ملف PDF أو صورة للبدء، أو اسحبه إلى هنا"))
         self.page_label.setObjectName("subtitle")
+        self.page_label.setCursor(Qt.PointingHandCursor)
+        self.page_label.setToolTip(tr("انقر للانتقال إلى صفحة معيّنة (Ctrl+G)"))
+        self.page_label.mousePressEvent = lambda e: self.ask_page()
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 4)
         lay.addWidget(tb)
@@ -523,6 +539,7 @@ class EditorTab(QWidget):
                                 else ("mdi6.chevron-left", "mdi6.chevron-right"))
         self._act(tb, "السابقة", prev_icon, lambda: self.go_to(self.page_no - 1), "PgUp")
         self._act(tb, "التالية", next_icon, lambda: self.go_to(self.page_no + 1), "PgDown")
+        self._act(tb, "انتقال إلى صفحة", "mdi6.book-arrow-right-outline", self.ask_page, "Ctrl+G")
         tb.addSeparator()
         self._act(tb, "تصغير", "mdi6.magnify-minus-outline", lambda: self.set_zoom(self.zoom / 1.2), "Ctrl+-")
         self.zoom_slider = QSlider(Qt.Horizontal)
@@ -1118,6 +1135,25 @@ class EditorTab(QWidget):
         self.thumbs.setCurrentRow(n)
         self.thumbs.blockSignals(False)
         self.render()
+
+    def _scroll_page(self, step):
+        n = self.page_no + step
+        if not self.doc or not (0 <= n < len(self.doc)):
+            return
+        self.go_to(n)
+        bar = self.view.verticalScrollBar()
+        bar.setValue(bar.minimum() if step > 0 else bar.maximum())
+
+    def ask_page(self):
+        if not self.doc or len(self.doc) < 2:
+            return
+        n, ok = QInputDialog.getInt(self, tr("انتقال إلى صفحة"),
+                                    tr("رقم الصفحة (1 - {n}):", n=len(self.doc)),
+                                    self.page_no + 1, 1, len(self.doc))
+        if ok:
+            self.go_to(n - 1)
+            bar = self.view.verticalScrollBar()
+            bar.setValue(bar.minimum())
 
     def set_zoom(self, z):
         self.zoom = max(0.2, min(6.0, z))

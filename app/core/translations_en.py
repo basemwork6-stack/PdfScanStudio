@@ -545,4 +545,7 @@ EN = {
     'ورق صور 13×18 سم': 'Photo paper 13×18 cm',
     'يستخدم محوّل Word المثبت في جهازك.': 'Uses the Word converter installed on your computer.',
     'اختر صورة شخصية': 'Choose a portrait photo',
+    "انتقال إلى صفحة": "Go to page",
+    "انقر للانتقال إلى صفحة معيّنة (Ctrl+G)": "Click to go to a page (Ctrl+G)",
+    "رقم الصفحة (1 - {n}):": "Page number (1 - {n}):",
 }

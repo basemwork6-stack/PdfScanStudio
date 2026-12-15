@@ -487,6 +487,94 @@ class _Docx:
         self.body.append(f'<w:tbl><w:tblPr>{vis}<w:tblW w:w="0" w:type="auto"/><w:tblBorders>{borders}</w:tblBorders>'
                          f'</w:tblPr><w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>')
 
+    def grid_table(self, g, lines, page_break_before=False):
+        """A ruled table as it looks on the page: columns left-to-right as printed (so every
+        viewer shows it the same), exact row heights and widths, merged cells, fills."""
+        xs, ys = g.xs, g.ys
+        nr, nc = len(ys) - 1, len(xs) - 1
+        widths = [max(1, int(round((xs[i + 1] - xs[i]) * 20))) for i in range(nc)]
+        anchor = {}
+        cover = {}
+        for cell in g.cells:
+            r0, c0, r1, c1 = cell
+            anchor[(r0, c0)] = cell
+            for rr in range(r0, r1 + 1):
+                for cc in range(c0, c1 + 1):
+                    cover[(rr, cc)] = cell
+
+        def cell_lines(cell):
+            r0, c0, r1, c1 = cell
+            x0, y0, x1, y1 = xs[c0], ys[r0], xs[c1 + 1], ys[r1 + 1]
+            return sorted([l for l in lines if x0 - 1 <= (l.bbox[0] + l.bbox[2]) / 2 <= x1 + 1
+                           and y0 - 1 <= (l.bbox[1] + l.bbox[3]) / 2 <= y1 + 1], key=lambda l: (l.bbox[1], l.bbox[0]))
+
+        borders = "".join(f'<w:{b} w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+                          for b in ("top", "left", "bottom", "right"))
+        trs = []
+        for r in range(nr):
+            h = max(1, int(round((ys[r + 1] - ys[r]) * 20)))
+            tcs = []
+            c = 0
+            while c < nc:
+                cell = cover.get((r, c))
+                if cell is None:
+                    tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{widths[c]}" w:type="dxa"/></w:tcPr><w:p/></w:tc>')
+                    c += 1
+                    continue
+                r0, c0, r1, c1 = cell
+                span = c1 - c0 + 1
+                w = sum(widths[c0:c1 + 1])
+                gs = f'<w:gridSpan w:val="{span}"/>' if span > 1 else ""
+                fill = g.fills.get((r0, c0))
+                shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>' if fill else ""
+                if r0 < r:
+                    tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}<w:vMerge/>'
+                               f'<w:tcBorders>{borders}</w:tcBorders>{shd}</w:tcPr><w:p/></w:tc>')
+                else:
+                    vm = '<w:vMerge w:val="restart"/>' if r1 > r0 else ""
+                    paras = []
+                    box = (xs[c0], ys[r0], xs[c1 + 1], ys[r1 + 1])
+                    for ln in cell_lines(cell):
+                        lx0, lx1 = ln.bbox[0], ln.bbox[2]
+                        lm, rm = lx0 - box[0], box[2] - lx1
+                        jc = ""
+                        if abs(lm - rm) < max(3.0, (box[2] - box[0]) * 0.12) and lm > 3:
+                            jc = '<w:jc w:val="center"/>'
+                        elif not ln.rtl and rm < lm:
+                            jc = '<w:jc w:val="right"/>'
+                        elif ln.rtl and lm < rm and lm < 4:
+                            jc = '<w:jc w:val="right"/>'  # mirrored in a bidi paragraph: left
+                        runs = []
+                        for sp in ln.spans:
+                            rp = ""
+                            if sp.bold:
+                                rp += "<w:b/><w:bCs/>"
+                            if sp.color and sp.color != "000000":
+                                rp += f'<w:color w:val="{sp.color}"/>'
+                            hs = max(2, int(round(sp.size * 2)))
+                            rp += f'<w:sz w:val="{hs}"/><w:szCs w:val="{hs}"/>'
+                            if _has_ar(sp.text):
+                                rp += "<w:rtl/>"
+                            runs.append(f'<w:r><w:rPr>{rp}</w:rPr><w:t xml:space="preserve">{_x(sp.text)}</w:t></w:r>')
+                        paras.append(f'<w:p><w:pPr>{"<w:bidi/>" if ln.rtl else ""}'
+                                     f'<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>{jc}</w:pPr>'
+                                     + "".join(runs) + "</w:p>")
+                    tcs.append(f'<w:tc><w:tcPr><w:tcW w:w="{w}" w:type="dxa"/>{gs}{vm}<w:tcBorders>{borders}</w:tcBorders>'
+                               f'{shd}<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="30" w:type="dxa"/>'
+                               f'<w:bottom w:w="0" w:type="dxa"/><w:right w:w="30" w:type="dxa"/></w:tcMar>'
+                               f'<w:vAlign w:val="center"/></w:tcPr>{"".join(paras) or "<w:p/>"}</w:tc>')
+                c = c1 + 1
+            trs.append(f'<w:tr><w:trPr><w:trHeight w:val="{h}" w:hRule="exact"/><w:cantSplit/></w:trPr>{"".join(tcs)}</w:tr>')
+        if page_break_before:
+            self.body.append('<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>')
+        total = sum(widths)
+        ind = int(round((xs[0] - 62.35) * 20))
+        grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
+        self.body.append(f'<w:tbl><w:tblPr><w:tblW w:w="{total}" w:type="dxa"/><w:tblInd w:w="{ind}" w:type="dxa"/>'
+                         '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="30" w:type="dxa"/><w:right w:w="30" w:type="dxa"/>'
+                         f'</w:tblCellMar></w:tblPr><w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>')
+        self.body.append('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>')
+
     def save(self, path: str):
         doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
@@ -625,13 +713,22 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
             tables = [t for t in page.find_tables().tables if t.row_count >= 2 and t.col_count >= 2]
         except Exception:
             tables = []
-        t_rects = [fitz.Rect(t.bbox) for t in tables]
-        items = []  # (y, kind, payload)
+        from .convert import _blocks_from_dict
+        from .xlsx_exact import _fills, _grid_from_table, refine_grid
+        page_blocks = _blocks_from_dict(page)
+        page_lines = [ln for blk in page_blocks for ln in blk.lines]
+        grids = []
         for t in tables:
-            items.append((t.bbox[1], "table", t))
+            g = _grid_from_table(t)
+            if g:
+                _fills(page, g)
+                grids.append(refine_grid(g, page_lines))
+        t_rects = [fitz.Rect(g.bbox) for g in grids]
+        items = []  # (y, kind, payload)
+        for g in grids:
+            items.append((g.bbox[1], "table", g))
         d = page.get_text("dict", sort=True)
         text_found = False
-        from .convert import _blocks_from_dict
         for b in d["blocks"]:  # pictures
             if b.get("type") != 1:
                 continue
@@ -639,7 +736,7 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
             if any(r.intersects(tr) and (r & tr).get_area() > 0.5 * max(1, r.get_area()) for tr in t_rects):
                 continue
             items.append((b["bbox"][1], "block", b))
-        for blk in _blocks_from_dict(page):  # text in reading order, whatever order the PDF stored it
+        for blk in page_blocks:  # text in reading order, whatever order the PDF stored it
             r = fitz.Rect(blk.bbox)
             if any(r.intersects(tr) and (r & tr).get_area() > 0.5 * max(1, r.get_area()) for tr in t_rects):
                 continue
@@ -660,11 +757,7 @@ def pdf_to_docx(src: str, dst: str, progress=None, ocr_func=None) -> int:
         for _, kind, payload in items:
             pb = first and pno > 0
             if kind == "table":
-                rows = [[visual_to_logical(_clean(c)) if c else "" for c in r] for r in payload.extract()]
-                rtl = any(_has_ar(" ".join(str(c or "") for c in r)) for r in rows)
-                if pb:
-                    out.para([], page_break_before=True)
-                out.table([[c if c is not None else "" for c in r] for r in rows], rtl=rtl)
+                out.grid_table(payload, page_lines, page_break_before=pb)
             elif kind == "block" and payload.get("type") == 1:
                 img = payload.get("image")
                 if img:

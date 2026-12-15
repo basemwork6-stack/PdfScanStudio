@@ -184,6 +184,90 @@ def _merge_cells(hor, ver, xs, ys) -> list:
     return sorted(cells)
 
 
+def _gaps(intervals, lo, hi, min_gap):
+    """Free stretches between lo..hi not covered by any interval (centres of gaps >= min_gap)."""
+    iv = sorted((max(lo, a), min(hi, b)) for a, b in intervals if b > lo and a < hi)
+    out = []
+    cur = None
+    for a, b in iv:
+        if cur is None:
+            cur = b
+            continue
+        if a - cur >= min_gap:
+            out.append(((cur + a) / 2, cur, a))
+        cur = max(cur, b)
+    return out
+
+
+def refine_grid(g: Grid, lines: list) -> Grid:
+    """Ruled tables often have no line between data rows (or between two columns, e.g. account
+    number and name): split such cells where the text clearly forms rows / columns."""
+    def centre(l):
+        return (l.bbox[0] + l.bbox[2]) / 2, (l.bbox[1] + l.bbox[3]) / 2
+
+    mine = [l for l in lines if g.xs[0] - 1 <= centre(l)[0] <= g.xs[-1] + 1 and g.ys[0] - 1 <= centre(l)[1] <= g.ys[-1] + 1]
+    if not mine:
+        return g
+    new_x, new_y = set(), set()
+    # columns: a gap inside one grid column with text on both sides in several rows
+    for c in range(len(g.xs) - 1):
+        a, b = g.xs[c], g.xs[c + 1]
+        col = [l for l in mine if a - 1 <= l.bbox[0] and l.bbox[2] <= b + 1]
+        for mid, ga, gb in _gaps([(l.bbox[0], l.bbox[2]) for l in col], a, b, 4.0):
+            left = sum(1 for l in col if l.bbox[2] <= ga + 0.5)
+            right = sum(1 for l in col if l.bbox[0] >= gb - 0.5)
+            if left >= 2 and right >= 2:
+                new_x.add(mid)
+    # rows: several text rows inside one grid row, seen in at least two columns
+    for r in range(len(g.ys) - 1):
+        a, b = g.ys[r], g.ys[r + 1]
+        band = [l for l in mine if a - 1 <= centre(l)[1] <= b + 1]
+        for mid, ga, gb in _gaps([(l.bbox[1], l.bbox[3]) for l in band], a, b, 0.6):
+            above = {round(centre(l)[0]) // 20 for l in band if l.bbox[3] <= ga + 0.3}
+            below = {round(centre(l)[0]) // 20 for l in band if l.bbox[1] >= gb - 0.3}
+            if len(above) >= 2 and len(below) >= 2:
+                new_y.add(mid)
+    if not new_x and not new_y:
+        return g
+    xs = sorted(set(g.xs) | new_x)
+    ys = sorted(set(g.ys) | new_y)
+    xi = {x: i for i, x in enumerate(xs)}
+    yi = {y: i for i, y in enumerate(ys)}
+    cells = []
+    fills = {}
+    for (r0, c0, r1, c1) in g.cells:
+        R0, R1 = yi[g.ys[r0]], yi[g.ys[r1 + 1]] - 1
+        C0, C1 = xi[g.xs[c0]], xi[g.xs[c1 + 1]] - 1
+        box_lines = [l for l in mine if g.xs[c0] - 1 <= centre(l)[0] <= g.xs[c1 + 1] + 1
+                     and g.ys[r0] - 1 <= centre(l)[1] <= g.ys[r1 + 1] + 1]
+        # a new boundary splits this cell only if no text crosses it
+        def cuts(lo, hi, pos, a, b, tol, new):
+            out = []
+            for i in range(lo, hi):
+                v = pos[i]
+                if not box_lines:
+                    if v in new:  # empty cells follow the rows / columns found in the text
+                        out.append(i)
+                    continue
+                if any(l.bbox[a] < v - tol and l.bbox[b] > v + tol for l in box_lines):
+                    continue
+                if any(l.bbox[b] <= v + tol for l in box_lines) and any(l.bbox[a] >= v - tol for l in box_lines):
+                    out.append(i)
+            return out
+        # a boundary splits this cell only if no text crosses it and there is text on both sides
+        cut_x = cuts(C0 + 1, C1 + 1, xs, 0, 2, 0.5, new_x)
+        cut_y = cuts(R0 + 1, R1 + 1, ys, 1, 3, 0.3, new_y)
+        bx = [C0] + cut_x + [C1 + 1]
+        by = [R0] + cut_y + [R1 + 1]
+        col = g.fills.get((r0, c0))
+        for i in range(len(by) - 1):
+            for j in range(len(bx) - 1):
+                cells.append((by[i], bx[j], by[i + 1] - 1, bx[j + 1] - 1))
+                if col:
+                    fills[(by[i], bx[j])] = col
+    return Grid(xs, ys, sorted(cells), fills)
+
+
 # ------------------------------------------------------------------ page -> sheet
 def _line_text(ln: Line) -> str:
     return "".join(s.text for s in ln.spans).strip()
@@ -208,6 +292,23 @@ def _cell_from_lines(lines: list, box) -> Cell:
     else:
         c.halign = "left"
     return c
+
+
+_LOOKS_ZERO = {"ه", "٥", "o", "O", "ہ", "ة", "°", "0"}
+
+
+def _fix_number_columns(sh: Sheet):
+    """In a column of numbers, OCR sometimes reads 0 as an Arabic letter (ه / ٥): read it back."""
+    cols: dict[int, list] = {}
+    for (r, c), cell in sh.cells.items():
+        if cell.value and cell.value.strip():
+            cols.setdefault(c, []).append(cell)
+    for cells in cols.values():
+        nums = sum(1 for cl in cells if as_number(cl.value)[0] is not None)
+        if len(cells) >= 3 and nums >= 0.6 * len(cells):
+            for cl in cells:
+                if cl.value.strip() in _LOOKS_ZERO:
+                    cl.value = "0"
 
 
 def page_to_sheet(name: str, lines: list, grids: list, pw: float) -> Sheet:
@@ -303,6 +404,7 @@ def page_to_sheet(name: str, lines: list, grids: list, pw: float) -> Sheet:
                     sh.merges.append((r + r0, sc0, r + r1, sc1))
             r += len(g.ys) - 1
             last_bottom = g.ys[-1]
+    _fix_number_columns(sh)
     sh.col_widths = [max(4.0, xs[i + 1] - xs[i]) for i in range(ncol)]
     if sh.rtl:  # in a right-to-left sheet column A is on the right
         flip = lambda c: ncol - 1 - c  # noqa: E731
@@ -338,13 +440,44 @@ def _esc(t: str) -> str:
 
 
 _NUM = re.compile(r"-?\d+(\.\d+)?")
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
+
+
+def as_number(v: str):
+    """'310,504.45' / '310.504,45' / '٣١٠٫٥' -> ('310504.45', number format id) or (None, 0).
+    Keeps codes with leading zeros as text."""
+    t = (v or "").strip().translate(_DIGITS).replace(" ", "")
+    if not t or len(t) > 20:
+        return None, 0
+    neg = False
+    if t.startswith("(") and t.endswith(")"):
+        neg, t = True, t[1:-1]
+    if t.startswith("-"):
+        neg, t = True, t[1:]
+    if not re.fullmatch(r"[\d.,]+", t) or not t[0].isdigit() or not t[-1].isdigit():
+        return None, 0
+    m = re.fullmatch(r"(\d{1,3}(?:[.,]\d{3})*)[.,](\d{1,2})", t)
+    if m and (len(m.group(1)) > 3 or len(m.group(2)) == 2):
+        whole = re.sub(r"[.,]", "", m.group(1))
+        num, fmt = f"{whole}.{m.group(2)}", 4 if len(m.group(2)) == 2 else 0
+    elif re.fullmatch(r"\d{1,3}(,\d{3})+", t):
+        num, fmt = t.replace(",", ""), 3
+    elif re.fullmatch(r"\d+(\.\d+)?", t):
+        num, fmt = t, 0
+    else:
+        return None, 0
+    if len(num) > 1 and num.startswith("0") and not num.startswith("0."):
+        return None, 0
+    if len(num.split(".")[0]) > 15:
+        return None, 0
+    return ("-" + num) if neg else num, fmt
 
 
 def write_sheets(path: str, sheets: list[Sheet]):
-    fonts, fills, xfs = [("000000", 11.0, False, False)], [None], [(0, 0, 0, None)]
+    fonts, fills, xfs = [("000000", 11.0, False, False)], [None], [(0, 0, 0, None, 0)]
     font_ix, fill_ix, xf_ix = {fonts[0]: 0}, {None: 0}, {xfs[0]: 0}
 
-    def style(c: Cell) -> int:
+    def style(c: Cell, numfmt: int = 0) -> int:
         fk = (c.color or "000000", round(c.size, 1), c.bold, c.italic)
         if fk not in font_ix:
             font_ix[fk] = len(fonts)
@@ -352,7 +485,7 @@ def write_sheets(path: str, sheets: list[Sheet]):
         if c.fill not in fill_ix:
             fill_ix[c.fill] = len(fills)
             fills.append(c.fill)
-        xk = (font_ix[fk], fill_ix[c.fill], 1 if c.border else 0, c.halign)
+        xk = (font_ix[fk], fill_ix[c.fill], 1 if c.border else 0, c.halign, numfmt)
         if xk not in xf_ix:
             xf_ix[xk] = len(xfs)
             xfs.append(xk)
@@ -378,12 +511,12 @@ def write_sheets(path: str, sheets: list[Sheet]):
             cells = []
             for c, cell in sorted(rows.get(r, []), key=lambda t: t[0]):
                 ref = f"{_col_name(c)}{r + 1}"
-                s = style(cell)
                 v = (cell.value or "").strip()
-                num = v.replace(",", "")
+                num, fmt = as_number(v)
+                s = style(cell, fmt)
                 if not v:
                     cells.append(f'<c r="{ref}" s="{s}"/>')
-                elif _NUM.fullmatch(num) and len(num) < 16 and not (len(num) > 1 and num.startswith("0") and "." not in num):
+                elif num is not None:
                     cells.append(f'<c r="{ref}" s="{s}"><v>{num}</v></c>')
                 else:
                     cells.append(f'<c r="{ref}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{_esc(v)}</t></is></c>')
@@ -392,24 +525,28 @@ def write_sheets(path: str, sheets: list[Sheet]):
                        for i, w in enumerate(sh.col_widths))
         merges = ""
         if sh.merges:
-            seen = set()
+            taken = set()
             ms = []
             for (r0, c0, r1, c1) in sh.merges:
                 a, b = min(c0, c1), max(c0, c1)
-                key = (r0, a, r1, b)
-                if key in seen or (r0 == r1 and a == b):
+                if r0 == r1 and a == b:
                     continue
-                seen.add(key)
+                area = {(rr, cc) for rr in range(r0, r1 + 1) for cc in range(a, b + 1)}
+                if area & taken:  # Excel refuses overlapping merged ranges
+                    continue
+                taken |= area
                 ms.append(f'<mergeCell ref="{_col_name(a)}{r0 + 1}:{_col_name(b)}{r1 + 1}"/>')
             if ms:
                 merges = f'<mergeCells count="{len(ms)}">{"".join(ms)}</mergeCells>'
         view = '<sheetView workbookViewId="0"' + (' rightToLeft="1"' if sh.rtl else "") + ' showGridLines="0"/>'
         sheet_xml.append((n, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                           '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                          '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
                           f'<sheetViews>{view}</sheetViews><sheetFormatPr defaultRowHeight="15"/>'
                           + (f"<cols>{cols}</cols>" if cols else "")
                           + "<sheetData>" + "".join(xml_rows) + "</sheetData>" + merges
                           + '<pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/>'
+                          '<pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/>'
                           '</worksheet>'))
     if not sheet_xml:
         sheet_xml = [("Sheet1", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -424,10 +561,10 @@ def write_sheets(path: str, sheets: list[Sheet]):
                   '<border>' + "".join(f'<{s} style="thin"><color rgb="FF000000"/></{s}>' for s in ("left", "right", "top", "bottom"))
                   + '<diagonal/></border>')
     xf_xml = ""
-    for fo, fi, bo, ha in xfs:
+    for fo, fi, bo, ha, nf in xfs:
         fill_id = 0 if fi == 0 else fi + 1
         al = f' horizontal="{ha}"' if ha else ""
-        xf_xml += (f'<xf numFmtId="0" fontId="{fo}" fillId="{fill_id}" borderId="{bo}" xfId="0" applyFont="1" applyFill="1" '
+        xf_xml += (f'<xf numFmtId="{nf}" applyNumberFormat="1" fontId="{fo}" fillId="{fill_id}" borderId="{bo}" xfId="0" applyFont="1" applyFill="1" '
                    f'applyBorder="1" applyAlignment="1"><alignment{al} vertical="center" wrapText="1"/></xf>')
     styles = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
               '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -471,7 +608,7 @@ def write_sheets(path: str, sheets: list[Sheet]):
 
 
 # ------------------------------------------------------------------ entry point
-def pdf_to_xlsx_exact(src: str, dst: str, progress=None, ocr_lines=None, dpi: int = 200) -> int:
+def pdf_to_xlsx_exact(src: str, dst: str, progress=None, ocr_lines=None, dpi: int = 200, one_sheet: bool = True) -> int:
     doc = fitz.open(src)
     sheets = []
     try:
@@ -493,36 +630,111 @@ def pdf_to_xlsx_exact(src: str, dst: str, progress=None, ocr_lines=None, dpi: in
             else:
                 bgr = convert._page_bgr(page, dpi)
                 f = 72.0 / dpi
+                if not words:
+                    bgr = convert.prepare_scan(bgr)
                 grids = grids_from_image(bgr, f)
                 if words:
                     lines = [ln for b in convert._blocks_from_dict(page) for ln in b.lines]
                 elif ocr_lines:
-                    for t, b, wl in (ocr_lines(bgr) or []):
-                        # split OCR lines at table rulings: use words when available
-                        pieces = _split_words(wl, grids, f) if wl and grids else [(t, b)]
-                        for pt, pb in pieces:
-                            bb = (pb[0] * f, pb[1] * f, pb[2] * f, pb[3] * f)
-                            txt = _clean(pt)
-                            lines.append(Line(bb, [Span(txt, convert._fit_size(txt, bb))], _has_ar(txt)))
+                    pieces_all = []
+                    for t, b, wl in (convert.ocr_for_tables(ocr_lines, bgr) or []):
+                        # split OCR lines at table rulings and wide gaps: use the words
+                        pieces_all += _split_words(wl, grids, f) if wl else [(t, b)]
+                    if pieces_all:
+                        _, colors = convert.erase_text(bgr, [pb for _, pb in pieces_all])
+                    for (pt, pb), col in zip(pieces_all, colors if pieces_all else []):
+                        bb = (pb[0] * f, pb[1] * f, pb[2] * f, pb[3] * f)
+                        txt = _clean(pt)
+                        lines.append(Line(bb, [Span(txt, convert._fit_size(txt, bb), color=_ink(col))], _has_ar(txt)))
+            grids = [refine_grid(g, lines) for g in grids]
             sheets.append(page_to_sheet(f"{pno + 1}", lines, grids, page.rect.width))
             if progress:
                 progress(pno + 1, len(doc))
     finally:
         doc.close()
+    if one_sheet and len(sheets) > 1:
+        sheets = [join_sheets(sheets)]
     write_sheets(dst, sheets)
     return len(sheets)
 
 
+def _sig(sh: Sheet, r: int):
+    return tuple(sorted((c, (v.value or "").strip()) for (rr, c), v in sh.cells.items() if rr == r and (v.value or "").strip()))
+
+
+def join_sheets(sheets: list[Sheet]) -> Sheet:
+    """All pages in one continuous sheet; the page header repeated on every page is kept once."""
+    first = sheets[0]
+    out = Sheet("1", dict(first.cells), list(first.merges), list(first.col_widths), dict(first.row_heights), first.rtl)
+    rows = sorted({r for r, _ in first.cells} | set(first.row_heights))
+    header = set()
+    for r in rows:
+        vals = [v.value for (rr, _), v in first.cells.items() if rr == r and v.value]
+        if sum(1 for v in vals if _NUM.fullmatch(str(v).replace(",", "").strip())) >= 2:
+            break
+        sig = _sig(first, r)
+        if sig:
+            header.add(sig)
+    offset = (max(rows) + 1) if rows else 0
+    for sh in sheets[1:]:
+        srows = sorted({r for r, _ in sh.cells} | set(sh.row_heights))
+        skip = set()
+        for r in srows:  # leading rows that repeat the first page's header
+            sig = _sig(sh, r)
+            if not sig or sig in header:
+                skip.add(r)
+            else:
+                break
+        keep = [r for r in srows if r not in skip]
+        if not keep:
+            continue
+        base = min(keep)
+        for (r, c), v in sh.cells.items():
+            if r not in skip:
+                out.cells[(r - base + offset, c)] = v
+        for r, h in sh.row_heights.items():
+            if r not in skip:
+                out.row_heights[r - base + offset] = h
+        for (r0, c0, r1, c1) in sh.merges:
+            if r0 not in skip:
+                out.merges.append((r0 - base + offset, c0, r1 - base + offset, c1))
+        if len(sh.col_widths) > len(out.col_widths):
+            out.col_widths += sh.col_widths[len(out.col_widths):]
+        offset += max(keep) - base + 1
+    return out
+
+
+def _ink(col: str) -> str:
+    """Keep real colours (red SAR, blue headings); dark greys become black."""
+    try:
+        r, g, b = int(col[0:2], 16), int(col[2:4], 16), int(col[4:6], 16)
+    except Exception:
+        return "000000"
+    if max(r, g, b) - min(r, g, b) < 60:
+        return "000000"
+    return col
+
+
 def _split_words(words, grids, f):
-    """Group the words of one OCR line by the table cell they fall in."""
+    """Group the words of one OCR line by the table cell they fall in (or at wide gaps)."""
     groups: dict = {}
     order = []
+    ws = sorted(words, key=lambda t: t[1][0])
+    gap_id = 0
+    prev = None
+    gap_of = {}
+    for w, b in ws:
+        h = b[3] - b[1]
+        if prev is not None and b[0] - prev[2] > max(h * 1.5, 12):
+            gap_id += 1
+        gap_of[id(b)] = gap_id
+        prev = b
     for w, b in words:
         cx, cy = (b[0] + b[2]) / 2 * f, (b[1] + b[3]) / 2 * f
-        key = None
+        key = ("gap", gap_of.get(id(b), 0))
         for gi, g in enumerate(grids):
             if g.xs[0] <= cx <= g.xs[-1] and g.ys[0] <= cy <= g.ys[-1]:
-                key = (gi, max(i for i, x in enumerate(g.xs) if x <= cx))
+                key = (gi, max(i for i, x in enumerate(g.xs) if x <= cx), gap_of.get(id(b), 0))
                 break
         if key not in groups:
             groups[key] = []

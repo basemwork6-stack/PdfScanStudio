@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import html
 
 import pymupdf as fitz  # PyMuPDF
@@ -100,43 +101,71 @@ def _has_arabic(text: str) -> bool:
     return any("\u0600" <= ch <= "\u06FF" or "\u0750" <= ch <= "\u077F" or "\uFB50" <= ch <= "\uFEFF" for ch in text)
 
 
+_glyph_cache: dict[str, "fitz.Font | None"] = {}
+
+
+def _font_obj(path: str):
+    if path not in _glyph_cache:
+        try:
+            _glyph_cache[path] = fitz.Font(fontfile=path)
+        except Exception:
+            _glyph_cache[path] = None
+    return _glyph_cache[path]
+
+
 def _font_supports(path: str, text: str) -> bool:
-    try:
-        f = fitz.Font(fontfile=path)
-        return all(f.has_glyph(ord(ch)) for ch in set(text) if not ch.isspace())
-    except Exception:
-        return False
+    f = _font_obj(path)
+    return f is not None and all(f.has_glyph(ord(ch)) for ch in set(text) if not ch.isspace())
 
 
 def resolve_font(family: str | None, text: str, bold: bool = False) -> tuple[str | None, bool]:
-    """Pick a font file for the text. Returns (path, used_requested_font)."""
-    from .fonts import font_file
-    path = None
+    """Font file of the chosen family. Returns (path, covers_all_text). When the chosen font lacks some
+    letters (e.g. a Latin-only font for Arabic) only those words get a fallback font."""
+    from .fonts import styled_font_file
     if family:
-        if bold:
-            path = font_file(family + " Bold")
-        path = path or font_file(family)
-        if path and _font_supports(path, text):
-            return path, True
-    fallback = find_arabic_font()
-    return fallback, False if family else True
+        path = styled_font_file(family, bold)
+        if path:
+            return path, _font_supports(path, text)
+        return find_arabic_font(), False
+    return find_arabic_font(), True
+
+
+def _font_html(text: str, font_path: str | None, fallback: str | None) -> str:
+    """Escaped HTML for the text; words the main font can't draw get the fallback font."""
+    def esc(line):
+        if not font_path or not fallback or fallback == font_path:
+            return html.escape(line)
+        out = []
+        for part in re.split(r"(\s+)", line):
+            if part and not part.isspace() and not _font_supports(font_path, part):
+                out.append('<span class="fb">%s</span>' % html.escape(part))
+            else:
+                out.append(html.escape(part))
+        return "".join(out)
+    return "<br>".join(esc(line) for line in text.split("\n"))
 
 
 def insert_text_ex(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float = 14,
                    color=(0, 0, 0), bold: bool = False, align: str = "auto", family: str | None = None):
-    """Insert (Arabic or Latin) text into a box with an installed font. Returns (fitted, final_rect)."""
-    font_path, _ = resolve_font(family, text, bold)
+    """Insert (Arabic or Latin) text into a box with the chosen font. Returns (fitted, final_rect)."""
+    font_path, complete = resolve_font(family, text, bold)
+    fallback = None if complete else find_arabic_font()
     css, archive = "", None
     if font_path:
-        folder, name = os.path.split(font_path)
-        css = "@font-face {font-family: appfont; src: url(%s);} * {font-family: appfont;}" % name
-        archive = fitz.Archive(folder)
+        archive = fitz.Archive()
+        archive.add(os.path.dirname(font_path))
+        css = "@font-face {font-family: appfont; src: url(%s);} * {font-family: appfont;}" % os.path.basename(font_path)
+        if fallback and fallback != font_path:
+            if os.path.dirname(fallback) != os.path.dirname(font_path):
+                archive.add(os.path.dirname(fallback))
+            css += (" @font-face {font-family: fbfont; src: url(%s);} .fb {font-family: fbfont;}"
+                    % os.path.basename(fallback))
     has_arabic = _has_arabic(text)
     direction = "rtl" if has_arabic else "ltr"
     if align == "auto":
         align = "right" if has_arabic else "left"
     r, g, b = (int(c * 255) for c in color)
-    body = "<br>".join(html.escape(line) for line in text.split("\n"))
+    body = _font_html(text, font_path, fallback)
     weight = "bold" if bold else "normal"
     css += (" body {font-size: %.1fpx; color: rgb(%d,%d,%d); text-align: %s; direction: %s; font-weight: %s; margin:0;}"
             % (fontsize, r, g, b, align, direction, weight))
