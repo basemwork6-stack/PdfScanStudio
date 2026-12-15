@@ -363,7 +363,7 @@ object PptxView {
                 val cw = cols.drop(ci).take(span).sum()
                 val cr = if (rtl) RectF(x - cw, y, x, y + h) else RectF(x, y, x + cw, y + h)
                 val fill = solid(tc.kid("tcPr"), c) ?: if (ri == 0) c.theme["accent1"] else if (ri % 2 == 0) 0xFFE9EBF5.toInt() else 0xFFCFD5EA.toInt()
-                cv.drawRect(cr, Paint().apply { color = fill })
+                cv.drawRect(cr, Paint().apply { color = fill ?: Color.WHITE })
                 cv.drawRect(cr, line)
                 tc.kid("txBody")?.let { drawText(it, cr, c, cv, 14f, false, null, false) }
                 x += if (rtl) -cw else cw
