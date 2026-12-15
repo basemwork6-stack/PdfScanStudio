@@ -35,7 +35,10 @@ object DocLayout {
 
     class Fill(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val color: Int)
     class Pic(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val data: ByteArray, val ext: String)
-    class Page(val w: Float, val h: Float, val words: List<Word>, val rules: List<Rule>, val fills: List<Fill>, val pics: List<Pic>)
+    /** [holes]: places where the PDF draws letters it gives no text for (a font without a character map,
+     *  common in accounting and report programs); text "" until read from the picture. */
+    class Page(val w: Float, val h: Float, val words: List<Word>, val rules: List<Rule>, val fills: List<Fill>, val pics: List<Pic>,
+               val holes: List<Word> = emptyList())
 
     fun hasArabic(s: CharSequence): Boolean = s.any { it in '؀'..'ۿ' || it in 'ݐ'..'ݿ' || it in 'ﭐ'..'﷿' || it in 'ﹰ'..'﻿' }
 
@@ -536,9 +539,8 @@ object DocLayout {
         val byPos = HashMap<Long, Cell>()
         for (cell in t.cells) for (r in cell.r until cell.r + cell.rowSpan) for (c in cell.c until cell.c + cell.colSpan) byPos[r * 1000L + c] = cell
         for (r in 0 until nr) {
-            // rows of one text line keep their height exactly, so a wider substitute font cannot stretch the table
-            val single = t.cells.filter { it.r == r && it.rowSpan == 1 }.all { lines(it.words).size <= 1 }
-            sb.append("<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"${tw(t.ys[r + 1] - t.ys[r])}\" w:hRule=\"${if (single) "exact" else "atLeast"}\"/></w:trPr>")
+            // at least the original height: a wider substitute font grows the row instead of hiding text
+            sb.append("<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val=\"${tw(t.ys[r + 1] - t.ys[r])}\" w:hRule=\"atLeast\"/></w:trPr>")
             var k = 0
             while (k < order.size) {
                 val c = order[k]
@@ -563,7 +565,6 @@ object DocLayout {
                     }
                 }
                 cell.fill?.let { sb.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"${hex(it)}\"/>") }
-                if (single) sb.append("<w:noWrap/>")
                 sb.append("<w:vAlign w:val=\"center\"/></w:tcPr>")
                 if (cell.r == r) cellParas(cell, t.xs[cell.c], t.xs[cell.c + span], t.ys[r], sb)
                 else sb.append("<w:p/>")
@@ -1071,7 +1072,7 @@ object DocLayout {
             val fid = f.toInt().coerceAtLeast(0)
             xfXml.append("<xf numFmtId=\"$fmt\"${if (fmt != "0") " applyNumberFormat=\"1\"" else ""} fontId=\"${if (bold == "true") 1 else 0}\" fillId=\"$fid\" borderId=\"${if (border == "true") 1 else 0}\" xfId=\"0\"" +
                 (if (bold == "true") " applyFont=\"1\"" else "") + (if (fid > 0) " applyFill=\"1\"" else "") + (if (border == "true") " applyBorder=\"1\"" else "") +
-                (if (border == "true" || fid > 0 || wrap == "true") " applyAlignment=\"1\"><alignment vertical=\"center\"${if (wrap == "true") " wrapText=\"1\"" else ""}/></xf>" else "/>"))
+                (if (border == "true" || fid > 0 || wrap == "true") " applyAlignment=\"1\"><alignment vertical=\"center\"${if (wrap == "true") " wrapText=\"1\"" else " shrinkToFit=\"1\""}/></xf>" else "/>"))
         }
         val styles = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
             "<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Arial\"/></font><font><b/><sz val=\"11\"/><name val=\"Arial\"/></font></fonts>" +

@@ -232,6 +232,50 @@ object Ocr {
         return out
     }
 
+    /**
+     * Reads the text inside each box of a page picture (one line each): letters a PDF draws without
+     * saying which letters they are. [boxes] are in picture pixels. Call from a background thread.
+     */
+    fun readBoxes(ctx: Context, page: Bitmap, boxes: List<android.graphics.RectF>): List<String> {
+        val out = ArrayList<String>()
+        fun clean(t: String) = t.replace(Regex("[\u200e\u200f\u202a-\u202e]"), "").replace('\n', ' ').trim()
+        val tess = TessBaseAPI(); val eng = TessBaseAPI()
+        try {
+            if (!tess.init(root(ctx).absolutePath, LANGS.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY)) throw RuntimeException("OCR init failed")
+            tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+            val engOk = eng.init(root(ctx).absolutePath, "eng", TessBaseAPI.OEM_LSTM_ONLY)
+            if (engOk) eng.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+            for (b in boxes) {
+                val pad = b.height() * 0.2f
+                val x0 = (b.left - pad).toInt().coerceAtLeast(0); val x1 = (b.right + pad).toInt().coerceAtMost(page.width)
+                val y0 = (b.top - pad).toInt().coerceAtLeast(0); val y1 = (b.bottom + pad).toInt().coerceAtMost(page.height)
+                if (x1 - x0 < 3 || y1 - y0 < 3) { out += ""; continue }
+                // letters about 40 px high, with a white margin
+                val sc = (60f / (y1 - y0)).coerceIn(0.5f, 4f)
+                val cw = ((x1 - x0) * sc).toInt().coerceAtMost(6000); val ch = ((y1 - y0) * sc).toInt()
+                val crop = Bitmap.createBitmap(cw + 30, ch + 30, Bitmap.Config.ARGB_8888)
+                Canvas(crop).apply {
+                    drawColor(android.graphics.Color.WHITE)
+                    drawBitmap(page, android.graphics.Rect(x0, y0, x1, y1), android.graphics.Rect(15, 15, 15 + cw, 15 + ch), paint)
+                }
+                try {
+                    tess.setImage(crop)
+                    var t = clean(tess.utF8Text ?: "")
+                    val conf = tess.meanConfidence()
+                    // numbers and Latin text: the English model alone is surer of them
+                    if (engOk && !DocLayout.hasArabic(t) && conf < 85) {
+                        eng.setImage(crop)
+                        val t2 = clean(eng.utF8Text ?: "")
+                        if (t2.isNotEmpty() && eng.meanConfidence() > conf) t = t2
+                    }
+                    out += t
+                } catch (_: Throwable) { out += "" } finally { crop.recycle() }
+            }
+        } finally { tess.recycle(); eng.recycle() }
+        return out
+    }
+
     private val CLEAN_NUMBER = Regex("\\d{1,3}(,\\d{3})*(\\.\\d+)?|\\d+")
     private val NUMBERISH = Regex("[(-]?[0-9][0-9.,/:()-]*")
 

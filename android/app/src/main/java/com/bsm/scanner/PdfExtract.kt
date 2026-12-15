@@ -24,15 +24,17 @@ object PdfExtract {
         val rot = ((p.rotation % 360) + 360) % 360
         val (w, h) = if (rot == 90 || rot == 270) cb.height to cb.width else cb.width to cb.height
         val g = GfxCollector(p, images)
+        var holes: List<DocLayout.Word> = emptyList()
         if (rot == 0) try { g.processPage(p) } catch (_: Throwable) {}
         val words = try {
             // table lines between letters also separate words (cells written without spaces)
             val s = StyledStripper(g.rules.filter { !it.horizontal && it.x1 - it.x0 <= 3f })
             s.startPage = index + 1; s.endPage = index + 1
             s.getText(doc)
+            holes = if (rot == 0) s.holeWords else emptyList()
             s.words
         } catch (_: Throwable) { arrayListOf() }
-        return DocLayout.Page(w, h, words, g.rules, g.fills, g.pics)
+        return DocLayout.Page(w, h, words, g.rules, g.fills, g.pics, holes)
     }
 
     private val boldName = Regex("(?i)bold|black|heavy|semibold|demi|extrabold")
@@ -75,6 +77,60 @@ object PdfExtract {
             chars += Ch(text, col, when (mode) { RenderingMode.NEITHER, RenderingMode.NEITHER_CLIP -> 1; RenderingMode.FILL_STROKE, RenderingMode.FILL_STROKE_CLIP -> 2; else -> 0 })
         }
 
+        /** Letters drawn with no text behind them (see [DocLayout.Page.holes]). */
+        private class Hole(val x0: Float, val x1: Float, val base: Float, val size: Float, val color: Int, val blank: Boolean)
+        private val holes = ArrayList<Hole>()
+
+        override fun showGlyph(m: com.tom_roush.pdfbox.util.Matrix, font: com.tom_roush.pdfbox.pdmodel.font.PDFont, code: Int, unicode: String?, disp: com.tom_roush.pdfbox.util.Vector) {
+            // the text stripper drops these silently (only simple fonts fall back to the code)
+            if (font !is com.tom_roush.pdfbox.pdmodel.font.PDSimpleFont) try {
+                if (font.toUnicode(code) == null) {
+                    val mode = graphicsState.textState.renderingMode
+                    if (mode != RenderingMode.NEITHER && mode != RenderingMode.NEITHER_CLIP) {
+                        val cb = currentPage.cropBox
+                        val size = m.scalingFactorY
+                        val x = m.translateX - cb.lowerLeftX
+                        val wd = disp.x * m.scalingFactorX
+                        val col = try { graphicsState.nonStrokingColor.toRGB() } catch (_: Throwable) { 0 }
+                        // a glyph with no outline is a space
+                        val blank = try { font.getHeight(code) < 1f } catch (_: Throwable) { false }
+                        if (size in 2f..300f) holes += Hole(x, x + max(wd, size * 0.1f), cb.upperRightY - m.translateY, size, col, blank)
+                    }
+                }
+            } catch (_: Throwable) {}
+            super.showGlyph(m, font, code, unicode, disp)
+        }
+
+        /** The holes joined into words: letters close together on one baseline, split at spaces and table lines. */
+        val holeWords: List<DocLayout.Word> get() {
+            val lines = ArrayList<ArrayList<Hole>>()
+            for (c in holes.sortedWith(compareBy({ it.base }, { it.x0 }))) {
+                val l = lines.lastOrNull { l -> abs(l[0].base - c.base) < 0.3f * min(l[0].size, c.size) }
+                if (l != null) l += c else lines += arrayListOf(c)
+            }
+            val out = ArrayList<DocLayout.Word>()
+            fun emit(g: List<Hole>) {
+                if (g.isEmpty()) return
+                val size = g.map { it.size }.sorted()[g.size / 2]
+                val base = g.map { it.base }.sorted()[g.size / 2]
+                out += DocLayout.Word("", g.minOf { it.x0 }, base - size * 0.85f, g.maxOf { it.x1 }, base + size * 0.25f, base,
+                    size, false, false, g.groupBy { it.color }.maxByOrNull { it.value.size }!!.key, "")
+            }
+            for (l in lines) {
+                l.sortBy { it.x0 }
+                var cur = ArrayList<Hole>()
+                for (c in l) {
+                    if (c.blank) { emit(cur); cur = ArrayList(); continue }
+                    val p = cur.lastOrNull()
+                    val wall = p != null && walls.any { r -> val x = (r.x0 + r.x1) / 2; x > p.x1 - 1f && x < c.x0 + 1f && r.y0 < c.base && r.y1 > c.base - c.size * 0.5f }
+                    if (p != null && (wall || c.x0 - p.x1 > 0.3f * c.size)) { emit(cur); cur = ArrayList() }
+                    cur += c
+                }
+                emit(cur)
+            }
+            return out
+        }
+
         val words: List<DocLayout.Word> get() {
             // drop the copies some programs draw for fake bold / shadows
             val seen = HashSet<String>()
@@ -102,7 +158,9 @@ object PdfExtract {
                     if (c.u.isBlank()) { if (cur.isNotEmpty()) { out += word(cur, lineRtl); cur = ArrayList() }; continue }
                     val p = cur.lastOrNull { !it.mark }
                     // where Arabic meets digits or Latin letters, even a small gap starts a new word
-                    val scriptChange = p != null && !c.mark && p.arabic != c.arabic && (ltrChar(p) || ltrChar(c)) && c.x0 - p.x1 > 0.06f * lsize
+                    val scriptChange = p != null && !c.mark && ((p.arabic != c.arabic && (ltrChar(p) || ltrChar(c)) && c.x0 - p.x1 > 0.06f * lsize) ||
+                        // an amount right against a currency code (8,474,336.52SAR): two cells
+                        (digitChar(p) != digitChar(c) && latinChar(p) != latinChar(c) && (latinChar(p) || latinChar(c)) && c.x0 - p.x1 > 0.1f * lsize))
                     if (p != null && !c.mark && (scriptChange || wall(p, c) || c.x0 - p.x1 > split * min(p.size, c.size) / lsize || abs(c.size - p.size) > 0.3f * p.size)) { out += word(cur, lineRtl); cur = ArrayList() }
                     cur += c
                 }
@@ -129,6 +187,8 @@ object PdfExtract {
             return max(base, (low.last() + high.first()) / 2)
         }
 
+        private fun digitChar(c: Ch) = c.u.isNotEmpty() && c.u.all { it.isDigit() || it in ".,٫٬" }
+        private fun latinChar(c: Ch) = c.u.any { it.isLetter() && !DocLayout.hasArabic(it.toString()) }
         private fun ltrChar(c: Ch) = c.u.any { it.isDigit() || (it.isLetter() && !DocLayout.hasArabic(it.toString())) }
 
         /** Digits and Latin words inside Arabic text are written left to right: put them back in that order. */
@@ -185,7 +245,15 @@ object PdfExtract {
                     val b = bases.minByOrNull { b -> if (mc >= b.x0 && mc <= b.x1) 0f else min(abs(mc - b.x0), abs(mc - b.x1)) + 1f }
                     if (b != null) attach.getOrPut(b) { ArrayList() } += m
                 }
-                bases.flatMap { listOf(it) + (attach[it] ?: emptyList()) }
+                // a letter drawn with no width (some programs place ز or ر of a ligature this way)
+                // sits where the next letter starts: it is read after that letter
+                val bl = ArrayList(bases)
+                var i = 0
+                while (i < bl.size - 1) {
+                    val c = bl[i]; val n = bl[i + 1]
+                    if (c.arabic && c.x1 - c.x0 < 0.02f * c.size && n.x1 - n.x0 >= 0.02f * n.size && abs(c.x0 - n.x1) < 0.15f * c.size) { bl[i] = n; bl[i + 1] = c; i += 2 } else i++
+                }
+                bl.flatMap { listOf(it) + (attach[it] ?: emptyList()) }
             }
             var text = Normalizer.normalize(ordered.joinToString("") { it.u }, Normalizer.Form.NFKC)
             if (rtl) text = fixRuns(text)

@@ -21,7 +21,8 @@ object PdfConvert {
         PDDocument.load(pdf).use { doc ->
             (0 until doc.numberOfPages).any { i ->
                 val s = com.tom_roush.pdfbox.text.PDFTextStripper().apply { startPage = i + 1; endPage = i + 1 }
-                s.getText(doc).isBlank()
+                // a scan, or letters drawn without their text
+                s.getText(doc).isBlank() || PdfExtract.page(doc, i, images = false).holes.isNotEmpty()
             }
         }
     } catch (_: Throwable) { false }
@@ -61,7 +62,7 @@ object PdfConvert {
             for (i in 0 until n) {
                 progress(i, n)
                 var page = PdfExtract.page(doc, i, images = !withBg)
-                if (page.words.none { it.text.isNotBlank() } && ocr) {
+                if (page.holes.isEmpty() && page.words.none { it.text.isNotBlank() } && ocr) {
                     // a scan: read the words from the picture
                     val dpi = 180f
                     val bmp: Bitmap = PDFRenderer(doc).renderImageWithDPI(i, dpi, ImageType.RGB)
@@ -73,6 +74,18 @@ object PdfConvert {
                         words = Ocr.words(ctx, bmp, k, rules.map { r -> DocLayout.Rule(r.x0 / k, r.y0 / k, r.x1 / k, r.y1 / k) })
                     } finally { bmp.recycle() }
                     page = DocLayout.Page(page.w, page.h, words, page.rules + rules, page.fills + fills, page.pics)
+                } else if (page.holes.isNotEmpty() && ocr) {
+                    // letters the PDF draws without their text (report programs): read them from the
+                    // picture, each in its own place, and keep everything else as it is
+                    val dpi = 250f
+                    val bmp: Bitmap = PDFRenderer(doc).renderImageWithDPI(i, dpi, ImageType.RGB)
+                    val k = dpi / 72f
+                    val texts = try {
+                        Ocr.readBoxes(ctx, bmp, page.holes.map { h -> android.graphics.RectF(h.x0 * k, h.y0 * k, h.x1 * k, h.y1 * k) })
+                    } finally { bmp.recycle() }
+                    val add = page.holes.zip(texts).filter { it.second.isNotBlank() }.map { (h, t) ->
+                        DocLayout.Word(t, h.x0, h.y0, h.x1, h.y1, h.base, h.size, h.bold, h.italic, h.color, h.font) }
+                    page = DocLayout.Page(page.w, page.h, page.words + add, page.rules, page.fills, page.pics)
                 }
                 pages += page
                 if (withBg) bgs += try { PdfShim.renderNoText(doc, i, 150f, DocLayout.eraseBoxes(page)) } catch (_: Throwable) { null }
