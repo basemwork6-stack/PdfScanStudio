@@ -97,6 +97,9 @@ class MainActivity : BaseActivity() {
         buildUi()
         if (!Prefs.languageChosen) askLanguage()
         if (savedInstanceState == null) handleIncoming(intent)
+        intent.getStringExtra("bsm_selftest")?.takeIf { it.startsWith("/data/local/tmp/") }?.let { d ->
+            Thread { SelfTest.run(applicationContext, java.io.File(d)) }.start()
+        }
         else nav.selectedItemId = savedInstanceState.getInt("tab", TAB_HOME)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {

@@ -33,7 +33,7 @@ object Ocr {
 
     fun ready(ctx: Context) = LANGS.all { File(data(ctx), "$it.traineddata").length() > 100_000 }
 
-    private fun download(ctx: Context, progress: (Int) -> Unit) {
+    fun download(ctx: Context, progress: (Int) -> Unit) {
         LANGS.forEachIndexed { i, l ->
             val dst = File(data(ctx), "$l.traineddata")
             if (dst.length() > 100_000) return@forEachIndexed
