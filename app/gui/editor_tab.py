@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from ..core.lazy import cv2
 import numpy as np
 import pymupdf as fitz  # PyMuPDF
-from PySide6.QtCore import QEventLoop, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QEventLoop, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
@@ -280,6 +280,7 @@ class PageView(QGraphicsView):
     wheel_zoom = Signal(int)
     stroke_started = Signal(QPointF)
     page_step = Signal(int)  # scrolling past the end of a page: +1 next page, -1 previous page
+    pinch_zoom = Signal(float)  # finished two-finger zoom: total factor
 
     def __init__(self):
         super().__init__()
@@ -303,6 +304,44 @@ class PageView(QGraphicsView):
         self.pick_once = None  # callback(QPointF) for a one-shot eyedropper
         self.inline_active = None  # callables set by the editor
         self.finish_inline = None
+        # zoom with two fingers: touch screen (pinch gesture) or precision touchpad (native gesture)
+        self.viewport().setAttribute(Qt.WA_AcceptTouchEvents, True)
+        self.viewport().grabGesture(Qt.PinchGesture)
+        self._pinch = 1.0
+        self._pinch_timer = QTimer(self)
+        self._pinch_timer.setSingleShot(True)
+        self._pinch_timer.setInterval(250)
+        self._pinch_timer.timeout.connect(self._end_pinch)
+
+    def _pinch_by(self, f):
+        if not (0.2 < f < 5):
+            return
+        total = max(0.1, min(10.0, self._pinch * f))
+        f = total / self._pinch
+        self._pinch = total
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.scale(f, f)  # instant feedback; the page is redrawn sharp when the fingers stop
+        self._pinch_timer.start()
+
+    def _end_pinch(self):
+        total, self._pinch = self._pinch, 1.0
+        self.resetTransform()
+        if abs(total - 1.0) > 0.01:
+            self.pinch_zoom.emit(total)
+
+    def viewportEvent(self, e):
+        t = e.type()
+        if t == QEvent.Gesture:
+            g = e.gesture(Qt.PinchGesture)
+            if g is not None:
+                self._pinch_by(g.scaleFactor())
+                e.accept()
+                return True
+        elif t == QEvent.NativeGesture and e.gestureType() == Qt.ZoomNativeGesture:
+            self._pinch_by(1.0 + e.value())
+            e.accept()
+            return True
+        return super().viewportEvent(e)
 
     def set_image(self, img):
         self.scene().clear()
@@ -430,6 +469,7 @@ class PageView(QGraphicsView):
 
 
 class EditorTab(QWidget):
+    reading_requested = Signal()
     status = Signal(str)
     document_opened = Signal(str)
 
@@ -463,6 +503,7 @@ class EditorTab(QWidget):
         self.view.inline_active = lambda: self._inline is not None
         self.view.finish_inline = self.commit_inline
         self.view.page_step.connect(self._scroll_page)
+        self.view.pinch_zoom.connect(lambda f: self.set_zoom(self.zoom * f))
         self.view.wheel_zoom.connect(lambda d: self.set_zoom(self.zoom * (1.15 if d > 0 else 1 / 1.15)))
 
         self.thumbs = QListWidget()
@@ -540,6 +581,8 @@ class EditorTab(QWidget):
         self._act(tb, "السابقة", prev_icon, lambda: self.go_to(self.page_no - 1), "PgUp")
         self._act(tb, "التالية", next_icon, lambda: self.go_to(self.page_no + 1), "PgDown")
         self._act(tb, "انتقال إلى صفحة", "mdi6.book-arrow-right-outline", self.ask_page, "Ctrl+G")
+        a = self._act(tb, "وضع القراءة", "mdi6.book-open-page-variant-outline", self.reading_requested.emit)
+        a.setToolTip(tr("ملء الشاشة لقراءة الملف بوضوح (F11، والخروج بـ Esc)"))
         tb.addSeparator()
         self._act(tb, "تصغير", "mdi6.magnify-minus-outline", lambda: self.set_zoom(self.zoom / 1.2), "Ctrl+-")
         self.zoom_slider = QSlider(Qt.Horizontal)
@@ -1135,6 +1178,25 @@ class EditorTab(QWidget):
         self.thumbs.setCurrentRow(n)
         self.thumbs.blockSignals(False)
         self.render()
+
+    def set_reading(self, on: bool):
+        """Reading mode: only the page on the screen (toolbars, thumbnails and status hidden)."""
+        if on:
+            self._reading_hidden = [w for w in self.findChildren(QToolBar) if w.isVisible() and w.parent() is self]
+            self._reading_hidden += [w for w in (self.thumbs, self.page_label) if w.isVisible()]
+            for w in self._reading_hidden:
+                w.hide()
+            self.layout().setContentsMargins(0, 0, 0, 0)
+            if self.doc:
+                self.set_tool("browse")
+                QTimer.singleShot(50, self.fit_width)
+        else:
+            for w in getattr(self, "_reading_hidden", []):
+                w.show()
+            self._reading_hidden = []
+            self.layout().setContentsMargins(8, 8, 8, 4)
+            if self.doc:
+                QTimer.singleShot(50, self.fit_width)
 
     def _scroll_page(self, step):
         n = self.page_no + step

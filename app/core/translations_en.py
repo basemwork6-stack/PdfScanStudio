@@ -548,4 +548,8 @@ EN = {
     "انتقال إلى صفحة": "Go to page",
     "انقر للانتقال إلى صفحة معيّنة (Ctrl+G)": "Click to go to a page (Ctrl+G)",
     "رقم الصفحة (1 - {n}):": "Page number (1 - {n}):",
+    "وضع القراءة": "Reading mode",
+    "ملء الشاشة لقراءة الملف بوضوح (F11، والخروج بـ Esc)": "Full screen for comfortable reading (F11, Esc to exit)",
+    "خروج من وضع القراءة (Esc)": "Exit reading mode (Esc)",
+    "وضع القراءة: Esc للخروج": "Reading mode: Esc to exit",
 }

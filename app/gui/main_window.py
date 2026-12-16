@@ -4,7 +4,7 @@ import os
 import sys
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QLineEdit, QScrollArea, QDoubleSpinBox, QFontComboBox, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
@@ -19,7 +19,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "3.2.1"
+VERSION = "3.3"
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -379,12 +379,13 @@ class MainWindow(QMainWindow):
         for t in (self.editor, self.merge, self.scan, self.enh, self.devices):
             t.status.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
         self.merge.open_in_editor.connect(self.open_in_editor)
+        self.editor.reading_requested.connect(self.toggle_reading)
         self.scan.open_in_editor.connect(self.open_in_editor)
 
         # window-level shortcuts for interface zoom & full screen
         for seq, slot in [("Ctrl+Shift+=", lambda: self.set_ui_scale(theme.scale() + 10)),
                           ("Ctrl+Shift+-", lambda: self.set_ui_scale(theme.scale() - 10)),
-                          ("F11", self.toggle_fullscreen)]:
+                          ("F11", self.toggle_reading)]:
             a = QAction(self)
             a.setShortcut(QKeySequence(seq))
             a.triggered.connect(slot)
@@ -520,6 +521,52 @@ class MainWindow(QMainWindow):
         theme.apply(QApplication.instance(), theme.theme(), value)
         self.settings_page.scale.setValue(value)
         self.statusBar().showMessage(tr("حجم الواجهة") + f" {value}%", 3000)
+
+    def toggle_reading(self):
+        """F11: in the editor with a file open = reading mode (only the page, full screen);
+        elsewhere plain full screen."""
+        if getattr(self, "_reading", None) is not None:
+            return self.exit_reading()
+        if self.stack.currentWidget() is not self.editor or not self.editor.doc:
+            return self.toggle_fullscreen()
+        self._reading = {"max": self.isMaximized(), "full": self.isFullScreen()}
+        self.side.hide()
+        self.header_buttons.hide()
+        self.statusBar().hide()
+        self.editor.set_reading(True)
+        self.showFullScreen()
+        if not hasattr(self, "_reading_exit"):
+            b = QToolButton(self.editor.view)
+            b.setIcon(theme.icon("mdi6.fullscreen-exit"))
+            b.setIconSize(QSize(26, 26))
+            b.setToolTip(tr("خروج من وضع القراءة (Esc)"))
+            b.setStyleSheet("QToolButton {background: rgba(60,60,60,150); border-radius: 6px; padding: 4px;}"
+                            "QToolButton:hover {background: rgba(179,18,27,200);}")
+            b.setIcon(theme.icon("mdi6.fullscreen-exit", color="white"))
+            b.clicked.connect(self.exit_reading)
+            self._reading_exit = b
+            self._reading_esc = QShortcut(QKeySequence(Qt.Key_Escape), self)
+            self._reading_esc.activated.connect(self.exit_reading)
+        self._reading_esc.setEnabled(True)
+        self._reading_exit.move(8, 8)
+        self._reading_exit.show()
+        self._reading_exit.raise_()
+        self.statusBar().showMessage(tr("وضع القراءة: Esc للخروج"), 4000)
+
+    def exit_reading(self):
+        state = getattr(self, "_reading", None)
+        if state is None:
+            return
+        self._reading = None
+        self._reading_esc.setEnabled(False)
+        self._reading_exit.hide()
+        self.side.show()
+        self.header_buttons.show()
+        self.statusBar().show()
+        self.editor.set_reading(False)
+        if state["full"]:
+            return
+        self.showMaximized() if state["max"] else self.showNormal()
 
     def toggle_fullscreen(self):
         self.showNormal() if self.isFullScreen() else self.showFullScreen()
