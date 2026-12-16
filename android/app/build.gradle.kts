@@ -45,6 +45,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Java 8+ library calls (Map.getOrDefault, streams, java.time) on Android 5-7
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = false; buildConfig = true }
@@ -58,11 +60,12 @@ android {
         abortOnError = false; checkReleaseBuilds = false
         // run in CI: APIs newer than minSdk used without a version check
         checkOnly += setOf("NewApi", "InlinedApi")
-        textReport = true; textOutput = file("stdout")
+        textReport = true; textOutput = File("stdout")
     }
 }
 
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")

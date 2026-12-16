@@ -126,11 +126,19 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     continue-on-error: true
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        # oldest supported (Android 5.0), Android 7, Android 9, and recent phones
-        api: [21, 24, 28, 33, 35, 36]
+        # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
+        # the old Google APIs images do not boot on this emulator, the plain ones do
+        include:
+          - { api: 21, target: default }
+          - { api: 24, target: default }
+          - { api: 28, target: ${{ matrix.target }} }
+          - { api: 33, target: google_apis }
+          - { api: 35, target: google_apis }
+          - { api: 36, target: google_apis }
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator APK from the release
