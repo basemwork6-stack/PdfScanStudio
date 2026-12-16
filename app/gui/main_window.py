@@ -19,12 +19,13 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "3.4"
+VERSION = "3.4.1"
 
 # suggestions and more programs: the developer's contacts
 CONTACT_WHATSAPP = "774728689"          # as Basem wrote it
 CONTACT_WHATSAPP_INTL = "967774728689"  # with Yemen's country code for wa.me
 CONTACT_EMAIL = "bsmsoft8@gmail.com"
+DUA_TEXT = "اذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب"
 
 
 def open_whatsapp():
@@ -51,6 +52,10 @@ def contact_box() -> QGroupBox:
         row.addWidget(b)
     row.addStretch()
     v.addLayout(row)
+    dua = QLabel(DUA_TEXT)
+    dua.setWordWrap(True)
+    dua.setStyleSheet("color: #B3121B; font-weight: bold; padding-top: 6px;")
+    v.addWidget(dua)
     return g
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
@@ -629,13 +634,14 @@ class MainWindow(QMainWindow):
                 f"• {tr('تحويل ودمج الصور وملفات PDF، وتحسين الجودة والوضوح')}</p>"
                 f"<p><b>{tr('الاقتراحات والمزيد من البرامج:')}</b><br>"
                 f"{tr('واتساب')}: {CONTACT_WHATSAPP}<br>{tr('البريد')}: {CONTACT_EMAIL}</p>"
+                f"<p style='color:#B3121B'><b>{DUA_TEXT}</b></p>"
                 f"<p style='color:gray'>© {developer()}</p>")
 
     def contact(self):
         box = QMessageBox(self)
         box.setWindowTitle(tr("الاقتراحات والمزيد من البرامج"))
         box.setText(tr("لإرسال اقتراح أو طلب برامج أخرى تواصل معنا:") +
-                    f"\n\n{tr('واتساب')}: {CONTACT_WHATSAPP}\n{tr('البريد')}: {CONTACT_EMAIL}")
+                    f"\n\n{tr('واتساب')}: {CONTACT_WHATSAPP}\n{tr('البريد')}: {CONTACT_EMAIL}\n\n{DUA_TEXT}")
         wa = box.addButton(tr("واتساب"), QMessageBox.ActionRole)
         wa.setIcon(theme.icon("mdi6.whatsapp", color="#25D366"))
         em = box.addButton(tr("البريد"), QMessageBox.ActionRole)
