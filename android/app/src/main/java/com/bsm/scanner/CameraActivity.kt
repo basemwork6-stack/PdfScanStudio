@@ -203,7 +203,7 @@ class CameraActivity : BaseActivity() {
         imageTintList = ColorStateList.valueOf(Color.WHITE)
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x55000000) }
         contentDescription = getString(desc)
-        tooltipText = contentDescription
+        Compat.tooltip(this, contentDescription)
         setOnClickListener { click() }
         layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
     }
@@ -876,8 +876,9 @@ class CameraActivity : BaseActivity() {
     private fun vibrate() {
         try {
             val v = if (Build.VERSION.SDK_INT >= 31) (getSystemService(android.os.VibratorManager::class.java)).defaultVibrator
-                else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
-            v?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+                else @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
+            if (Build.VERSION.SDK_INT >= 26) v?.vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+            else @Suppress("DEPRECATION") v?.vibrate(60)
         } catch (_: Throwable) {}
     }
 }

@@ -184,13 +184,7 @@ object Office {
     }
 
     private fun layout(text: CharSequence, paint: TextPaint, width: Int, align: Layout.Alignment, rtl: Boolean, justify: Boolean = false): StaticLayout =
-        StaticLayout.Builder.obtain(text, 0, text.length, paint, max(1, width))
-            .setAlignment(align)
-            .setTextDirection(if (rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
-            .setLineSpacing(0f, 1.15f)
-            .setIncludePad(true)
-            .apply { if (justify && android.os.Build.VERSION.SDK_INT >= 26) setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD) }
-            .build()
+        Compat.staticLayout(text, paint, width, align, rtl, 1.15f, true, justify)
 
     // ------------------------------------------------------------------ DOCX -> PDF
     private class Run(val text: String, val bold: Boolean, val italic: Boolean, val underline: Boolean, val sizePt: Float?, val color: Int?)

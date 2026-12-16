@@ -327,10 +327,7 @@ object PptxView {
             }
             val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = c.typeface; textSize = defSize * scale; color = c.theme["tx1"] ?: Color.BLACK }
             val indent = lvl * 24f
-            layouts += StaticLayout.Builder.obtain(sb, 0, sb.length, paint, max(1, (w - indent).toInt()))
-                .setAlignment(al)
-                .setTextDirection(if (isRtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
-                .setLineSpacing(0f, 1f).setIncludePad(false).build()
+            layouts += Compat.staticLayout(sb, paint, (w - indent).toInt(), al, isRtl, 1f, false)
         }
         val total = layouts.sumOf { it.height }.toFloat()
         val avail = r.height() - t - b

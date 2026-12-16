@@ -602,7 +602,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         pinTools.iconTint = ColorStateList.valueOf(if (pinned) ContextCompat.getColor(this, R.color.brand) else defaultTextColor())
         pinTools.alpha = if (pinned) 1f else 0.6f
         pinTools.contentDescription = getString(if (pinned) R.string.unpin_tools else R.string.pin_tools)
-        pinTools.tooltipText = pinTools.contentDescription
+        Compat.tooltip(pinTools, pinTools.contentDescription)
         toolsScroll.visibility = if (pinned) View.VISIBLE else View.GONE
     }
 
@@ -648,7 +648,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         MaterialButton(this, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
             setIconResource(icon)
             contentDescription = getString(desc)
-            tooltipText = getString(desc)
+            Compat.tooltip(this, getString(desc))
             setOnClickListener { click(this) }
         }
 
@@ -1566,7 +1566,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         override fun onBindViewHolder(h: VH, position: Int) {
             val ps = pages[position]
             h.num.text = (position + 1).toString()
-            h.img.foreground = if (position == cur) ContextCompat.getDrawable(this@EditorActivity, R.drawable.thumb_sel) else null
+            if (Build.VERSION.SDK_INT >= 23) h.img.foreground = if (position == cur) ContextCompat.getDrawable(this@EditorActivity, R.drawable.thumb_sel) else null
+            else h.root.setBackgroundColor(if (position == cur) 0xFFB3121B.toInt() else Color.TRANSPARENT)
             h.img.rotation = ps.rotation.toFloat()
             h.img.setBackgroundColor(Color.WHITE)
             h.root.setOnClickListener { go(h.bindingAdapterPosition) }

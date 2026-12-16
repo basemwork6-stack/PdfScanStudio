@@ -33,10 +33,7 @@ class TextItem(
         }
         var w = 1f
         for (line in text.split('\n')) w = maxOf(w, Layout.getDesiredWidth(line, paint))
-        val l = StaticLayout.Builder.obtain(text, 0, text.length, paint, kotlin.math.ceil(w).toInt() + 2)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setIncludePad(true)
-            .build()
+        val l = Compat.staticLayout(text, paint, kotlin.math.ceil(w).toInt() + 2)
         cachedLayout = l
         cacheKey = key
         return l

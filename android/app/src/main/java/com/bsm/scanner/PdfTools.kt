@@ -179,7 +179,7 @@ object PdfTools {
             textSize = diag / max(6, text.length + 2) * 1.3f * size
         }
         val maxW = (diag * 0.85f).toInt()
-        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, maxW).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+        val layout = Compat.staticLayout(text, paint, maxW, Layout.Alignment.ALIGN_CENTER)
         c.save()
         c.translate(w / 2f, h / 2f)
         c.rotate(-Math.toDegrees(Math.atan2(h.toDouble(), w.toDouble())).toFloat())

@@ -146,7 +146,7 @@ object Dialogs {
             row.addView(MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
                 setIconResource(R.drawable.ic_colorize)
                 contentDescription = act.getString(R.string.pick_text_color_from_page)
-                tooltipText = act.getString(R.string.pick_text_color_from_page)
+                Compat.tooltip(this, act.getString(R.string.pick_text_color_from_page))
                 setOnClickListener { pickNow() }
             })
         }

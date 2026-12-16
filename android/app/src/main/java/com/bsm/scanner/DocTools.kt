@@ -162,7 +162,7 @@ object DocTools {
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 r.addView(MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
                     setIconResource(R.drawable.ic_content_copy); iconSize = Dialogs.dp(act, 18f)
-                    contentDescription = act.getString(R.string.copy_point); tooltipText = contentDescription
+                    contentDescription = act.getString(R.string.copy_point); Compat.tooltip(this, contentDescription)
                     minimumWidth = 0; minimumHeight = 0; minWidth = Dialogs.dp(act, 36f); minHeight = Dialogs.dp(act, 36f)
                     setOnClickListener { copy("• $pt") }
                 })
@@ -183,7 +183,7 @@ object DocTools {
         val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         var tts: TextToSpeech? = null
         fun btn(icon: Int, label: Int, click: (MaterialButton) -> Unit) = MaterialButton(act, null, com.google.android.material.R.attr.materialIconButtonStyle).apply {
-            setIconResource(icon); contentDescription = act.getString(label); tooltipText = contentDescription
+            setIconResource(icon); contentDescription = act.getString(label); Compat.tooltip(this, contentDescription)
             setOnClickListener { click(this) }
         }
         row.addView(btn(R.drawable.ic_volume_up, R.string.listen) { b ->

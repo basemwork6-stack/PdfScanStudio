@@ -51,7 +51,7 @@ object Ocr {
                 if (code != 200) throw RuntimeException("HTTP $code")
                 break
             }
-            val total = conn.contentLengthLong
+            val total = (if (android.os.Build.VERSION.SDK_INT >= 24) conn.contentLengthLong else conn.contentLength.toLong())
             conn.inputStream.use { inp ->
                 tmp.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024); var done = 0L

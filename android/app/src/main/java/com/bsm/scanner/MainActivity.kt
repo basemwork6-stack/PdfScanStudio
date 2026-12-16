@@ -150,7 +150,7 @@ class MainActivity : BaseActivity() {
         }
         row.addView(TextView(this).apply {
             setText(text)
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (more != null) row.addView(TextView(this).apply {
@@ -282,7 +282,7 @@ class MainActivity : BaseActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
             compoundDrawablePadding = dp(8f)
-            compoundDrawableTintList = ColorStateList.valueOf(0xFF8A8A8A.toInt())
+            androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(this, ColorStateList.valueOf(0xFF8A8A8A.toInt()))
             setPadding(dp(14f), 0, dp(14f), 0)
             background = GradientDrawable().apply { cornerRadius = dp(22f).toFloat(); setColor(Color.WHITE) }
             setOnClickListener { nav.selectedItemId = TAB_FILES; search.requestFocus() }
@@ -342,7 +342,7 @@ class MainActivity : BaseActivity() {
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         head.addView(TextView(this).apply {
             setText(R.string.nav_files)
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
+            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         head.addView(TextView(this).apply {
             setText(R.string.clear); setTextColor(color(R.color.brand)); setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
@@ -453,7 +453,7 @@ class MainActivity : BaseActivity() {
         val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         wrap.addView(TextView(this).apply {
             setText(R.string.nav_tools)
-            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
+            androidx.core.widget.TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
             setPadding(dp(18f), dp(14f), dp(18f), 0)
         })
         val tabs = TabLayout(this).apply {
@@ -861,7 +861,7 @@ class MainActivity : BaseActivity() {
                 DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> { dropHint.setBackgroundResource(R.drawable.drop_bg); true }
                 DragEvent.ACTION_DROP -> {
                     dropHint.setBackgroundResource(R.drawable.drop_bg)
-                    requestDragAndDropPermissions(e)
+                    if (Build.VERSION.SDK_INT >= 24) requestDragAndDropPermissions(e)
                     val clip: ClipData = e.clipData ?: return@setOnDragListener false
                     val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
                     routeFiles(uris)
