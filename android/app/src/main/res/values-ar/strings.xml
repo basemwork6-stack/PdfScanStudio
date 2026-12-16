@@ -307,6 +307,11 @@
     <string name="continuous_scroll">تمرير متواصل</string>
     <string name="double_tap_zoom">كبّر أو صغّر الصفحة بإصبعين، أو اضغط مرتين للتكبير</string>
     <string name="fullscreen">ملء الشاشة</string>
+    <string name="contact_title">الاقتراحات والمزيد من البرامج</string>
+    <string name="contact_hint">أرسل اقتراحاتك أو اسأل عن برامجنا الأخرى</string>
+    <string name="contact_whatsapp">واتساب</string>
+    <string name="contact_email">البريد الإلكتروني</string>
+    <string name="contact_subject">BSM scanner: اقتراح</string>
     <string name="exit_fullscreen">الخروج من ملء الشاشة</string>
     <string name="go">اذهب</string>
     <string name="ai_needs_android7">يحتاج أندرويد 7 أو أحدث. الإزالة تعمل بدونه.</string>

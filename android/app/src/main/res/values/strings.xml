@@ -308,6 +308,11 @@
     <string name="continuous_scroll">Continuous scrolling</string>
     <string name="double_tap_zoom">Pinch with two fingers or double-tap to zoom</string>
     <string name="fullscreen">Full screen</string>
+    <string name="contact_title">Suggestions and more apps</string>
+    <string name="contact_hint">Send us your ideas or ask about our other programs</string>
+    <string name="contact_whatsapp">WhatsApp</string>
+    <string name="contact_email">Email</string>
+    <string name="contact_subject">BSM scanner: suggestion</string>
     <string name="exit_fullscreen">Exit full screen</string>
     <string name="go">Go</string>
     <string name="ai_needs_android7">Needs Android 7 or newer. Removal still works without AI.</string>

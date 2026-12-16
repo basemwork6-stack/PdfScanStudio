@@ -143,6 +143,9 @@ tap_text "أدوات مساعدة"; sleep 2
 shot tools_helpers
 tap_text "أنا"; sleep 2
 shot me
+adb shell input swipe 500 1600 500 500 400; sleep 1
+shot me_contact
+adb shell input swipe 500 500 500 1600 400; sleep 1
 tap_text "الإعدادات"; sleep 3
 shot settings
 tap_text "مجلد الحفظ"; sleep 2

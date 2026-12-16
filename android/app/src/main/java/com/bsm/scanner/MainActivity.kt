@@ -589,7 +589,49 @@ class MainActivity : BaseActivity() {
         row(R.drawable.ic_share, R.string.share_app) { shareApp() }
         row(R.drawable.ic_info, R.string.about) { showAbout(this) }
         col.addView(card(list), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) })
+
+        // suggestions and more programs: contact the developer
+        val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(10f), 0, dp(6f)) }
+        c.addView(TextView(this).apply {
+            setText(R.string.contact_title); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(18f), dp(4f), dp(18f), 0)
+        })
+        c.addView(TextView(this).apply { setText(R.string.contact_hint); textSize = 13f; alpha = 0.7f; setPadding(dp(18f), dp(2f), dp(18f), dp(4f)) })
+        fun contactRow(icon: Int, label: Int, value: String, run: () -> Unit) {
+            c.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(18f), dp(12f), dp(18f), dp(12f))
+                val tv = android.util.TypedValue()
+                context.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                setBackgroundResource(tv.resourceId)
+                setOnClickListener { run() }
+                addView(ImageView(context).apply { setImageResource(icon); imageTintList = ColorStateList.valueOf(color(R.color.brand)) },
+                    LinearLayout.LayoutParams(dp(24f), dp(24f)))
+                addView(TextView(context).apply { setText(label); textSize = 15f; setPadding(dp(16f), 0, 0, 0) },
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(TextView(context).apply { text = value; textSize = 14f; textDirection = View.TEXT_DIRECTION_LTR; setTextColor(color(R.color.brand)) })
+            })
+        }
+        contactRow(R.drawable.ic_chat, R.string.contact_whatsapp, CONTACT_PHONE) { openWhatsApp() }
+        contactRow(R.drawable.ic_mail, R.string.contact_email, CONTACT_EMAIL) { openEmail() }
+        col.addView(card(c), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) })
         return sv
+    }
+
+    private fun openWhatsApp() {
+        val uri = Uri.parse("https://wa.me/$CONTACT_WA")
+        val i = Intent(Intent.ACTION_VIEW, uri)
+        for (pkg in arrayOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try { startActivity(Intent(i).setPackage(pkg)); return } catch (_: Exception) {}
+        }
+        try { startActivity(i) } catch (_: Exception) { Toast.makeText(this, CONTACT_PHONE, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun openEmail() {
+        val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$CONTACT_EMAIL"))
+            .putExtra(Intent.EXTRA_EMAIL, arrayOf(CONTACT_EMAIL))
+            .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.contact_subject))
+        try { startActivity(i) } catch (_: Exception) { Toast.makeText(this, CONTACT_EMAIL, Toast.LENGTH_LONG).show() }
     }
 
     private fun shareApp() {
@@ -914,3 +956,8 @@ fun showAbout(act: Activity) {
         .setPositiveButton(R.string.ok, null)
         .show()
 }
+
+/** Developer contact shown in the «أنا» tab. WhatsApp needs the country code (Yemen 967). */
+const val CONTACT_PHONE = "774728689"
+const val CONTACT_WA = "967774728689"
+const val CONTACT_EMAIL = "bsmsoft8@gmail.com"
