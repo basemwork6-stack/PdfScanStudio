@@ -3,7 +3,7 @@
     <string name="tagline">محرر PDF • ماسح ضوئي • أدوات ذكاء اصطناعي</string>
     <string name="developed_by">برمجة وتطوير: باسم الحمادي</string>
     <string name="about">حول البرنامج</string>
-    <string name="about_text">BSM scanner %1$s\n\nعرض وتعديل ومسح ودمج وتحسين ملفات PDF.\n\nالمبرمج: باسم الحمادي</string>
+    <string name="about_text">BSM scanner %1$s\n\nعرض وتعديل ومسح ودمج وتحسين ملفات PDF.\n\nالمبرمج: باسم الحمادي\nواتساب: 774728689\nالبريد: bsmsoft8@gmail.com\n\nاذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
     <string name="settings">الإعدادات</string>
     <string name="act_open">فتح ملف PDF</string>
     <string name="act_open_sub">عرض، كتابة، تغطية، قص</string>
@@ -307,6 +307,7 @@
     <string name="continuous_scroll">تمرير متواصل</string>
     <string name="double_tap_zoom">كبّر أو صغّر الصفحة بإصبعين، أو اضغط مرتين للتكبير</string>
     <string name="fullscreen">ملء الشاشة</string>
+    <string name="contact_dua">اذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
     <string name="contact_title">الاقتراحات والمزيد من البرامج</string>
     <string name="contact_hint">أرسل اقتراحاتك أو اسأل عن برامجنا الأخرى</string>
     <string name="contact_whatsapp">واتساب</string>

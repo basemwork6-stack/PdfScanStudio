@@ -614,6 +614,11 @@ class MainActivity : BaseActivity() {
         }
         contactRow(R.drawable.ic_chat, R.string.contact_whatsapp, CONTACT_PHONE) { openWhatsApp() }
         contactRow(R.drawable.ic_mail, R.string.contact_email, CONTACT_EMAIL) { openEmail() }
+        c.addView(TextView(this).apply {
+            setText(R.string.contact_dua); textSize = 15f; gravity = Gravity.CENTER
+            setTextColor(color(R.color.brand)); setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(dp(18f), dp(12f), dp(18f), dp(10f))
+        }, LinearLayout.LayoutParams(-1, -2))
         col.addView(card(c), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14f) })
         return sv
     }

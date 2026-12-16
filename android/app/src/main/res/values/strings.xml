@@ -4,7 +4,7 @@
     <string name="tagline">PDF editor • Scanner • AI tools</string>
     <string name="developed_by">Developed by Basem Al-Hammadi</string>
     <string name="about">About</string>
-    <string name="about_text">BSM scanner %1$s\n\nView, edit, scan, merge and enhance PDF files.\n\nDeveloper: Basem Al-Hammadi (باسم الحمادي)</string>
+    <string name="about_text">BSM scanner %1$s\n\nView, edit, scan, merge and enhance PDF files.\n\nDeveloper: Basem Al-Hammadi (باسم الحمادي)\nWhatsApp: 774728689\nEmail: bsmsoft8@gmail.com\n\nاذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
     <string name="settings">Settings</string>
     <string name="act_open">Open PDF</string>
     <string name="act_open_sub">View, write, cover, crop</string>
@@ -308,6 +308,7 @@
     <string name="continuous_scroll">Continuous scrolling</string>
     <string name="double_tap_zoom">Pinch with two fingers or double-tap to zoom</string>
     <string name="fullscreen">Full screen</string>
+    <string name="contact_dua">اذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
     <string name="contact_title">Suggestions and more apps</string>
     <string name="contact_hint">Send us your ideas or ask about our other programs</string>
     <string name="contact_whatsapp">WhatsApp</string>
