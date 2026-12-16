@@ -1134,7 +1134,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     private fun applyAi() {
         if (!pv.hasMask()) { toast(R.string.paint_mask_first); return }
-        if (Prefs.aiEnabled && !Inpaint.modelReady(this) && !Prefs.sp.getBoolean("ai_asked", false)) {
+        if (Inpaint.supported && Prefs.aiEnabled && !Inpaint.modelReady(this) && !Prefs.sp.getBoolean("ai_asked", false)) {
             Prefs.sp.edit().putBoolean("ai_asked", true).apply()
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.ai_model_title)

@@ -26,7 +26,9 @@ object Inpaint {
     class Patch(val bitmap: Bitmap, val left: Int, val top: Int, val usedAi: Boolean)
 
     fun modelFile(ctx: Context) = File(File(ctx.filesDir, "models").apply { mkdirs() }, "lama_fp32.onnx")
-    fun modelReady(ctx: Context) = modelFile(ctx).let { it.exists() && it.length() > 50_000_000 }
+    /** onnxruntime runs from Android 7; older phones use the built-in (non-AI) fill. */
+    val supported get() = android.os.Build.VERSION.SDK_INT >= 24
+    fun modelReady(ctx: Context) = supported && modelFile(ctx).let { it.exists() && it.length() > 50_000_000 }
 
     fun deleteModel(ctx: Context) {
         session?.close(); session = null

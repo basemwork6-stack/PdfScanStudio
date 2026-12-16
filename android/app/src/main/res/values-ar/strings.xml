@@ -307,6 +307,7 @@
     <string name="continuous_scroll">تمرير متواصل</string>
     <string name="double_tap_zoom">اضغط مرتين على الصفحة لتكبيرها</string>
     <string name="go">اذهب</string>
+    <string name="ai_needs_android7">يحتاج أندرويد 7 أو أحدث. الإزالة تعمل بدونه.</string>
     <string name="page_of">%1$d / %2$d</string>
     <string name="tool_view">عرض</string>
     <string name="tool_text">نص</string>

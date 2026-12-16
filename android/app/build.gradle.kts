@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.bsm.scanner"
-        minSdk = 26
+        minSdk = 21
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
@@ -54,7 +54,12 @@ android {
         // store native libraries compressed: a much smaller download (they are unpacked once on install)
         jniLibs { useLegacyPackaging = true }
     }
-    lint { abortOnError = false; checkReleaseBuilds = false }
+    lint {
+        abortOnError = false; checkReleaseBuilds = false
+        // run in CI: APIs newer than minSdk used without a version check
+        checkOnly += setOf("NewApi", "InlinedApi")
+        textReport = true; textOutput = file("stdout")
+    }
 }
 
 dependencies {

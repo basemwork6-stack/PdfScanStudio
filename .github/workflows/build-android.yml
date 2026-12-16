@@ -63,6 +63,8 @@ jobs:
           ./gradlew --no-daemon assembleRelease -Pemu
           cp app/build/outputs/apk/release/app-release.apk out/BSM-scanner-x86_64.apk
           ls -la out
+      - name: Lint (APIs newer than the oldest supported Android)
+        run: ./gradlew --no-daemon :app:lintRelease -Pemu 2>&1 | grep -E "Error|Warning|NewApi|InlinedApi|\\.kt:|\\.xml:" | head -150 || true
       - name: Check 16 KB page alignment (Android 15+ phones)
         run: |
           mkdir -p /tmp/so && cd /tmp/so && unzip -o -q $GITHUB_WORKSPACE/android/out/BSM-scanner.apk 'lib/*'
@@ -127,7 +129,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33, 35, 36]
+        # oldest supported (Android 5.0), Android 7, Android 9, and recent phones
+        api: [21, 24, 28, 33, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator APK from the release

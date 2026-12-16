@@ -174,6 +174,10 @@ class SettingsActivity : BaseActivity() {
 
         private fun updateModelPref() {
             val ctx = context ?: return
+            if (!Inpaint.supported) {
+                findPreference<Preference>("ai_model")?.apply { isEnabled = false; summary = getString(R.string.ai_needs_android7) }
+                return
+            }
             findPreference<Preference>("ai_model")?.summary = if (Inpaint.modelReady(ctx))
                 getString(R.string.model_installed, Inpaint.modelFile(ctx).length() / 1048576)
             else getString(R.string.model_not_installed)
