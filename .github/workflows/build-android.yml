@@ -116,7 +116,8 @@ jobs:
           disk-size: 4096M
           arch: x86_64
           target: google_apis
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
+          emulator-build: ${{ matrix.emu }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android/ci
@@ -133,12 +134,13 @@ jobs:
         # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
         # the old Google APIs images do not boot on this emulator, the plain ones do
         include:
-          - { api: 21, target: default }
-          - { api: 24, target: default }
-          - { api: 28, target: google_apis }
-          - { api: 33, target: google_apis }
-          - { api: 35, target: google_apis }
-          - { api: 36, target: google_apis }
+          # emulator 37 hangs on the Android 5/7 images; an older emulator build is used there
+          - { api: 21, target: default, emu: '7425822', profile: Nexus 5 }
+          - { api: 24, target: default, emu: '7425822', profile: Nexus 5 }
+          - { api: 28, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 33, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 35, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 36, target: google_apis, emu: '', profile: pixel_6 }
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator APK from the release
@@ -163,7 +165,8 @@ jobs:
           disk-size: 4096M
           arch: x86_64
           target: ${{ matrix.target }}
-          profile: pixel_6
+          profile: ${{ matrix.profile }}
+          emulator-build: ${{ matrix.emu }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android/ci

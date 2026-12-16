@@ -54,7 +54,7 @@ print("NOT FOUND:",t, "| texts:", [a for a in re.findall(r' text="([^"]+)"',x)][
 PY
   sleep 2
 }
-crashes() { adb logcat -d -b crash | tail -60; }
+crashes() { timeout 60 adb logcat -d -b crash | tail -60 || true; }
 
 adb shell settings put global hide_error_dialogs 1
 adb shell settings put global anr_show_background 0
