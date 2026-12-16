@@ -306,7 +306,9 @@
     <string name="go_to_page">Go to page</string>
     <string name="go_to_page_hint">Page number (1–%d)</string>
     <string name="continuous_scroll">Continuous scrolling</string>
-    <string name="double_tap_zoom">Double-tap a page to zoom it</string>
+    <string name="double_tap_zoom">Pinch with two fingers or double-tap to zoom</string>
+    <string name="fullscreen">Full screen</string>
+    <string name="exit_fullscreen">Exit full screen</string>
     <string name="go">Go</string>
     <string name="ai_needs_android7">Needs Android 7 or newer. Removal still works without AI.</string>
     <string name="page_of">%1$d / %2$d</string>

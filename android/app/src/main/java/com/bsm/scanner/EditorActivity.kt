@@ -152,6 +152,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (fullscreen) { setFullscreen(false); return }
                 if (inlineEt != null) { commitInline(); return }
                 if (zoomedSingle) { zoomedSingle = false; updateScrollMode(); return }
                 if (pv.tool == PageView.Tool.CROP) { setTool(PageView.Tool.PAN); return }
@@ -324,22 +325,66 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         et.requestFocus()
     }
 
+    // ---------------------------------------------------------------- full screen reading
+    private var fullscreen = false
+    private var exitFull: View? = null
+
+    private fun setFullscreen(on: Boolean) {
+        if (on == fullscreen) return
+        fullscreen = on
+        if (on) { commitInline(); if (pv.tool != PageView.Tool.PAN) setTool(PageView.Tool.PAN) }
+        val vis = if (on) View.GONE else View.VISIBLE
+        for (id in intArrayOf(R.id.toolbar, R.id.toolsHeader, R.id.prevPage, R.id.nextPage)) findViewById<View>(id)?.visibility = vis
+        if (on) {
+            toolsVis = toolsScroll.visibility; optionsVis = optionsBar.visibility; thumbsVis = thumbs.visibility
+            toolsScroll.visibility = View.GONE; optionsBar.visibility = View.GONE; thumbs.visibility = View.GONE
+        } else { toolsScroll.visibility = toolsVis; optionsBar.visibility = optionsVis; thumbs.visibility = thumbsVis }
+        val ic = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        if (on) {
+            ic.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ic.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val b = exitFull ?: com.google.android.material.button.MaterialButton(this, null, com.google.android.material.R.attr.materialIconButtonFilledTonalStyle).apply {
+                setIconResource(R.drawable.ic_fullscreen_exit)
+                contentDescription = getString(R.string.exit_fullscreen)
+                Compat.tooltip(this, contentDescription)
+                alpha = 0.75f
+                setOnClickListener { setFullscreen(false) }
+                val m = Dialogs.dp(this@EditorActivity, 10f)
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(m, m, m, m) }
+                canvasArea.addView(this)
+                exitFull = this
+            }
+            b.visibility = View.VISIBLE
+            b.bringToFront()
+        } else {
+            ic.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            exitFull?.visibility = View.GONE
+        }
+    }
+    private var toolsVis = View.VISIBLE
+    private var optionsVis = View.VISIBLE
+    private var thumbsVis = View.VISIBLE
+
     // ---------------------------------------------------------------- continuous scrolling
     // With the View tool, pages are shown one under the other and scroll up and down.
     // A double tap opens that page alone (zoom); Back returns to the list.
-    private lateinit var scrollList: RecyclerView
+    private lateinit var scrollList: ZoomRecyclerView
+    /** 1 = normal sharpness, 2 = pages rendered twice as sharp while zoomed in. */
+    private var scrollSharp = 1
     private var scrollMode = false
     private var scrollPos = 0
     private var zoomedSingle = false
     private var listSig = ""
-    private val scrollCache = object : LruCache<String, Bitmap>(40 * 1024 * 1024) {
+    private val scrollCache = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 5).toInt().coerceIn(40 shl 20, 120 shl 20)) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val continuous get() = Prefs.sp.getBoolean("continuous_scroll", true)
 
     private fun setupScrollList() {
         val lm = LinearLayoutManager(this)
-        scrollList = RecyclerView(this).apply {
+        scrollList = ZoomRecyclerView(this).apply {
             layoutManager = lm
             adapter = ScrollAdapter()
             visibility = View.GONE
@@ -366,20 +411,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 if (state == RecyclerView.SCROLL_STATE_IDLE && scrollMode && scrollPos != cur && scrollPos in pages.indices) showPage(scrollPos)
             }
         })
-        val gd = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
-            override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
-                val v = scrollList.findChildViewUnder(e.x, e.y) ?: return false
-                val p = scrollList.getChildAdapterPosition(v)
-                if (p == RecyclerView.NO_POSITION) return false
-                scrollPos = p
-                zoomedSingle = true
-                updateScrollMode()
-                return true
-            }
-        })
-        scrollList.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
-            override fun onInterceptTouchEvent(rv: RecyclerView, e: android.view.MotionEvent): Boolean { gd.onTouchEvent(e); return false }
-        })
+        scrollList.onZoomEnd = { z ->
+            val want = if (z >= 1.6f) 2 else 1
+            if (want != scrollSharp) { scrollSharp = want; scrollList.adapter?.notifyDataSetChanged() }
+        }
         canvasArea.addView(scrollList, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
@@ -418,7 +453,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         }
     }
 
-    private fun scrollKey(ps: PageState) = "${ps.origIndex}:${ps.rotation}:${ps.overlayFile?.lastModified()}:${ps.crop}"
+    private fun scrollKey(ps: PageState) = "${ps.origIndex}:${ps.rotation}:${ps.overlayFile?.lastModified()}:${ps.crop}|z$scrollSharp"
 
     /** The page as the list shows it: overlay (brush / AI edits), crop and rotation applied. */
     private fun scrollBitmap(ps: PageState, side: Int): Bitmap? {
@@ -482,11 +517,14 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             h.img.layoutParams = lp
             h.img.contentDescription = getString(R.string.page_of, position + 1, pages.size)
             val key = scrollKey(ps)
+            val oldKey = h.img.tag as? String
             h.img.tag = key
             val cached = scrollCache.get(key)
             if (cached != null && !cached.isRecycled) { h.img.setImageBitmap(cached); return }
-            h.img.setImageBitmap(thumbCache.get(ps.origIndex)?.takeIf { ps.rotation == 0 && ps.crop == null && !it.isRecycled })
-            val side = (kotlin.math.max(listW, 400) * kotlin.math.max(1f, scrollAspect(ps))).toInt().coerceIn(600, 2200)
+            // same page at another sharpness: keep what is shown until the new one is ready
+            val samePage = oldKey != null && oldKey.substringBefore("|z") == key.substringBefore("|z") && h.img.drawable != null
+            if (!samePage) h.img.setImageBitmap(thumbCache.get(ps.origIndex)?.takeIf { ps.rotation == 0 && ps.crop == null && !it.isRecycled })
+            val side = (kotlin.math.max(listW, 400) * kotlin.math.max(1f, scrollAspect(ps)) * scrollSharp).toInt().coerceIn(600, if (scrollSharp > 1) 3200 else 2200)
             lifecycleScope.launch {
                 val b = withContext(Dispatchers.IO) { if (h.img.tag == key) scrollBitmap(ps, side) else null } ?: return@launch
                 scrollCache.put(key, b)
@@ -1255,6 +1293,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         if (pages.isEmpty() && item.itemId != android.R.id.home) return true
         when (item.itemId) {
             R.id.m_goto -> goToPageDialog()
+            R.id.m_fullscreen -> setFullscreen(true)
             R.id.m_continuous -> {
                 val v = !continuous
                 Prefs.sp.edit().putBoolean("continuous_scroll", v).apply()

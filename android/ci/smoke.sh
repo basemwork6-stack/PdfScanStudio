@@ -71,6 +71,16 @@ adb shell chmod 644 /data/local/tmp/sample.pdf
 adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity
 sleep 6
 shot editor
+# full screen reading + double-tap / pinch zoom
+read W H <<< $(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
+tap_text "ملء الشاشة"; sleep 2
+shot fullscreen
+adb shell "input tap $((W/2)) $((H/2)); input tap $((W/2)) $((H/2))"; sleep 3
+shot fullscreen_zoom
+adb shell input swipe $((W/2)) $((H*2/3)) $((W/2)) $((H/3)) 400; sleep 2
+shot zoom_scrolled
+tap_text "الخروج من ملء الشاشة"; sleep 2
+shot fullscreen_exit
 tap_text "تغطية"; sleep 1
 adb shell input swipe 300 900 800 900 600; sleep 1
 shot brush
