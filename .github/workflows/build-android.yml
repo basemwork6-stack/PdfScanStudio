@@ -134,8 +134,7 @@ jobs:
         # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
         # the old Google APIs images do not boot on this emulator, the plain ones do
         include:
-          # emulator 37 hangs on the Android 5/7 images; an older emulator build is used there
-          - { api: 21, target: default, emu: '7425822', profile: Nexus 5 }
+          # emulator 37 hangs on the Android 7 image; an older emulator build is used there
           - { api: 24, target: default, emu: '7425822', profile: Nexus 5 }
           - { api: 28, target: google_apis, emu: '', profile: pixel_6 }
           - { api: 33, target: google_apis, emu: '', profile: pixel_6 }

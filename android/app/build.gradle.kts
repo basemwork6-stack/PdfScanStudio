@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "com.bsm.scanner"
-        minSdk = 21
+        minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
