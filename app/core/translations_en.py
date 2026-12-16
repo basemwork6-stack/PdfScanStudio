@@ -552,4 +552,9 @@ EN = {
     "ملء الشاشة لقراءة الملف بوضوح (F11، والخروج بـ Esc)": "Full screen for comfortable reading (F11, Esc to exit)",
     "خروج من وضع القراءة (Esc)": "Exit reading mode (Esc)",
     "وضع القراءة: Esc للخروج": "Reading mode: Esc to exit",
+    "الاقتراحات والمزيد من البرامج": "Suggestions and more programs",
+    "الاقتراحات والمزيد من البرامج:": "Suggestions and more programs:",
+    "لإرسال اقتراح أو طلب برامج أخرى تواصل معنا:": "To send a suggestion or ask for other programs, contact us:",
+    "واتساب": "WhatsApp",
+    "البريد": "Email",
 }

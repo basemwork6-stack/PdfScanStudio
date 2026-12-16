@@ -19,7 +19,39 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "3.3"
+VERSION = "3.4"
+
+# suggestions and more programs: the developer's contacts
+CONTACT_WHATSAPP = "774728689"          # as Basem wrote it
+CONTACT_WHATSAPP_INTL = "967774728689"  # with Yemen's country code for wa.me
+CONTACT_EMAIL = "bsmsoft8@gmail.com"
+
+
+def open_whatsapp():
+    QDesktopServices.openUrl(QUrl(f"https://wa.me/{CONTACT_WHATSAPP_INTL}"))
+
+
+def open_email():
+    QDesktopServices.openUrl(QUrl(f"mailto:{CONTACT_EMAIL}?subject=BSM%20Scanner"))
+
+
+def contact_box() -> QGroupBox:
+    g = QGroupBox(tr("الاقتراحات والمزيد من البرامج"))
+    v = QVBoxLayout(g)
+    lbl = QLabel(tr("لإرسال اقتراح أو طلب برامج أخرى تواصل معنا:"))
+    lbl.setWordWrap(True)
+    v.addWidget(lbl)
+    row = QHBoxLayout()
+    wa = QPushButton(theme.icon("mdi6.whatsapp", color="#25D366"), tr("واتساب") + f"  {CONTACT_WHATSAPP}")
+    wa.clicked.connect(open_whatsapp)
+    em = QPushButton(theme.icon("mdi6.email-outline"), CONTACT_EMAIL)
+    em.clicked.connect(open_email)
+    for b in (wa, em):
+        b.setCursor(Qt.PointingHandCursor)
+        row.addWidget(b)
+    row.addStretch()
+    v.addLayout(row)
+    return g
 DEVELOPER_AR = "باسم الحمادي"
 DEVELOPER_EN = "Basem Al-Hammadi"
 
@@ -217,6 +249,7 @@ class SettingsPage(QWidget):
         lay.addWidget(gf)
         lay.addWidget(gs)
         lay.addWidget(g2)
+        lay.addWidget(contact_box())
         lay.addWidget(g3)
         lay.addStretch()
 
@@ -352,6 +385,7 @@ class MainWindow(QMainWindow):
                 ("mdi6.format-font-size-decrease", "تصغير الواجهة", lambda: self.set_ui_scale(theme.scale() - 10)),
                 ("mdi6.format-font-size-increase", "تكبير الواجهة", lambda: self.set_ui_scale(theme.scale() + 10)),
                 ("mdi6.theme-light-dark", "الوضع الداكن / الفاتح", self.toggle_theme),
+                ("mdi6.message-text-outline", "الاقتراحات والمزيد من البرامج", self.contact),
                 ("mdi6.information-outline", "حول البرنامج", self.about)]:
             b = QToolButton()
             b.setIcon(theme.icon(icon_name))
@@ -593,7 +627,25 @@ class MainWindow(QMainWindow):
                 f"• {tr('فرشاة تغطية بأحجام مختلفة مع أخذ اللون من الملف')}<br>"
                 f"• {tr('إزالة الأشياء من الصور والملفات بالذكاء الاصطناعي')}<br>"
                 f"• {tr('تحويل ودمج الصور وملفات PDF، وتحسين الجودة والوضوح')}</p>"
+                f"<p><b>{tr('الاقتراحات والمزيد من البرامج:')}</b><br>"
+                f"{tr('واتساب')}: {CONTACT_WHATSAPP}<br>{tr('البريد')}: {CONTACT_EMAIL}</p>"
                 f"<p style='color:gray'>© {developer()}</p>")
+
+    def contact(self):
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("الاقتراحات والمزيد من البرامج"))
+        box.setText(tr("لإرسال اقتراح أو طلب برامج أخرى تواصل معنا:") +
+                    f"\n\n{tr('واتساب')}: {CONTACT_WHATSAPP}\n{tr('البريد')}: {CONTACT_EMAIL}")
+        wa = box.addButton(tr("واتساب"), QMessageBox.ActionRole)
+        wa.setIcon(theme.icon("mdi6.whatsapp", color="#25D366"))
+        em = box.addButton(tr("البريد"), QMessageBox.ActionRole)
+        em.setIcon(theme.icon("mdi6.email-outline"))
+        box.addButton(tr("إغلاق"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is wa:
+            open_whatsapp()
+        elif box.clickedButton() is em:
+            open_email()
 
     def about(self):
         QMessageBox.about(self, tr("حول البرنامج"), self.about_html())
