@@ -74,6 +74,8 @@ shot editor
 # full screen reading + double-tap / pinch zoom
 read W H <<< $(adb shell wm size | tail -1 | sed 's/.*: //; s/x/ /')
 tap_text "ملء الشاشة"; sleep 2
+# the system shows a one-time "Viewing full screen" hint
+tap_text "Got it"; tap_text "GOT IT"; sleep 1
 shot fullscreen
 adb shell "input tap $((W/2)) $((H/2)); input tap $((W/2)) $((H/2))"; sleep 3
 shot fullscreen_zoom
