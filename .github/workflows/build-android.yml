@@ -135,7 +135,7 @@ jobs:
         include:
           - { api: 21, target: default }
           - { api: 24, target: default }
-          - { api: 28, target: ${{ matrix.target }} }
+          - { api: 28, target: google_apis }
           - { api: 33, target: google_apis }
           - { api: 35, target: google_apis }
           - { api: 36, target: google_apis }
@@ -162,7 +162,7 @@ jobs:
           cores: 4
           disk-size: 4096M
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.target }}
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
