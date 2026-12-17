@@ -459,4 +459,7 @@
         <item>متوسطة (80)</item>
         <item>حجم صغير (65)</item>
     </string-array>
+    <string name="tool_image">صورة</string>
+    <string name="image_place_hint">اسحب الصورة لتحريكها، واسحب الدوائر في الأطراف لتغيير حجمها، وقصّها إن أردت، ثم اضغط تثبيت</string>
+    <string name="image_open_failed">تعذر فتح الصورة</string>
 </resources>

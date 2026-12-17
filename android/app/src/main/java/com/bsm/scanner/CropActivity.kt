@@ -33,6 +33,8 @@ class CropActivity : BaseActivity() {
     companion object {
         const val EXTRA_URI = "uri"
         const val EXTRA_ROTATION = "rotation"
+        /** Keep transparency (signatures): the result is a PNG instead of a JPEG. */
+        const val EXTRA_PNG = "png"
         const val RESULT_PATH = "path"
     }
 
@@ -80,7 +82,9 @@ class CropActivity : BaseActivity() {
         val out = view.result() ?: return
         lifecycleScope.launch {
             val f = withContext(Dispatchers.IO) {
-                FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.jpg"), quality = 95)
+                if (intent.getBooleanExtra(EXTRA_PNG, false))
+                    FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.png"), png = true)
+                else FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.jpg"), quality = 95)
             }
             setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_PATH, f.path))
             finish()

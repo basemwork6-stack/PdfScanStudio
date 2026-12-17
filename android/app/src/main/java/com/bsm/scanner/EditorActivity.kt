@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.max
 
 class EditorActivity : BaseActivity(), PageView.Listener {
 
@@ -171,6 +172,29 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             intent.getParcelableExtra(EXTRA_URI, Uri::class.java) else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_URI)
         if (uri == null) { finish(); return }
         open(uri)
+        // automated test only: place a picture from the emulator's test folder
+        intent.getStringExtra("bsm_test_image")?.takeIf { it.startsWith("/data/local/tmp/") }?.let { path ->
+            lifecycleScope.launch {
+                repeat(60) { if (pv.base == null) kotlinx.coroutines.delay(250) }
+                val bmp = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@EditorActivity, Uri.fromFile(File(path)), 2400) }
+                    ?: return@launch
+                placeStamp(bmp, R.string.tool_image, 0.5f, 0.5f, R.string.image_place_hint)
+                testLogStamp = true
+                pv.postDelayed({ logStamp() }, 800)
+            }
+        }
+    }
+
+    private var testLogStamp = false
+
+    /** Screen position of the picture being placed (read by the emulator test). */
+    private fun logStamp() {
+        if (!testLogStamp) return
+        val r = pv.stampRect ?: return
+        val loc = IntArray(2)
+        pv.getLocationOnScreen(loc)
+        val a = pv.toView(r.left, r.top); val b = pv.toView(r.right, r.bottom)
+        android.util.Log.i("BSMTEST", "stamp ${(loc[0] + a[0]).toInt()} ${(loc[1] + a[1]).toInt()} ${(loc[0] + b[0]).toInt()} ${(loc[1] + b[1]).toInt()}")
     }
 
     private fun toast(res: Int) = Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
@@ -629,6 +653,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         add(PageView.Tool.AI, R.drawable.ic_auto_awesome, R.string.tool_ai)
         add(PageView.Tool.SELECT, R.drawable.ic_highlight_alt, R.string.tool_select_text)
         add(PageView.Tool.CROP, R.drawable.ic_crop, R.string.tool_crop)
+        add(null, R.drawable.ic_image, R.string.tool_image) { startImageInsert() }
         add(null, R.drawable.ic_draw, R.string.tool_signature) { startSignature() }
         toolLabels[PageView.Tool.STAMP] = R.string.tool_signature
         add(null, R.drawable.ic_collections, R.string.tool_pages) {
@@ -759,13 +784,15 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             }
             PageView.Tool.STAMP -> {
                 val base = pv.base
+                optionsBar.addView(iconBtn(R.drawable.ic_crop, R.string.crop_image) { cropStamp() })
                 optionsBar.addView(Slider(this).apply {
+                    stampSlider = this
                     valueFrom = 10f; valueTo = 100f; stepSize = 1f
                     val w0 = (pv.stampRect?.width() ?: 0f) * 100f / (base?.width ?: 1)
                     value = Math.round(w0.coerceIn(10f, 100f)).toFloat()
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     contentDescription = getString(R.string.size)
-                    addOnChangeListener { _, v, _ -> pv.resizeStamp((base?.width ?: 1000) * v / 100f) }
+                    addOnChangeListener { _, v, fromUser -> if (fromUser) pv.resizeStamp((base?.width ?: 1000) * v / 100f) }
                 })
                 optionsBar.addView(textBtn(R.string.cancel, false) { setTool(PageView.Tool.PAN) })
                 optionsBar.addView(textBtn(R.string.place, true) {
@@ -780,17 +807,81 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private fun startSignature() {
         if (src == null || pv.base == null) return
         commitInline()
-        Signature.ask(this) { bmp ->
-            val base = pv.base ?: return@ask
-            val w = base.width * 0.35f
-            val h = w * bmp.height / bmp.width
-            val cx = base.width / 2f; val cy = base.height * 0.7f
-            setTool(PageView.Tool.STAMP)
-            pv.stamp = bmp
-            pv.stampRect = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-            buildOptions(PageView.Tool.STAMP)
-            toast(R.string.signature_place_hint)
+        Signature.ask(this) { bmp -> placeStamp(bmp, R.string.tool_signature, 0.35f, 0.7f, R.string.signature_place_hint) }
+    }
+
+    private var stampSlider: Slider? = null
+
+    /** Shows [bmp] on the page as a picture that can be dragged, resized at its corners and cropped
+     *  until «تثبيت» writes it into the page. */
+    private fun placeStamp(bmp: Bitmap, label: Int, widthPart: Float, yPart: Float, hint: Int) {
+        val base = pv.base ?: return
+        var w = base.width * widthPart
+        var h = w * bmp.height / max(1, bmp.width)
+        if (h > base.height * 0.6f) { h = base.height * 0.6f; w = h * bmp.width / max(1, bmp.height) }
+        val cx = base.width / 2f; val cy = base.height * yPart
+        toolLabels[PageView.Tool.STAMP] = label
+        setTool(PageView.Tool.STAMP)
+        pv.stamp = bmp
+        pv.stampRect = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        buildOptions(PageView.Tool.STAMP)
+        toast(hint)
+    }
+
+    /** «صورة»: pick a picture from the phone and place it on the page. */
+    private fun startImageInsert() {
+        if (src == null || pv.base == null) return
+        commitInline()
+        pickInsertImage.launch("image/*")
+    }
+
+    private val pickInsertImage = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@EditorActivity, uri, 2400) }
+            if (bmp == null) { toast(R.string.image_open_failed); return@launch }
+            placeStamp(bmp, R.string.tool_image, 0.5f, 0.5f, R.string.image_place_hint)
         }
+    }
+
+    /** Crop the picture being placed; the kept part stays centred where the picture was. */
+    private fun cropStamp() {
+        val bmp = pv.stamp ?: return
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                FileUtil.saveBitmap(bmp, File(cacheDir, "stamp_${System.nanoTime()}.png"), png = true)
+            }
+            cropStampLauncher.launch(Intent(this@EditorActivity, CropActivity::class.java)
+                .putExtra(CropActivity.EXTRA_URI, Uri.fromFile(f))
+                .putExtra(CropActivity.EXTRA_PNG, true))
+        }
+    }
+
+    private val cropStampLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val path = r.data?.getStringExtra(CropActivity.RESULT_PATH)
+        if (r.resultCode != android.app.Activity.RESULT_OK || path == null) return@registerForActivityResult
+        val old = pv.stamp ?: return@registerForActivityResult
+        val rect = pv.stampRect ?: return@registerForActivityResult
+        lifecycleScope.launch {
+            val nb = withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(path) } ?: return@launch
+            File(path).delete()
+            // same scale as before (page px per picture px), same centre
+            val s = rect.width() / max(1, old.width)
+            val w = nb.width * s; val h = nb.height * s * (rect.height() / max(1f, old.height * s))
+            pv.stamp = nb
+            pv.stampRect = RectF(rect.centerX() - w / 2, rect.centerY() - h / 2, rect.centerX() + w / 2, rect.centerY() + h / 2)
+            buildOptions(PageView.Tool.STAMP)
+            pv.postDelayed({ logStamp() }, 500)
+        }
+    }
+
+    override fun onStampChanged() {
+        logStamp()
+        val sl = stampSlider ?: return
+        val base = pv.base ?: return
+        val r = pv.stampRect ?: return
+        val v = Math.round((r.width() * 100f / base.width).coerceIn(sl.valueFrom, sl.valueTo)).toFloat()
+        if (sl.value != v) sl.value = v
     }
 
     /** The text item the text options act on: the one being typed, else the selected one. */

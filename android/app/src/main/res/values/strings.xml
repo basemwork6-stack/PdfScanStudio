@@ -499,4 +499,7 @@
         <item>80</item>
         <item>65</item>
     </string-array>
+    <string name="tool_image">Image</string>
+    <string name="image_place_hint">Drag the picture to move it, drag the round handles to resize it, crop it if needed, then press Place</string>
+    <string name="image_open_failed">Could not open the image</string>
 </resources>

@@ -34,6 +34,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         fun onColorPicked(color: Int) {}
         fun onSwipe(next: Boolean) {}
         fun onSelectRegion(r: RectF) {}
+        fun onStampChanged() {}       // picture being placed was moved / resized
         fun beforeEdit() {}          // push undo snapshot
         fun onEdited() {}            // content changed
     }
@@ -78,6 +79,49 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     var stampRect: RectF? = null
         set(v) { field = v; invalidate() }
     private var stampDrag: FloatArray? = null
+    /** -1 none, 0..3 corners (TL, TR, BR, BL: keep the shape), 4..7 sides (T, R, B, L: stretch), 8 move. */
+    private var stampHandle = -1
+    private var stampStart: RectF? = null
+    private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; color = 0xFFB3121B.toInt()
+    }
+
+    private fun stampHandles(r: RectF): Array<FloatArray> = arrayOf(
+        floatArrayOf(r.left, r.top), floatArrayOf(r.right, r.top), floatArrayOf(r.right, r.bottom), floatArrayOf(r.left, r.bottom),
+        floatArrayOf(r.centerX(), r.top), floatArrayOf(r.right, r.centerY()), floatArrayOf(r.centerX(), r.bottom), floatArrayOf(r.left, r.centerY()))
+
+    private fun stampHit(p: FloatArray): Int {
+        val r = stampRect ?: return -1
+        val tol = 22 * density / max(0.01f, currentScale())
+        var best = -1; var bestD = tol
+        stampHandles(r).forEachIndexed { i, h ->
+            val d = Math.hypot((p[0] - h[0]).toDouble(), (p[1] - h[1]).toDouble()).toFloat()
+            if (d < bestD) { bestD = d; best = i }
+        }
+        if (best >= 0) return best
+        return if (r.contains(p[0], p[1])) 8 else -1
+    }
+
+    private fun resizeStampBy(h: Int, r0: RectF, dx: Float, dy: Float) {
+        val mn = 12 * density / max(0.01f, currentScale())
+        var l = r0.left; var t = r0.top; var r = r0.right; var b = r0.bottom
+        if (h in 0..3) {
+            if (h == 0 || h == 3) l = min(r - mn, l + dx) else r = max(l + mn, r + dx)
+            if (h == 0 || h == 1) t = min(b - mn, t + dy) else b = max(t + mn, b + dy)
+            val ratio = r0.width() / max(1f, r0.height())
+            var w = r - l; var hh = b - t
+            if (w / ratio >= hh) hh = w / ratio else w = hh * ratio
+            if (h == 0 || h == 3) l = r - w else r = l + w
+            if (h == 0 || h == 1) t = b - hh else b = t + hh
+        } else when (h) {
+            4 -> t = min(b - mn, t + dy)
+            5 -> r = max(l + mn, r + dx)
+            6 -> b = max(t + mn, b + dy)
+            7 -> l = min(r - mn, l + dx)
+        }
+        stampRect = RectF(l, t, r, b)
+    }
 
     /** Draws the pending stamp into the page overlay. */
     fun applyStamp(): Boolean {
@@ -93,9 +137,8 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     /** Resizes the pending stamp around its centre so that its width is [w] bitmap px. */
     fun resizeStamp(w: Float) {
-        val st = stamp ?: return
         val r = stampRect ?: return
-        val h = w * st.height / st.width
+        val h = w * r.height() / max(1f, r.width())
         stampRect = RectF(r.centerX() - w / 2, r.centerY() - h / 2, r.centerX() + w / 2, r.centerY() + h / 2)
     }
 
@@ -250,6 +293,13 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         stamp?.let { st -> stampRect?.let { r ->
             canvas.drawBitmap(st, null, r, bmpPaint)
             canvas.drawRect(r, selPaint)
+            val sc = max(0.01f, currentScaleCached())
+            val rad = 7 * density / sc
+            handleStroke.strokeWidth = 2 * density / sc
+            for (h in stampHandles(r)) {
+                canvas.drawCircle(h[0], h[1], rad, handleFill)
+                canvas.drawCircle(h[0], h[1], rad, handleStroke)
+            }
         } }
         mask?.let { if (tool == Tool.AI) canvas.drawBitmap(it, 0f, 0f, maskPaint) }
         rectStart?.let { s ->
@@ -452,9 +502,9 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             Tool.PICK -> {}
             Tool.STAMP -> {
                 val r = stampRect
-                val slop = 24 * density / currentScale()
-                stampDrag = if (r != null && RectF(r.left - slop, r.top - slop, r.right + slop, r.bottom + slop).contains(p[0], p[1]))
-                    floatArrayOf(p[0] - r.left, p[1] - r.top) else null
+                stampHandle = stampHit(p)
+                stampStart = r?.let { RectF(it) }
+                stampDrag = if (r != null && stampHandle >= 0) p else null
             }
             Tool.SELECT -> { rectStart = p; rectEnd = p }
             Tool.CROP -> {
@@ -520,10 +570,12 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             Tool.PICK -> {}
             Tool.STAMP -> {
                 val d = stampDrag
-                val r = stampRect
-                if (d != null && r != null) {
-                    val w = r.width(); val h = r.height()
-                    stampRect = RectF(p[0] - d[0], p[1] - d[1], p[0] - d[0] + w, p[1] - d[1] + h)
+                val r0 = stampStart
+                if (d != null && r0 != null) {
+                    val dx = p[0] - d[0]; val dy = p[1] - d[1]
+                    if (stampHandle == 8) stampRect = RectF(r0.left + dx, r0.top + dy, r0.right + dx, r0.bottom + dy)
+                    else resizeStampBy(stampHandle, r0, dx, dy)
+                    listener?.onStampChanged()
                 } else if (isZoomed()) {
                     panLast?.let { userMatrix.postTranslate(x - it[0], y - it[1]) }
                     panLast = floatArrayOf(x, y)
@@ -582,7 +634,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 if (stampDrag == null && isTap && r != null) {
                     stampRect = RectF(p[0] - r.width() / 2, p[1] - r.height() / 2, p[0] + r.width() / 2, p[1] + r.height() / 2)
                 }
-                stampDrag = null
+                stampDrag = null; stampStart = null; stampHandle = -1
             }
             Tool.SELECT -> {
                 val s0 = rectStart; val e0 = rectEnd

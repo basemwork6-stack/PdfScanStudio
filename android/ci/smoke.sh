@@ -134,6 +134,33 @@ adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell input keyevent KEYCODE_BACK; sleep 2
 shot unsaved
 tap_text "تجاهل"; sleep 2
+# insert a picture: move it, resize it from a corner, crop it, place it
+adb push sample_image.png /data/local/tmp/sample_image.png; adb shell chmod 644 /data/local/tmp/sample_image.png
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity --es bsm_test_image /data/local/tmp/sample_image.png
+sleep 6
+shot image_placed
+stamp() { adb logcat -d -s BSMTEST:I | grep "stamp " | tail -1 | sed 's/.*stamp //' | tr -d '\r'; }
+S=$(stamp); echo "stamp at: $S"
+if [ -n "$S" ]; then
+  set -- $S; cx=$(( ($1 + $3) / 2 )); cy=$(( ($2 + $4) / 2 ))
+  adb shell input swipe $cx $cy $((cx - 120)) $((cy + 250)) 900; sleep 2
+  shot image_moved
+  S=$(stamp); echo "after move: $S"; set -- $S
+  adb shell input swipe $3 $4 $(( $3 + 150 )) $(( $4 + 60 )) 900; sleep 2
+  shot image_resized
+  echo "after resize: $(stamp)"
+fi
+tap_text "قص الصورة"; sleep 4
+shot image_crop
+adb shell input swipe 150 700 400 900 800; sleep 1
+tap_text "تطبيق"; sleep 4
+shot image_cropped
+echo "after crop: $(stamp)"
+tap_text "تثبيت"; sleep 2
+shot image_fixed
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "تجاهل"; sleep 2
 # v2 home: tools tab, me tab, merge, enhance, settings
 adb shell am start -n $PKG/.MainActivity; sleep 3
 shot home_v2
