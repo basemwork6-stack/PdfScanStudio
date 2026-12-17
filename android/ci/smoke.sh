@@ -126,6 +126,7 @@ scroll_tools
 tap_text "قص"; sleep 2
 shot crop
 tap_text "إلغاء"; sleep 1
+scroll_tools
 tap_text "الصفحات"; sleep 3
 shot pages
 tap_text "حفظ"; sleep 5
@@ -153,7 +154,12 @@ if [ -n "$S" ]; then
 fi
 tap_text "قص الصورة"; sleep 4
 shot image_crop
-adb shell input swipe 150 700 400 900 800; sleep 1
+# drag the right side handle of the crop frame to the left (keep the left part)
+SZ=$(adb shell wm size | tail -1 | sed 's/.*: //' | tr -d '\r'); SW=${SZ%x*}; SH=${SZ#*x}
+DN=$(adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r')
+HX=$(( SW - 20 * DN / 160 )); HY=$(( SH / 2 ))
+adb shell input swipe $HX $HY $(( HX - SW * 2 / 5 )) $HY 900; sleep 1
+shot image_crop_frame
 tap_text "تطبيق"; sleep 4
 shot image_cropped
 echo "after crop: $(stamp)"
