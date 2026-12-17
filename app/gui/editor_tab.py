@@ -897,6 +897,7 @@ class EditorTab(QWidget):
         self.tool_actions["browse"].setChecked(True)
         self.tool_actions["ai_erase"].setIcon(theme.icon("mdi6.auto-fix", color="#e53935"))
         self.tools_bar = tools_tb
+        tools_tb.installEventFilter(self)
         self.props_bar = tb = QToolBar()
         tb.setIconSize(QSize(20, 20))
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -924,6 +925,14 @@ class EditorTab(QWidget):
         tb.addWidget(self.pin_btn)
         tb.addSeparator()
         tb.addWidget(self._add_btn)
+        # always in sight: insert a picture (the full tools row can be cut off on narrow screens)
+        self.insert_img_btn = QToolButton()
+        self.insert_img_btn.setIcon(theme.icon("mdi6.image-plus", color="#1e88e5"))
+        self.insert_img_btn.setText(tr("إدراج صورة"))
+        self.insert_img_btn.setToolTip(tr("أضف صورة أو توقيعاً إلى الصفحة ثم اسحبها لمكانها وغيّر حجمها أو قصها"))
+        self.insert_img_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.insert_img_btn.clicked.connect(lambda: self.insert_image_dialog())
+        tb.addWidget(self.insert_img_btn)
         tb.addWidget(self._page_btn)
         tb.addWidget(self._doc_btn)
         tb.addSeparator()
@@ -1026,6 +1035,23 @@ class EditorTab(QWidget):
         if a is not None:
             self.tool_menu_btn.setIcon(a.icon())
             self.tool_menu_btn.setText(a.text())
+
+    def eventFilter(self, obj, e):
+        # pinned tools row: drop the labels when it doesn't fit, so no tool is hidden off screen
+        if obj is getattr(self, "tools_bar", None) and e.type() == QEvent.Resize:
+            QTimer.singleShot(0, self._fit_tools_bar)
+        return super().eventFilter(obj, e)
+
+    def _fit_tools_bar(self):
+        tb = self.tools_bar
+        if getattr(self, "_tools_full_w", None) is None:
+            if tb.toolButtonStyle() != Qt.ToolButtonTextBesideIcon:
+                return
+            ws = [tb.widgetForAction(a) for a in tb.actions()]
+            self._tools_full_w = sum(w.sizeHint().width() for w in ws if w is not None) + 24
+        style = Qt.ToolButtonTextBesideIcon if self._tools_full_w <= tb.width() else Qt.ToolButtonIconOnly
+        if tb.toolButtonStyle() != style:
+            tb.setToolButtonStyle(style)
 
     def set_tools_pinned(self, pinned: bool):
         settings.set("editor/pin_tools", bool(pinned))
