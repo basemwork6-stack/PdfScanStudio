@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from ..core.lazy import cv2
 import numpy as np
 import pymupdf as fitz  # PyMuPDF
-from PySide6.QtCore import QEvent, QEventLoop, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath,
+from PySide6.QtCore import QBuffer, QEvent, QEventLoop, QIODevice, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath,
                            QPen, QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, QColorDialog, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
                                QFontComboBox, QFormLayout, QHBoxLayout, QGraphicsEllipseItem, QGraphicsPathItem,
@@ -26,6 +26,8 @@ from . import theme
 from .common import (IMAGE_FILTER, OPEN_FILTER_ALL, PDF_FILTER, fitz_pixmap_to_qimage, print_pdf,
                      run_with_progress)
 
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".gif", ".webp", ".jfif")
+
 # key, label, icon
 TOOLS = [
     ("browse", "تصفح", "mdi6.hand-back-right-outline"),
@@ -38,7 +40,7 @@ TOOLS = [
     ("cover", "تغطية مستطيلة", "mdi6.square-rounded"),
     ("picker", "قطارة الألوان", "mdi6.eyedropper"),
     ("ai_erase", "إزالة بالذكاء الاصطناعي", "mdi6.auto-fix"),
-    ("image", "صورة / توقيع", "mdi6.image-plus"),
+    ("image", "إدراج صورة / توقيع", "mdi6.image-plus"),
     ("crop", "قص", "mdi6.crop"),
 ]
 
@@ -121,6 +123,228 @@ class TextItem(QGraphicsPixmapItem):
                     lambda: self.editor.recolor_text_from_page(self.obj))
         m.addAction(theme.icon("mdi6.palette-outline"), tr("لون النص..."), lambda: self.editor.recolor_text_dialog(self.obj))
         m.addAction(theme.icon("mdi6.delete-outline"), tr("حذف النص"), lambda: self.editor.delete_text_obj(self.obj))
+        m.exec(e.screenPos())
+
+
+@dataclass
+class ImageObj:
+    """A picture / signature that stays movable and resizable until the file is saved (burned into the saved copy)."""
+    page: int
+    rect: tuple  # (x0, y0, x1, y1) in PDF coordinates of the page
+    data: bytes  # PNG or JPEG bytes
+
+
+_IMG_CACHE: dict = {}
+
+
+def _image_pixmap(data: bytes) -> QPixmap:
+    """Decoded preview of an image object (cached; big photos are shown at a lighter size)."""
+    key = id(data)
+    hit = _IMG_CACHE.get(key)
+    if hit is not None and hit[0] is data:
+        return hit[1]
+    img = QImage.fromData(data)
+    if max(img.width(), img.height()) > 1800:
+        img = img.scaled(1800, 1800, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    pm = QPixmap.fromImage(img)
+    if len(_IMG_CACHE) > 30:
+        _IMG_CACHE.clear()
+    _IMG_CACHE[key] = (data, pm)
+    return pm
+
+
+def prepare_image_bytes(img: QImage) -> bytes:
+    """Image bytes to keep in the document: very large photos are reduced, photos without transparency are
+    stored as JPEG so the PDF stays small."""
+    if max(img.width(), img.height()) > 2400:
+        img = img.scaled(2400, 2400, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    buf = QBuffer()
+    buf.open(QIODevice.WriteOnly)
+    if img.hasAlphaChannel():
+        img.save(buf, "PNG")
+    else:
+        img.convertToFormat(QImage.Format_RGB888).save(buf, "JPEG", 90)
+    return bytes(buf.data())
+
+
+class ImageItem(QGraphicsItem):
+    """A placed image: drag to move, drag a corner to resize (keeps the shape; Shift = free),
+    drag a side to stretch, double click to crop. Arrow keys nudge, Delete removes."""
+    H = 10  # handle size in screen pixels
+    CURSORS = [Qt.SizeFDiagCursor, Qt.SizeBDiagCursor, Qt.SizeFDiagCursor, Qt.SizeBDiagCursor,
+               Qt.SizeVerCursor, Qt.SizeHorCursor, Qt.SizeVerCursor, Qt.SizeHorCursor]
+
+    def __init__(self, obj: ImageObj, editor: "EditorTab", pixmap: QPixmap, w: float, h: float):
+        super().__init__()
+        self.obj, self.editor, self.pix = obj, editor, pixmap
+        self.w, self.h = max(4.0, w), max(4.0, h)
+        self.setFlags(QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIsFocusable)
+        self.setAcceptHoverEvents(True)
+        self.setZValue(49)
+        self.setCursor(Qt.SizeAllCursor)
+        self._drag = None
+        self.setToolTip(tr("اسحب لتحريك الصورة — اسحب الزوايا لتغيير الحجم — انقر مرتين للقص — Delete للحذف"))
+
+    def boundingRect(self):
+        m = self.H
+        return QRectF(-m, -m, self.w + 2 * m, self.h + 2 * m)
+
+    def shape(self):
+        p = QPainterPath()
+        p.addRect(self.boundingRect() if self.isSelected() else QRectF(0, 0, self.w, self.h))
+        return p
+
+    def _handles(self):
+        w, h = self.w, self.h
+        pts = [QPointF(0, 0), QPointF(w, 0), QPointF(w, h), QPointF(0, h),
+               QPointF(w / 2, 0), QPointF(w, h / 2), QPointF(w / 2, h), QPointF(0, h / 2)]
+        s = self.H
+        return [QRectF(p.x() - s / 2, p.y() - s / 2, s, s) for p in pts]
+
+    def _handle_at(self, pos):
+        if not self.isSelected():
+            return None
+        for i, r in enumerate(self._handles()):
+            if r.adjusted(-3, -3, 3, 3).contains(pos):
+                return i
+        return None
+
+    def paint(self, painter, option, widget=None):
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.drawPixmap(QRectF(0, 0, self.w, self.h), self.pix, QRectF(self.pix.rect()))
+        sel = self.isSelected()
+        if sel or (option.state & QStyle.StateFlag.State_MouseOver):
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor("#1e88e5"), 1, Qt.DashLine))
+            painter.drawRect(QRectF(0, 0, self.w, self.h))
+        if sel:
+            painter.setPen(QPen(QColor("#1e88e5"), 1.2))
+            painter.setBrush(QColor("white"))
+            for r in self._handles():
+                painter.drawRect(r)
+
+    def hoverMoveEvent(self, e):
+        i = self._handle_at(e.pos())
+        self.setCursor(self.CURSORS[i] if i is not None else Qt.SizeAllCursor)
+        super().hoverMoveEvent(e)
+
+    def hoverEnterEvent(self, e):
+        self.update()
+        super().hoverEnterEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        self.update()
+        super().hoverLeaveEvent(e)
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemSelectedChange:
+            self.prepareGeometryChange()
+        return super().itemChange(change, value)
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return super().mousePressEvent(e)
+        handle = self._handle_at(e.pos())
+        if not self.isSelected():
+            self.scene().clearSelection()
+            self.setSelected(True)
+        self.setFocus()
+        self._drag = (handle, e.scenePos(), QRectF(self.pos().x(), self.pos().y(), self.w, self.h))
+        if handle is None:
+            self.setCursor(Qt.ClosedHandCursor)
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        handle, start, r0 = self._drag
+        d = e.scenePos() - start
+        if handle is None:
+            self.setPos(r0.topLeft() + d)
+        else:
+            self._resize(handle, r0, d, not (e.modifiers() & Qt.ShiftModifier))
+        view = self.editor.view
+        view.ensureVisible(QRectF(e.scenePos(), e.scenePos()).adjusted(-20, -20, 20, 20), 10, 10)
+
+    def _resize(self, handle, r0: QRectF, d: QPointF, keep_ratio: bool):
+        mn = 8.0
+        x0, y0, x1, y1 = r0.left(), r0.top(), r0.right(), r0.bottom()
+        if handle < 4:  # corners
+            if handle in (0, 3):
+                x0 = min(x1 - mn, x0 + d.x())
+            else:
+                x1 = max(x0 + mn, x1 + d.x())
+            if handle in (0, 1):
+                y0 = min(y1 - mn, y0 + d.y())
+            else:
+                y1 = max(y0 + mn, y1 + d.y())
+            if keep_ratio and r0.height() > 0:
+                ratio = r0.width() / r0.height()
+                w, h = x1 - x0, y1 - y0
+                if w / ratio >= h:
+                    h = w / ratio
+                else:
+                    w = h * ratio
+                if handle in (0, 3):
+                    x0 = x1 - w
+                else:
+                    x1 = x0 + w
+                if handle in (0, 1):
+                    y0 = y1 - h
+                else:
+                    y1 = y0 + h
+        elif handle == 4:
+            y0 = min(y1 - mn, y0 + d.y())
+        elif handle == 6:
+            y1 = max(y0 + mn, y1 + d.y())
+        elif handle == 5:
+            x1 = max(x0 + mn, x1 + d.x())
+        elif handle == 7:
+            x0 = min(x1 - mn, x0 + d.x())
+        self.prepareGeometryChange()
+        self.setPos(x0, y0)
+        self.w, self.h = x1 - x0, y1 - y0
+        self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        self._drag = None
+        self.editor.crop_image(self.obj)
+
+    def mouseReleaseEvent(self, e):
+        if self._drag is None:
+            return super().mouseReleaseEvent(e)
+        self._drag = None
+        self.setCursor(Qt.SizeAllCursor)
+        self.editor.image_changed(self)
+
+    def keyPressEvent(self, e):
+        k = e.key()
+        if k in (Qt.Key_Delete, Qt.Key_Backspace):
+            self.editor.delete_text_obj(self.obj)
+        elif k in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
+            step = (10 if e.modifiers() & Qt.ShiftModifier else 1) * self.editor.zoom
+            dx = {Qt.Key_Left: -step, Qt.Key_Right: step}.get(k, 0)
+            dy = {Qt.Key_Up: -step, Qt.Key_Down: step}.get(k, 0)
+            self.moveBy(dx, dy)
+            self.editor.image_changed(self)
+        elif k in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
+            f = 1.05 if k != Qt.Key_Minus else 1 / 1.05
+            self.editor.scale_image(self.obj, f)
+        else:
+            super().keyPressEvent(e)
+
+    def contextMenuEvent(self, e):
+        ed = self.editor
+        m = QMenu()
+        m.addAction(theme.icon("mdi6.crop"), tr("قص الصورة..."), lambda: ed.crop_image(self.obj))
+        m.addAction(theme.icon("mdi6.image-edit-outline"), tr("استبدال الصورة..."), lambda: ed.replace_image(self.obj))
+        m.addAction(theme.icon("mdi6.content-duplicate"), tr("تكرار الصورة"), lambda: ed.duplicate_image(self.obj))
+        m.addAction(theme.icon("mdi6.aspect-ratio"), tr("إعادة الشكل الأصلي (بدون تمطيط)"),
+                    lambda: ed.reset_image_ratio(self.obj))
+        m.addAction(theme.icon("mdi6.arrow-expand-horizontal"), tr("بعرض الصفحة"), lambda: ed.image_full_width(self.obj))
+        m.addAction(theme.icon("mdi6.content-copy"), tr("نسخ"), lambda: ed.copy_image(self.obj))
+        m.addSeparator()
+        m.addAction(theme.icon("mdi6.delete-outline"), tr("حذف الصورة"), lambda: ed.delete_text_obj(self.obj))
         m.exec(e.screenPos())
 
 
@@ -405,8 +629,10 @@ class PageView(QGraphicsView):
             self.finish_inline()
             if self.tool == "text":
                 return  # the click only ends the current text
-        if not self._is_stroke_tool() and isinstance(hit, TextItem):
+        if not self._is_stroke_tool() and isinstance(hit, (TextItem, ImageItem)):
             return super().mousePressEvent(e)
+        if self.scene() is not None:
+            self.scene().clearSelection()
         if self.tool == "browse" or self.page_item is None or e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         p = self.mapToScene(e.position().toPoint())
@@ -755,6 +981,17 @@ class EditorTab(QWidget):
         self.width_spin.setRange(0.5, 20)
         self.width_spin.setValue(2)
         self.width_spin.valueChanged.connect(self._update_stroke_view)
+        # selected picture: crop / replace / delete
+        for icon, label, slot in (("mdi6.crop", "قص الصورة", "crop_image"),
+                                  ("mdi6.image-edit-outline", "استبدال", "replace_image"),
+                                  ("mdi6.delete-outline", "حذف الصورة", "delete_text_obj")):
+            b = add("imgsel", QToolButton())
+            b.setIcon(theme.icon(icon))
+            b.setText(tr(label))
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.clicked.connect(lambda _=False, fn=slot: (o := self._selected_image_obj()) is not None
+                              and getattr(self, fn)(o))
+        self.view.scene().selectionChanged.connect(self._selection_changed)
         self.hint_lbl = add("hint", QLabel())
         self.hint_lbl.setObjectName("subtitle")
         self._paint_colors()
@@ -769,8 +1006,19 @@ class EditorTab(QWidget):
         "cover": ["cover"], "picker": ["color", "cover"], "ai_erase": ["brush"], "image": [], "crop": [],
     }
 
+    def _selection_changed(self):
+        try:
+            self._update_props(self.view.tool)
+        except RuntimeError:  # window closing
+            pass
+
     def _update_props(self, tool):
         show = set(self.PROPS_FOR_TOOL.get(tool, [])) | {"hint"}
+        try:
+            if self._selected_image_obj() is not None:
+                show = {"imgsel"}
+        except RuntimeError:
+            pass
         for group, actions in self._prop_groups.items():
             for a in actions:
                 a.setVisible(group in show)
@@ -921,7 +1169,7 @@ class EditorTab(QWidget):
             "picker": "انقر على أي مكان في الملف لأخذ لونه للنص والتغطية. لتلوين نص موجود: حدده أولاً ثم انقر على اللون.",
             "select_text": "اسحب فوق نص الملف لتحديده ونسخه (Ctrl+C). Ctrl+V يلصق نصاً أو صورة.",
             "ai_erase": "لوّن فوق العنصر المراد إزالته بالفرشاة الحمراء، ثم اضغط «تطبيق الإزالة».",
-            "image": "ارسم مربعاً لوضع صورة أو توقيع فيه.",
+            "image": "انقر في الصفحة (أو ارسم مربعاً) لإدراج صورة، ثم اسحبها لتحريكها واسحب زواياها لتغيير حجمها. انقر عليها مرتين لقصها.",
             "crop": "ارسم مربعاً حول الجزء الذي تريد الاحتفاظ به.",
         }
         self.status.emit(tr(hints.get(key, "")))
@@ -946,10 +1194,19 @@ class EditorTab(QWidget):
             box = QMessageBox(self)
             box.setWindowTitle(tr("إضافة ملفات"))
             box.setText(tr("ماذا تريد أن تفعل بالملفات ({n})؟", n=len(paths)))
+            all_images = all(os.path.splitext(p)[1].lower() in IMAGE_EXTS for p in paths)
+            place = box.addButton(tr("وضع الصورة داخل الصفحة"), QMessageBox.AcceptRole) if all_images else None
             ins = box.addButton(tr("إضافة إلى الملف الحالي"), QMessageBox.AcceptRole)
             opn = box.addButton(tr("فتح كملف جديد"), QMessageBox.AcceptRole)
             box.addButton(tr("إلغاء"), QMessageBox.RejectRole)
             box.exec()
+            if place is not None and box.clickedButton() is place:
+                c = self._view_center_pdf()
+                for i, p in enumerate(paths[:20]):
+                    img = QImage(p)
+                    if not img.isNull():
+                        self.add_image(img, center=fitz.Point(c.x + 15 * i, c.y + 15 * i))
+                return
             if box.clickedButton() is ins:
                 self.insert_files(paths)
                 return
@@ -1316,6 +1573,14 @@ class EditorTab(QWidget):
             if obj.page != self.page_no:
                 continue
             r = fitz.Rect(obj.rect)
+            if isinstance(obj, ImageObj):
+                item = ImageItem(obj, self, _image_pixmap(obj.data), r.width * self.zoom, r.height * self.zoom)
+                item.setPos(r.x0 * self.zoom, r.y0 * self.zoom)
+                self.view.scene().addItem(item)
+                if obj is getattr(self, "_select_after_render", None):
+                    item.setSelected(True)
+                    item.setFocus()
+                continue
             dpr = self.devicePixelRatioF()
             pix, _ = pdf_ops.text_preview(r, obj.text, obj.size, obj.color, obj.bold, obj.family,
                                           self.zoom * dpr, page.rect.height)
@@ -1460,10 +1725,166 @@ class EditorTab(QWidget):
         self.commit_inline()
         out = fitz.open("pdf", self.doc.tobytes())
         for obj in self.text_objs:
+            if isinstance(obj, ImageObj):
+                if 0 <= obj.page < len(out):
+                    out[obj.page].insert_image(fitz.Rect(obj.rect), stream=obj.data, keep_proportion=False, overlay=True)
+                continue
             if 0 <= obj.page < len(out):
                 pdf_ops.insert_text(out[obj.page], fitz.Rect(obj.rect), obj.text, fontsize=obj.size,
                                     color=obj.color, bold=obj.bold, family=obj.family)
         return out
+
+    # ------------------------------------------------------------ movable images
+    def insert_image_dialog(self, center: fitz.Point | None = None, box: fitz.Rect | None = None):
+        if not self.doc:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, tr("اختر صورة أو توقيع"), "", tr(IMAGE_FILTER))
+        if not path:
+            return
+        img = QImage(path)
+        if img.isNull():
+            QMessageBox.critical(self, tr("خطأ"), tr("تعذر إدراج الصورة:") + f"\n{os.path.basename(path)}")
+            return
+        self.add_image(img, center=center, box=box)
+        if self.view.tool == "image":
+            self.set_tool("browse")
+        self.status.emit(tr("اسحب الصورة لتحريكها واسحب زواياها لتغيير حجمها، وانقر عليها مرتين لقصها. تُثبَّت في الملف عند الحفظ."))
+
+    def add_image(self, img: QImage, center: fitz.Point | None = None, box: fitz.Rect | None = None):
+        """Place an image on the current page as a movable / resizable object."""
+        page = self.doc[self.page_no]
+        if page.rotation:  # rotated pages: write it straight into the page
+            tmp = os.path.join(tempfile.gettempdir(), "bsm_insert.png")
+            img.save(tmp, "PNG")
+            if box is None:
+                c = center or self._view_center_pdf()
+                w = min(page.mediabox.width * 0.4, img.width() * 0.75)
+                h = w * img.height() / max(1, img.width())
+                box = fitz.Rect(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2)
+            self._snapshot()
+            pdf_ops.insert_image(page, box, tmp)
+            self._changed()
+            return
+        pw, ph = page.rect.width, page.rect.height
+        ratio = img.width() / max(1, img.height())
+        if box is not None and box.width > 10 and box.height > 10:
+            w = min(box.width, box.height * ratio)
+            h = w / ratio
+            c = (box.tl + box.br) / 2
+        else:
+            w = min(pw * 0.4, img.width() * 0.75)
+            h = w / ratio
+            if h > ph * 0.5:
+                h = ph * 0.5
+                w = h * ratio
+            c = center or self._view_center_pdf()
+        x0 = max(0.0, min(pw - w, c.x - w / 2)) if w < pw else 0.0
+        y0 = max(0.0, min(ph - h, c.y - h / 2)) if h < ph else 0.0
+        obj = ImageObj(self.page_no, (x0, y0, x0 + w, y0 + h), prepare_image_bytes(img))
+        self._snapshot(doc_changes=False)
+        self.text_objs.append(obj)
+        self.dirty = True
+        self._select_after_render = obj
+        self.render()
+        self._select_after_render = None
+
+    def image_changed(self, item: "ImageItem"):
+        obj = item.obj
+        z = self.zoom
+        new = (item.pos().x() / z, item.pos().y() / z, (item.pos().x() + item.w) / z, (item.pos().y() + item.h) / z)
+        if all(abs(a - b) < 0.3 for a, b in zip(new, obj.rect)):
+            return
+        self._snapshot(doc_changes=False)
+        obj.rect = new
+        self.dirty = True
+        self.status.emit(tr("تم تحريك الصورة"))
+
+    def _image_update(self, obj: ImageObj, rect):
+        self._snapshot(doc_changes=False)
+        obj.rect = tuple(rect)
+        self.dirty = True
+        self._select_after_render = obj
+        self.render()
+        self._select_after_render = None
+
+    def scale_image(self, obj: ImageObj, f: float):
+        r = fitz.Rect(obj.rect)
+        c = (r.tl + r.br) / 2
+        w, h = r.width * f, r.height * f
+        self._image_update(obj, (c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2))
+
+    def reset_image_ratio(self, obj: ImageObj):
+        img = QImage.fromData(obj.data)
+        r = fitz.Rect(obj.rect)
+        h = r.width * img.height() / max(1, img.width())
+        self._image_update(obj, (r.x0, r.y0, r.x1, r.y0 + h))
+
+    def image_full_width(self, obj: ImageObj):
+        r = fitz.Rect(obj.rect)
+        pw = self.doc[obj.page].rect.width
+        m = 20
+        w = pw - 2 * m
+        h = w * r.height / max(1, r.width)
+        self._image_update(obj, (m, r.y0, m + w, r.y0 + h))
+
+    def replace_image(self, obj: ImageObj):
+        path, _ = QFileDialog.getOpenFileName(self, tr("اختر صورة أو توقيع"), "", tr(IMAGE_FILTER))
+        img = QImage(path) if path else QImage()
+        if img.isNull():
+            return
+        self._snapshot(doc_changes=False)
+        obj.data = prepare_image_bytes(img)
+        r = fitz.Rect(obj.rect)
+        obj.rect = (r.x0, r.y0, r.x1, r.y0 + r.width * img.height() / max(1, img.width()))
+        self.dirty = True
+        self._select_after_render = obj
+        self.render()
+        self._select_after_render = None
+
+    def crop_image(self, obj: ImageObj):
+        from .image_crop import ImageCropDialog
+        img = QImage.fromData(obj.data)
+        if img.isNull():
+            return
+        dlg = ImageCropDialog(self, img)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        sel = dlg.selection()
+        if sel.isEmpty() or sel == img.rect():
+            return
+        # the kept part stays exactly where it was on the page
+        r = fitz.Rect(obj.rect)
+        sx, sy = r.width / img.width(), r.height / img.height()
+        new_rect = (r.x0 + sel.x() * sx, r.y0 + sel.y() * sy,
+                    r.x0 + (sel.x() + sel.width()) * sx, r.y0 + (sel.y() + sel.height()) * sy)
+        self._snapshot(doc_changes=False)
+        obj.data = prepare_image_bytes(img.copy(sel))
+        obj.rect = new_rect
+        self.dirty = True
+        self._select_after_render = obj
+        self.render()
+        self._select_after_render = None
+        self.status.emit(tr("تم قص الصورة"))
+
+    def duplicate_image(self, obj: ImageObj):
+        r = fitz.Rect(obj.rect) + (15, 15, 15, 15)
+        new = ImageObj(obj.page, tuple(r), obj.data)
+        self._snapshot(doc_changes=False)
+        self.text_objs.append(new)
+        self.dirty = True
+        self._select_after_render = new
+        self.render()
+        self._select_after_render = None
+
+    def copy_image(self, obj: ImageObj):
+        QApplication.clipboard().setImage(QImage.fromData(obj.data))
+        self.status.emit(tr("تم نسخ الصورة"))
+
+    def _selected_image_obj(self):
+        for it in self.view.scene().selectedItems():
+            if isinstance(it, ImageItem):
+                return it.obj
+        return None
 
     def on_stroke_start(self, p: QPointF):
         if self.view.tool == "brush" and self.auto_color.isChecked():
@@ -1606,6 +2027,10 @@ class EditorTab(QWidget):
         QToolTip.showText(QCursor.pos(), msg, self.view, self.view.rect(), 4000)
 
     def copy_text(self):
+        img = self._selected_image_obj()
+        if img is not None:
+            self.copy_image(img)
+            return
         sel = self._selected_text_obj()
         if sel is not None:
             QApplication.clipboard().setText(sel.text)
@@ -1642,15 +2067,8 @@ class EditorTab(QWidget):
             img = QApplication.clipboard().image()
             if img.isNull():
                 return
-            tmp = os.path.join(tempfile.gettempdir(), "bsm_paste.png")
-            img.save(tmp, "PNG")
-            w = min(page.rect.width * 0.5, img.width() * 0.75)
-            h = w * img.height() / max(1, img.width())
-            rect = fitz.Rect(center.x - w / 2, center.y - h / 2, center.x + w / 2, center.y + h / 2)
-            self._snapshot()
-            pdf_ops.insert_image(page, rect, tmp)
-            self._changed()
-            self.status.emit(tr("تم لصق الصورة"))
+            self.add_image(img, center=center)
+            self.status.emit(tr("تم لصق الصورة — اسحبها إلى المكان المطلوب واسحب زواياها لتغيير الحجم"))
         elif md.hasText() and md.text().strip():
             text = md.text().strip()
             pdf_ops_has_ar = pdf_ops._has_arabic(text)
@@ -1684,6 +2102,9 @@ class EditorTab(QWidget):
 
     def on_click(self, p: QPointF):
         if not self.doc:
+            return
+        if self.view.tool == "image":
+            self.insert_image_dialog(center=self._to_pdf_point(p))
             return
         if self.view.tool == "text":
             if self.doc[self.page_no].rotation:
@@ -1736,15 +2157,7 @@ class EditorTab(QWidget):
         elif tool == "crop":
             self.crop_to(rect)
         elif tool == "image":
-            path, _ = QFileDialog.getOpenFileName(self, tr("اختر صورة أو توقيع"), "", tr(IMAGE_FILTER))
-            if path:
-                self._snapshot()
-                try:
-                    pdf_ops.insert_image(page, rect, path)
-                    self._changed()
-                except Exception as e:
-                    self.undo_stack.pop()
-                    QMessageBox.critical(self, tr("خطأ"), tr("تعذر إدراج الصورة:") + f"\n{e}")
+            self.insert_image_dialog(box=rect)
 
     def write_text(self, rect: fitz.Rect, anchor_click=None):
         dlg = TextDialog(self, self.font_family, self.font_size, self.color, self.bold)
