@@ -1,0 +1,505 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BSM scanner</string>
+    <string name="tagline">PDF editor • Scanner • AI tools</string>
+    <string name="developed_by">Developed by Basem Al-Hammadi</string>
+    <string name="about">About</string>
+    <string name="about_text">BSM scanner %1$s\n\nView, edit, scan, merge and enhance PDF files.\n\nDeveloper: Basem Al-Hammadi (باسم الحمادي)\nWhatsApp: 774728689\nEmail: bsmsoft8@gmail.com\n\nاذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
+    <string name="settings">Settings</string>
+    <string name="act_open">Open PDF</string>
+    <string name="act_open_sub">View, write, cover, crop</string>
+    <string name="act_scan_doc">Scan as document</string>
+    <string name="act_scan_doc_sub">All pages in one PDF</string>
+    <string name="act_scan_img">Scan as image</string>
+    <string name="act_scan_img_sub">Save pages as photos</string>
+    <string name="act_merge">Merge files to PDF</string>
+    <string name="act_merge_sub">PDF, Word, Excel and images</string>
+    <string name="act_enhance">Enhance quality</string>
+    <string name="act_enhance_sub">High resolution, sharper text</string>
+    <string name="act_print">Print</string>
+    <string name="act_print_sub">Any connected printer</string>
+    <string name="scan">Scan</string>
+    <string name="recent_files">Recent files</string>
+    <string name="no_recent">No recent files yet</string>
+    <string name="clear">Clear</string>
+    <string name="drop_hint">Drag &amp; drop PDF files or images here (split screen), or share them to BSM scanner</string>
+    <string name="remove_from_recent">Remove from recent files?</string>
+    <string name="remove">Remove</string>
+    <string name="cancel">Cancel</string>
+    <string name="ok">OK</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
+    <string name="share">Share</string>
+    <string name="save">Save</string>
+    <string name="save_as">Save as…</string>
+    <string name="saved">Saved</string>
+    <string name="saving">Saving…</string>
+    <string name="print">Print</string>
+    <string name="error">Error</string>
+    <string name="delete">Delete</string>
+    <string name="apply">Apply</string>
+    <string name="reset">Reset</string>
+    <string name="undo">Undo</string>
+    <string name="rotate">Rotate</string>
+    <string name="rotate_left">Rotate left</string>
+    <string name="discard">Discard</string>
+    <string name="download">Download</string>
+    <string name="preview">Preview</string>
+    <string name="scan_as">Scan as</string>
+    <string name="scan_as_document">Document (one PDF file)</string>
+    <string name="scan_as_images">Images (JPEG)</string>
+    <string name="scan_saved_pdf">Scan saved to Downloads/BSM Scanner (%1$d pages in one file).</string>
+    <string name="scan_saved_images">%1$d image(s) saved to %2$s.</string>
+    <string name="make_pdf">Make PDF</string>
+    <string name="scanner_unavailable">Document scanner is not available on this device; using the camera.</string>
+    <string name="saved_in_downloads">Saved to %2$s/%1$s</string>
+    <string name="scanned_pages">Scanned pages</string>
+    <string name="scan_review_hint">Tap a page to view it full screen. Long-press and drag to reorder.</string>
+    <string name="no_scanned_pages">No pages yet. Press Scan more.</string>
+    <string name="scan_more">Scan more</string>
+    <string name="save_as_images">Save as images</string>
+    <string name="save_all_one_pdf">Save all as one PDF</string>
+    <string name="one_pdf_short">One PDF</string>
+    <string name="clarify_page">Clarify page</string>
+    <string name="scan_not_saved">The scanned pages are not saved yet.</string>
+    <string name="n_pages">%1$d pages</string>
+    <string name="open_in_editor">Open in editor</string>
+    <string name="view_size">Page size: large / medium</string>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="select_none">Clear selection</string>
+    <string name="save_all">Save all…</string>
+    <string name="save_selected">Save selected (%1$d)…</string>
+    <string name="save_n_pages">Save %1$d page(s) as</string>
+    <string name="save_one_pdf">One PDF file</string>
+    <string name="save_separate_pdfs">Separate PDF files (one per page)</string>
+    <string name="separate_pdfs_saved">%1$d PDF files saved to %2$s.</string>
+    <string name="font_claude">Claude font (BSM Naskh)</string>
+    <string name="pref_ui_claude_font">Claude font for the interface</string>
+    <string name="pref_ui_claude_font_sum">Naskh font similar to the one you read in Claude</string>
+    <string name="pick_text_color_from_page">Text colour from the page (eyedropper)</string>
+    <string name="tap_to_pick_text">Tap any colour on the page to use it for the text</string>
+    <string name="select_text_first">Tap a text first to select it</string>
+    <string name="tool_select_text">Copy text</string>
+    <string name="select_text_hint">Drag a box around text to copy it</string>
+    <string name="copy_page_text">Whole page</string>
+    <string name="copy_text">Text from the PDF</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="no_text_found">No text was found. Try a clearer, closer photo.</string>
+    <string name="paste_text">Paste text</string>
+    <string name="clipboard_empty">Nothing to paste. Copy some text first.</string>
+    <string name="pasted_drag">Pasted. Drag it to where you want.</string>
+    <string name="text_color">Text colour</string>
+    <string name="text_color_changed">Text colour changed</string>
+    <string name="default_text_color_set">Colour set for new text</string>
+    <string name="share_n_pages">Share %1$d page(s) as</string>
+    <string name="text_tool_hint_inline">Tap the page and type</string>
+    <string name="tools_header">Tools: %1$s</string>
+    <string name="pin_tools">Pin the tools bar</string>
+    <string name="unpin_tools">Unpin the tools bar</string>
+    <string name="tools_pinned">Tools bar pinned</string>
+    <string name="tools_unpinned">Tools bar folds after choosing a tool</string>
+    <string name="font">Font</string>
+    <string name="smaller_text">Smaller text</string>
+    <string name="bigger_text">Bigger text</string>
+    <string name="done">Done</string>
+    <string name="type_here">Type…</string>
+    <string name="pref_save_folder">Save folder</string>
+    <string name="folder_downloads">Downloads/BSM Scanner</string>
+    <string name="folder_pictures">Pictures/BSM Scanner</string>
+    <string name="save_folder_default">Download/BSM Scanner (default)</string>
+    <string name="save_folder_root">Main storage</string>
+    <string name="save_folder_set">Files will be saved to: %1$s</string>
+    <string name="save_folder_failed">Couldn\'t use this folder, choose another one</string>
+    <string name="save_folder_current">New files are saved to:\n%1$s</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="use_default_folder">Default</string>
+    <string name="act_tools">Document tools</string>
+    <string name="act_tools_sub">Convert to Word/Excel, delete pages</string>
+    <string name="act_summary_sub">Read the gist and listen to it</string>
+    <string name="tool_merge_files">Merge files into one PDF</string>
+    <string name="tool_merge_files_sub">PDF, Word (.docx), Excel (.xlsx) and images, in any order</string>
+    <string name="tool_pdf_to_word">PDF to Word</string>
+    <string name="tool_pdf_to_word_sub">Editable .docx with the PDF\'s text</string>
+    <string name="tool_pdf_to_excel">PDF to Excel</string>
+    <string name="tool_pdf_to_excel_sub">Tables and columns into an .xlsx sheet</string>
+    <string name="tool_office_to_pdf">Word or Excel to PDF</string>
+    <string name="tool_office_to_pdf_sub">Opens it as a PDF you can edit and save</string>
+    <string name="tool_summary">PDF summary</string>
+    <string name="tool_summary_sub">Key sentences, read aloud, save as Word</string>
+    <string name="tool_delete_pages">Delete pages from a PDF</string>
+    <string name="tool_delete_pages_sub">Pick several pages and delete them together</string>
+    <string name="delete_pages">Delete pages…</string>
+    <string name="page_n">Page %1$d</string>
+    <string name="choose_pages_first">Choose the pages to delete</string>
+    <string name="cannot_delete_all">You can\'t delete every page</string>
+    <string name="pages_deleted">%1$d page(s) deleted. Save to keep the change.</string>
+    <string name="converting_word">Converting to Word…</string>
+    <string name="converting_excel">Converting to Excel…</string>
+    <string name="converting_office">Converting Word/Excel to PDF…</string>
+    <string name="convert_title">Convert</string>
+    <string name="convert_failed">Couldn\'t convert %1$s</string>
+    <string name="converted_saved">Saved %1$s in %2$s</string>
+    <string name="no_text_layer">This PDF has no text (it is probably a scanned image), so there is nothing to convert or summarise.</string>
+    <string name="no_app_to_open">No app on this phone opens this file type. Use Share instead.</string>
+    <string name="old_office_unsupported">Old .doc/.xls/.ppt files aren\'t supported. Save them as .docx/.xlsx/.pptx first.</string>
+    <string name="unsupported_file">Unsupported file type</string>
+    <string name="office_opened">Converted to PDF. Save to keep it.</string>
+    <string name="summarizing">Reading and summarising…</string>
+    <string name="summary_title">Summary</string>
+    <string name="summary_info">%1$d words, %2$d key points</string>
+    <string name="summary_keywords">Keywords: %1$s</string>
+    <string name="summary_longer">More detail</string>
+    <string name="summary_shorter">Shorter</string>
+    <string name="summary_of">Summary of %1$s</string>
+    <string name="summary_suffix">summary</string>
+    <string name="save_summary_word">Save as Word</string>
+    <string name="listen">Listen</string>
+    <string name="tts_unavailable">Text-to-speech isn\'t available on this phone</string>
+    <string name="tts_no_voice">No voice is installed for this language. Install one from the phone\'s text-to-speech settings.</string>
+    <string name="copy_point">Copy this point</string>
+    <string name="copy_all_points">Copy all points</string>
+    <string name="tool_add_pages">Add pages</string>
+    <string name="add_after_page">after page %1$d</string>
+    <string name="add_scan">Scan with the camera</string>
+    <string name="add_files">From files (PDF, Word, Excel, images)</string>
+    <string name="add_blank">Blank page</string>
+    <string name="adding_pages">Adding pages…</string>
+    <string name="pages_added">%1$d page(s) added after page %2$d. Long-press a page in the strip and drag it to reorder.</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_files">Files</string>
+    <string name="nav_tools">Tools</string>
+    <string name="nav_me">Me</string>
+    <string name="search_files">Search your files</string>
+    <string name="view_all">View all</string>
+    <string name="all_tools">All tools</string>
+    <string name="q_scan">Scan</string>
+    <string name="import_images">Import images</string>
+    <string name="import_files">Import files</string>
+    <string name="more">More</string>
+    <string name="clear_recent_q">Clear the recent files list? The files themselves are not deleted.</string>
+    <string name="language">Language</string>
+    <string name="save_folder">Save folder</string>
+    <string name="share_app">Share the app</string>
+    <string name="version_x">Version %1$s</string>
+    <string name="sec_scan">Scan</string>
+    <string name="sec_import">Import</string>
+    <string name="sec_convert">Convert</string>
+    <string name="sec_edit">Edit</string>
+    <string name="sec_helpers">Helpers</string>
+    <string name="cam_doc">Document</string>
+    <string name="cam_batch">Batch</string>
+    <string name="cam_id">ID card</string>
+    <string name="cam_book">Book</string>
+    <string name="cam_time">Timestamp</string>
+    <string name="cam_ocr">Extract text</string>
+    <string name="cam_translate">Translate</string>
+    <string name="cam_qr">QR / barcode</string>
+    <string name="cam_smart">Smart scan</string>
+    <string name="cam_flash">Flash</string>
+    <string name="cam_gallery">From gallery</string>
+    <string name="cam_shutter">Take photo</string>
+    <string name="cam_skip">Skip</string>
+    <string name="cam_taken">%1$d photo(s)</string>
+    <string name="cam_hint_doc">Point at the document and press the button</string>
+    <string name="cam_hint_batch">Take as many pages as you like, then press ✓</string>
+    <string name="cam_hint_id_front">Front side: fit the card inside the frame</string>
+    <string name="cam_hint_id_back">Back side: turn the card over (or press Skip)</string>
+    <string name="cam_hint_book">Open book: put the middle on the dotted line</string>
+    <string name="cam_hint_time">The date and time are written on each photo</string>
+    <string name="cam_hint_ocr">Photograph the text to copy it</string>
+    <string name="cam_hint_translate">Photograph the text to translate it</string>
+    <string name="cam_hint_qr">Point at a QR code or barcode</string>
+    <string name="camera_permission_needed">Camera permission is needed. Allow it in the app settings.</string>
+    <string name="camera_unavailable">The camera could not be started.</string>
+    <string name="smart_unavailable">Smart scan needs Google Play services. Use the camera modes instead.</string>
+    <string name="qr_not_found">No code found in this picture.</string>
+    <string name="code_found">Code content</string>
+    <string name="open_link">Open link</string>
+    <string name="reading_text">Reading text…</string>
+    <string name="extracted_text">Extracted text</string>
+    <string name="save_word">Word</string>
+    <string name="no_translator">No translator app was found. Install Google Translate, or share the text to another app.</string>
+    <string name="ocr_download_title">Text recognition files</string>
+    <string name="ocr_download_msg">To read Arabic and English text without internet, the app downloads its language files once (about 5 MB).</string>
+    <string name="downloading">Downloading…</string>
+    <string name="tool_signature">Signature</string>
+    <string name="use_saved_signature">Use my saved signature</string>
+    <string name="new_signature">New signature</string>
+    <string name="sign_here">Sign with your finger in the box</string>
+    <string name="signature_place_hint">Drag the signature into place, resize it, then press Place</string>
+    <string name="place">Place</string>
+    <string name="size">Size</string>
+    <string name="color">Colour</string>
+    <string name="opacity">Opacity</string>
+    <string name="ai_hint_short">Paint over what you want to remove, then press Remove</string>
+    <string name="reorder_hint">Long-press a page in the strip and drag it to its new place</string>
+    <string name="password">Password</string>
+    <string name="password_again">Password again</string>
+    <string name="password_short">At least 4 characters</string>
+    <string name="password_mismatch">The passwords do not match</string>
+    <string name="wrong_password">Wrong password</string>
+    <string name="pdf_locked_title">Protected PDF</string>
+    <string name="pdf_locked_msg">Enter the password to open it. Saved copies will be unlocked.</string>
+    <string name="lock_msg">The PDF will ask for this password when it is opened. Don\'t forget it: it cannot be recovered.</string>
+    <string name="locked_word">locked</string>
+    <string name="t_to_word">PDF to Word</string>
+    <string name="t_to_excel">PDF to Excel</string>
+    <string name="t_to_ppt">PDF to PowerPoint</string>
+    <string name="t_to_images">PDF to images</string>
+    <string name="t_long_image">PDF to long image</string>
+    <string name="t_office_to_pdf">Word / Excel to PDF</string>
+    <string name="t_images_to_pdf">Images to PDF</string>
+    <string name="t_edit_pdf">Edit PDF</string>
+    <string name="t_watermark">Watermark</string>
+    <string name="t_smart_erase">Smart erase</string>
+    <string name="t_merge">Merge</string>
+    <string name="t_extract">Extract pages</string>
+    <string name="t_extract_q">Pages to extract (e.g. 1-3, 5)</string>
+    <string name="t_extract_help">The file has %1$d page(s)</string>
+    <string name="bad_pages">No valid page numbers</string>
+    <string name="pages_word">pages</string>
+    <string name="t_reorder">Reorder pages</string>
+    <string name="t_compress">Compress PDF</string>
+    <string name="c_low">Light (best quality)</string>
+    <string name="c_mid">Medium (recommended)</string>
+    <string name="c_high">Strong (smallest file)</string>
+    <string name="compressing">Compressing…</string>
+    <string name="compressed_word">compressed</string>
+    <string name="compressed_msg">%1$s → %2$s\n\nSaved %3$s in %4$s</string>
+    <string name="t_lock">Lock PDF</string>
+    <string name="t_unlock">Unlock PDF</string>
+    <string name="t_restore">Image restore</string>
+    <string name="wm_default">CONFIDENTIAL</string>
+    <string name="wm_word">watermark</string>
+    <string name="working">Working…</string>
+    <string name="images_saved">%1$d image(s) saved in %2$s</string>
+    <string name="converting_ppt">Converting to PowerPoint…</string>
+    <string name="conv_mode_title">How should the Word file look?</string>
+    <string name="conv_exact">Same as the original</string>
+    <string name="conv_exact_hint">Looks exactly like the PDF; the text stays editable in place.</string>
+    <string name="conv_flow">Editable document</string>
+    <string name="conv_flow_hint">Paragraphs, tables and pictures you can rearrange freely.</string>
+    <string name="cam_photo">Personal photo</string>
+    <string name="cam_hint_photo">Size %1$s mm: face inside the oval · tap to change size</string>
+    <string name="cam_board">Whiteboard</string>
+    <string name="cam_hint_board">Photograph a whiteboard or slide: the background is cleaned up</string>
+    <string name="cam_word">To Word</string>
+    <string name="cam_hint_word">Photograph the pages, press ✓ and get an editable Word file</string>
+    <string name="cam_excel">To Excel</string>
+    <string name="cam_hint_excel">Photograph a table, press ✓ and get an Excel sheet</string>
+    <string name="cam_notes">Question notebook</string>
+    <string name="cam_hint_notes">Photograph a question, crop it, and it is added to your notebook</string>
+    <string name="notes_added">Added. The notebook has %1$d page(s)</string>
+    <string name="cam_switch">Front / back camera</string>
+    <string name="photo_size_title">Photo size</string>
+    <string name="photo_size_item">%1$s mm</string>
+    <string name="photo_size_passport">passport and most visas</string>
+    <string name="photo_size_us">2×2 inch, US visa</string>
+    <string name="photo_size_4x6">4×6 cm</string>
+    <string name="photo_size_cn">Chinese visa</string>
+    <string name="book_auto_state_on">Auto: on</string>
+    <string name="book_auto_state_off">Auto: off</string>
+    <string name="book_auto_on">Turn the page and hold still: the photo is taken by itself</string>
+    <string name="book_auto_unavailable">Auto capture is not supported on this camera</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="go_to_page_hint">Page number (1–%d)</string>
+    <string name="continuous_scroll">Continuous scrolling</string>
+    <string name="double_tap_zoom">Pinch with two fingers or double-tap to zoom</string>
+    <string name="fullscreen">Full screen</string>
+    <string name="contact_dua">اذكرني بدعوة لي وَلِوَالِدَيَّ في ظهر الغيب</string>
+    <string name="contact_title">Suggestions and more apps</string>
+    <string name="contact_hint">Send us your ideas or ask about our other programs</string>
+    <string name="contact_whatsapp">WhatsApp</string>
+    <string name="contact_email">Email</string>
+    <string name="contact_subject">BSM scanner: suggestion</string>
+    <string name="exit_fullscreen">Exit full screen</string>
+    <string name="go">Go</string>
+    <string name="ai_needs_android7">Needs Android 7 or newer. Removal still works without AI.</string>
+    <string name="page_of">%1$d / %2$d</string>
+    <string name="tool_view">View</string>
+    <string name="tool_text">Text</string>
+    <string name="tool_brush">Cover</string>
+    <string name="tool_eraser">Eraser</string>
+    <string name="tool_ai">AI remove</string>
+    <string name="tool_crop">Crop</string>
+    <string name="tool_pages">Pages</string>
+    <string name="text_tool_hint">Tap to add text, drag to move, tap text to edit</string>
+    <string name="eraser_hint">Erases your covers / edits</string>
+    <string name="brush_size">Brush size</string>
+    <string name="choose_color">Choose colour</string>
+    <string name="color_hex">Colour code (#RRGGBB)</string>
+    <string name="pick_from_page">Pick from page</string>
+    <string name="tap_to_pick">Tap anywhere on the page to take its colour</string>
+    <string name="rect_mode">Rectangle mode</string>
+    <string name="rect_mode_on">Rectangle mode: drag to draw a box</string>
+    <string name="free_mode_on">Free brush mode</string>
+    <string name="clear_mask">Clear selection</string>
+    <string name="paint_mask_first">Paint over the object you want to remove first</string>
+    <string name="removing">Removing with AI…</string>
+    <string name="add_text">Add text</string>
+    <string name="edit_text">Edit text</string>
+    <string name="text_hint">Text</string>
+    <string name="font_size_value">Size: %1$d pt</string>
+    <string name="bold">Bold</string>
+    <string name="choose_font">Choose font</string>
+    <string name="font_default">Default</string>
+    <string name="unsaved_title">Unsaved changes</string>
+    <string name="unsaved_msg">Save the changes before closing?</string>
+    <string name="nothing_to_undo">Nothing to undo</string>
+    <string name="rotate_page">Rotate page</string>
+    <string name="delete_page">Delete page</string>
+    <string name="delete_page_q">Delete page %1$d?</string>
+    <string name="cannot_delete_last">A document needs at least one page</string>
+    <string name="move_page_prev">Move page back</string>
+    <string name="move_page_next">Move page forward</string>
+    <string name="enhance_document">Enhance quality…</string>
+    <string name="cannot_open">Cannot open this file.</string>
+    <string name="empty_pdf">The PDF has no pages</string>
+    <string name="pdf_protected">This PDF is password-protected and cannot be opened.</string>
+    <string name="ai_model_title">AI object removal</string>
+    <string name="ai_model_msg">For the best results, download the AI model once (about 200 MB, Wi-Fi recommended). Without it a quick fill is used.</string>
+    <string name="quick_mode">Quick mode</string>
+    <string name="downloading_model">Downloading AI model…</string>
+    <string name="download_failed">Download failed.</string>
+    <string name="model_ready">AI model ready</string>
+    <string name="merge_empty">Add images or PDF files, then press Create PDF. Drag ≡ to reorder.</string>
+    <string name="add_images">Add images</string>
+    <string name="add_pdf">Add files</string>
+    <string name="page_size">Page size</string>
+    <string name="size_fit">Fit image</string>
+    <string name="margins">White margins</string>
+    <string name="create_pdf">Create PDF</string>
+    <string name="creating_pdf">Creating PDF…</string>
+    <string name="reorder">Reorder</string>
+    <string name="item_n">#%1$d</string>
+    <string name="type_pdf">PDF</string>
+    <string name="type_image">Image</string>
+    <string name="crop_image">Crop image</string>
+    <string name="choose_file">Choose a PDF or image</string>
+    <string name="hold_to_compare">Hold to see the original</string>
+    <string name="resolution">Resolution</string>
+    <string name="sharpness">Sharpness</string>
+    <string name="off">Off</string>
+    <string name="light">Light</string>
+    <string name="strong">Strong</string>
+    <string name="auto_contrast">Auto contrast</string>
+    <string name="document_mode">Document mode (white paper, remove shadows)</string>
+    <string name="grayscale">Grayscale</string>
+    <string name="black_white">Black &amp; white</string>
+    <string name="enhance_save">Enhance and save</string>
+    <string name="enhancing">Enhancing…</string>
+    <string name="enhanced_pdf_saved">Enhanced PDF saved to Downloads/BSM Scanner.</string>
+    <string name="enhanced_img_saved">Enhanced image saved to Pictures/BSM Scanner.</string>
+    <string name="pref_cat_general">General</string>
+    <string name="pref_language">Language</string>
+    <string name="pref_theme">Theme</string>
+    <string name="pref_ui_scale">Interface size (zoom)</string>
+    <string name="pref_default_pdf">Default PDF viewer</string>
+    <string name="pref_default_pdf_sum">Open all PDF files with BSM scanner</string>
+    <string name="default_pdf_help">Android lets you choose the default app yourself:\n\n1. Open any PDF file (from Files or WhatsApp).\n2. Choose BSM scanner.\n3. Press \"Always\".\n\nIf another app is already the default, open its App info → Open by default → Clear defaults, then repeat.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="pref_cat_scan">Scanning</string>
+    <string name="pref_scan_default">Default scan type (Scan button)</string>
+    <string name="pref_scan_mode">Scanner features</string>
+    <string name="pref_scan_pages">Pages per scan</string>
+    <string name="pref_scan_gallery">Allow importing from gallery</string>
+    <string name="pref_scan_open">Open the PDF after scanning</string>
+    <string name="pref_quality">Image quality in PDF</string>
+    <string name="pref_cat_text">Text &amp; fonts</string>
+    <string name="pref_default_font">Default font</string>
+    <string name="pref_import_font">Import a font</string>
+    <string name="pref_import_font_sum">Add a .ttf / .otf font file</string>
+    <string name="pref_default_size">Default text size (pt)</string>
+    <string name="font_imported">Font added: %1$s</string>
+    <string name="font_import_failed">This file is not a valid font</string>
+    <string name="pref_cat_ai">Artificial intelligence</string>
+    <string name="pref_ai">Use the AI model for object removal</string>
+    <string name="pref_ai_sum">LaMa model, runs on the device</string>
+    <string name="pref_ai_model">AI model</string>
+    <string name="model_installed">Installed (%1$d MB). Tap to delete.</string>
+    <string name="model_not_installed">Not downloaded. Tap to download (~200 MB).</string>
+    <string name="delete_model_q">Delete the AI model? Quick mode will be used.</string>
+    <string-array name="language_names">
+        <item>System</item>
+        <item>العربية</item>
+        <item>English</item>
+    </string-array>
+    <string-array name="language_values" translatable="false">
+        <item>system</item>
+        <item>ar</item>
+        <item>en</item>
+    </string-array>
+    <string-array name="theme_names">
+        <item>System</item>
+        <item>Light</item>
+        <item>Dark</item>
+    </string-array>
+    <string-array name="theme_values" translatable="false">
+        <item>system</item>
+        <item>light</item>
+        <item>dark</item>
+    </string-array>
+    <string-array name="ui_scale_names">
+        <item>Small (85%)</item>
+        <item>Normal (100%)</item>
+        <item>Large (115%)</item>
+        <item>Extra large (130%)</item>
+    </string-array>
+    <string-array name="ui_scale_values" translatable="false">
+        <item>85</item>
+        <item>100</item>
+        <item>115</item>
+        <item>130</item>
+    </string-array>
+    <string-array name="scan_default_names">
+        <item>Document (PDF)</item>
+        <item>Image</item>
+        <item>Ask every time</item>
+    </string-array>
+    <string-array name="scan_default_values" translatable="false">
+        <item>document</item>
+        <item>image</item>
+        <item>ask</item>
+    </string-array>
+    <string-array name="scan_mode_names">
+        <item>Full (filters, crop, AI cleanup)</item>
+        <item>Filters and crop</item>
+        <item>Basic</item>
+    </string-array>
+    <string-array name="scan_mode_values" translatable="false">
+        <item>full</item>
+        <item>filter</item>
+        <item>base</item>
+    </string-array>
+    <string-array name="page_limit_names">
+        <item>Unlimited</item>
+        <item>1</item>
+        <item>5</item>
+        <item>10</item>
+        <item>20</item>
+    </string-array>
+    <string-array name="page_limit_values" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>5</item>
+        <item>10</item>
+        <item>20</item>
+    </string-array>
+    <string-array name="quality_names">
+        <item>Maximum (98)</item>
+        <item>High (92)</item>
+        <item>Medium (80)</item>
+        <item>Small file (65)</item>
+    </string-array>
+    <string-array name="quality_values" translatable="false">
+        <item>98</item>
+        <item>92</item>
+        <item>80</item>
+        <item>65</item>
+    </string-array>
+    <string name="tool_image">Image</string>
+    <string name="image_place_hint">Drag the picture to move it, drag the round handles to resize it, crop it if needed, then press Place</string>
+    <string name="image_open_failed">Could not open the image</string>
+</resources>

@@ -118,4 +118,20 @@ if sys.platform == "win32" and ocr.available():
     assert _lines and _lines[0][1][2] > _lines[0][1][0]
 print("word available:", office.word_available())
 print("v3.1 converters OK")
+# v3.5: movable / resizable / croppable pictures on a page
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication as _QA
+from PySide6.QtGui import QImage as _QI, QColor as _QC
+_qa = _QA.instance() or _QA([])
+from app.gui.editor_tab import EditorTab as _ET, ImageObj as _IO
+_pd = fitz.open(); _pd.new_page(); _pp = os.path.join(d, "img_page.pdf"); _pd.save(_pp); _pd.close()
+_ed = _ET(); _ed.open_file(_pp)
+_qi = _QI(300, 150, _QI.Format_RGB32); _qi.fill(_QC("red"))
+_ed.add_image(_qi, center=fitz.Point(200, 300))
+_io = [o for o in _ed.text_objs if isinstance(o, _IO)][0]
+_ed.scale_image(_io, 1.5)
+_out = _ed.burned_copy()
+assert len(_out[0].get_image_info()) == 1, _out[0].get_image_info()
+_ed.dirty = False
+print("v3.5 picture objects OK")
 print("SMOKE TEST OK")
