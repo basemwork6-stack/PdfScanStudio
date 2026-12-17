@@ -1,0 +1,188 @@
+package com.bsm.scanner
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.min
+
+/** Crop + rotate one image. Returns the path of the result (JPEG) in RESULT_PATH. */
+class CropActivity : BaseActivity() {
+    companion object {
+        const val EXTRA_URI = "uri"
+        const val EXTRA_ROTATION = "rotation"
+        const val RESULT_PATH = "path"
+    }
+
+    private lateinit var view: CropView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tb = MaterialToolbar(this)
+        root.addView(tb, LinearLayout.LayoutParams(-1, Dialogs.dp(this, 56f)))
+        setupToolbar(tb, getString(R.string.crop_image))
+        view = CropView(this)
+        val area = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        area.addView(view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(area, LinearLayout.LayoutParams(-1, 0, 1f))
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(Dialogs.dp(context, 12f), Dialogs.dp(context, 8f), Dialogs.dp(context, 12f), Dialogs.dp(context, 8f))
+        }
+        fun btn(text: Int, icon: Int, style: Int, click: () -> Unit) = MaterialButton(this, null, style).apply {
+            setText(text); setIconResource(icon); isAllCaps = false
+            setOnClickListener { click() }
+            bar.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Dialogs.dp(context, 6f) })
+        }
+        val tonal = com.google.android.material.R.attr.materialButtonOutlinedStyle
+        btn(R.string.rotate_left, R.drawable.ic_rotate_left, tonal) { view.rotate(-90) }
+        btn(R.string.rotate, R.drawable.ic_rotate_right, tonal) { view.rotate(90) }
+        btn(R.string.apply, R.drawable.ic_check, com.google.android.material.R.attr.materialButtonStyle) { finishCrop() }
+        root.addView(bar)
+        setContentView(root)
+
+        val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_URI, Uri::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(EXTRA_URI)
+        val rot = intent.getIntExtra(EXTRA_ROTATION, 0)
+        if (uri == null) { finish(); return }
+        lifecycleScope.launch {
+            val b = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@CropActivity, uri) }
+            if (b == null) { finish(); return@launch }
+            view.setImage(b)
+            if (rot != 0) view.rotate(rot)
+        }
+    }
+
+    private fun finishCrop() {
+        val out = view.result() ?: return
+        lifecycleScope.launch {
+            val f = withContext(Dispatchers.IO) {
+                FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.jpg"), quality = 95)
+            }
+            setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_PATH, f.path))
+            finish()
+        }
+    }
+}
+
+class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
+    private var bmp: Bitmap? = null
+    private val crop = RectF()
+    private val m = Matrix()
+    private val inv = Matrix()
+    private val d = resources.displayMetrics.density
+    private val shade = Paint().apply { color = 0xAA000000.toInt() }
+    private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2 * resources.displayMetrics.density }
+    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC8202A.toInt() }
+    private val bp = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var grab = 0
+    private var last = FloatArray(2)
+
+    fun setImage(b: Bitmap) {
+        bmp = b
+        crop.set(0f, 0f, b.width.toFloat(), b.height.toFloat())
+        fit(); invalidate()
+    }
+
+    fun rotate(deg: Int) {
+        val b = bmp ?: return
+        val mm = Matrix().apply { postRotate(deg.toFloat()) }
+        val nb = Bitmap.createBitmap(b, 0, 0, b.width, b.height, mm, true)
+        bmp = nb
+        crop.set(0f, 0f, nb.width.toFloat(), nb.height.toFloat())
+        fit(); invalidate()
+    }
+
+    private fun fit() {
+        val b = bmp ?: return
+        if (width == 0) return
+        val pad = 20 * d
+        val s = min((width - 2 * pad) / b.width, (height - 2 * pad) / b.height)
+        m.setScale(s, s)
+        m.postTranslate((width - b.width * s) / 2, (height - b.height * s) / 2)
+        m.invert(inv)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { fit() }
+
+    override fun onDraw(c: Canvas) {
+        val b = bmp ?: return
+        c.save(); c.concat(m)
+        c.drawBitmap(b, 0f, 0f, bp)
+        val w = b.width.toFloat(); val h = b.height.toFloat()
+        c.drawRect(0f, 0f, w, crop.top, shade)
+        c.drawRect(0f, crop.bottom, w, h, shade)
+        c.drawRect(0f, crop.top, crop.left, crop.bottom, shade)
+        c.drawRect(crop.right, crop.top, w, crop.bottom, shade)
+        c.restore()
+        val r = RectF(crop); m.mapRect(r)
+        c.drawRect(r, frame)
+        for (p in listOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom,
+            r.centerX() to r.top, r.centerX() to r.bottom, r.left to r.centerY(), r.right to r.centerY()))
+            c.drawCircle(p.first, p.second, 8 * d, handle)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val b = bmp ?: return false
+        val p = floatArrayOf(e.x, e.y); inv.mapPoints(p)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val s = FloatArray(9).also { m.getValues(it) }[Matrix.MSCALE_X]
+                val tol = 28 * d / s
+                grab = 0
+                if (abs(p[0] - crop.left) < tol) grab = grab or 1
+                if (abs(p[0] - crop.right) < tol) grab = grab or 4
+                if (abs(p[1] - crop.top) < tol) grab = grab or 2
+                if (abs(p[1] - crop.bottom) < tol) grab = grab or 8
+                if (grab == 0 && crop.contains(p[0], p[1])) grab = 16
+                last = p
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = p[0] - last[0]; val dy = p[1] - last[1]
+                val minS = b.width / 20f
+                if (grab == 16) {
+                    crop.offset(dx.coerceIn(-crop.left, b.width - crop.right), dy.coerceIn(-crop.top, b.height - crop.bottom))
+                } else {
+                    if (grab and 1 != 0) crop.left = (crop.left + dx).coerceIn(0f, crop.right - minS)
+                    if (grab and 4 != 0) crop.right = (crop.right + dx).coerceIn(crop.left + minS, b.width.toFloat())
+                    if (grab and 2 != 0) crop.top = (crop.top + dy).coerceIn(0f, crop.bottom - minS)
+                    if (grab and 8 != 0) crop.bottom = (crop.bottom + dy).coerceIn(crop.top + minS, b.height.toFloat())
+                }
+                last = p
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    fun result(): Bitmap? {
+        val b = bmp ?: return null
+        val l = crop.left.toInt().coerceIn(0, b.width - 1); val t = crop.top.toInt().coerceIn(0, b.height - 1)
+        val r = crop.right.toInt().coerceIn(l + 1, b.width); val bo = crop.bottom.toInt().coerceIn(t + 1, b.height)
+        return Bitmap.createBitmap(b, l, t, r - l, bo - t)
+    }
+}

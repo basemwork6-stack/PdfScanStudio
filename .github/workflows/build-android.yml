@@ -1,0 +1,172 @@
+name: Build Android app
+on:
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/build-android.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      # Signing key: from the BSM_KEYSTORE_B64 / BSM_KEYSTORE_PASSWORD repository secrets when set,
+      # otherwise a key generated once and kept in the Actions cache (so updates install over the old app).
+      - name: Restore signing key
+        id: kscache
+        uses: actions/cache@v4
+        with:
+          path: android/ci-keystore
+          key: bsm-signing-key-v1
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.BSM_KEYSTORE_B64 }}
+          KS_PW: ${{ secrets.BSM_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p ci-keystore
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > ci-keystore/secret.jks
+            echo "BSM_KEYSTORE=$PWD/ci-keystore/secret.jks" >> $GITHUB_ENV
+            echo "BSM_KEYSTORE_PASSWORD=$KS_PW" >> $GITHUB_ENV
+          else
+            if [ ! -f ci-keystore/bsm.jks ]; then
+              PW=$(openssl rand -hex 16)
+              keytool -genkeypair -keystore ci-keystore/bsm.jks -alias bsm -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$PW" -keypass "$PW" -dname "CN=Basem Al-Hammadi, O=BSM scanner"
+              echo -n "$PW" > ci-keystore/pw
+            fi
+            echo "BSM_KEYSTORE=$PWD/ci-keystore/bsm.jks" >> $GITHUB_ENV
+            echo "BSM_KEYSTORE_PASSWORD=$(cat ci-keystore/pw)" >> $GITHUB_ENV
+          fi
+      - name: Build APK
+        env:
+          BSM_KEY_ALIAS: bsm
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          mkdir -p out
+          ls -la app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk out/BSM-scanner.apk
+          ./gradlew --no-daemon assembleRelease -Pemu
+          cp app/build/outputs/apk/release/app-release.apk out/BSM-scanner-x86_64.apk
+          ls -la out
+      - name: Lint (APIs newer than the oldest supported Android)
+        run: ./gradlew --no-daemon :app:lintRelease -Pemu 2>&1 | grep -E "Error|Warning|NewApi|InlinedApi|\\.kt:|\\.xml:" | head -150 || true
+      - name: Check 16 KB page alignment (Android 15+ phones)
+        run: |
+          mkdir -p /tmp/so && cd /tmp/so && unzip -o -q $GITHUB_WORKSPACE/android/out/BSM-scanner.apk 'lib/*'
+          bad=0
+          for f in $(find lib -name '*.so'); do
+            a=$(readelf -lW "$f" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$f: $a"
+            for x in $a; do [ $((x)) -lt 16384 ] && bad=1; done
+          done
+          zipalign_bin=$(ls $ANDROID_HOME/build-tools/*/zipalign | tail -1)
+          $zipalign_bin -c -P 16 -v 4 $GITHUB_WORKSPACE/android/out/BSM-scanner.apk | tail -3 || bad=1
+          echo "16KB-ALIGNMENT-BAD=$bad"
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true   # artifact storage quota can be full; the smoke test uses the release instead
+        with:
+          name: BSM-scanner-android
+          path: android/out/BSM-scanner.apk
+          retention-days: 2
+      - name: Publish release (stable download link)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --target "$GITHUB_SHA" --title "BSM scanner for Android" --notes "Android APK"
+          gh release edit android-latest --title "BSM scanner – Android (build $GITHUB_RUN_NUMBER)" --notes "حمّل BSM-scanner.apk (يعمل على الهواتف الحديثة والقديمة). اسمح بالتثبيت من مصادر غير معروفة عند الطلب. المبرمج: باسم الحمادي"
+          gh release upload android-latest out/BSM-scanner.apk out/BSM-scanner-x86_64.apk --clobber
+          gh release delete-asset android-latest BSM-scanner-old-phones.apk -y || true
+
+  conv-test:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the emulator APK from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download android-latest -p BSM-scanner-x86_64.apk -D android/ci --clobber
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Convert sample PDFs on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          ram-size: 4096M
+          cores: 4
+          disk-size: 4096M
+          arch: x86_64
+          target: google_apis
+          profile: ${{ matrix.profile }}
+          emulator-build: ${{ matrix.emu }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android/ci
+          script: bash conv.sh
+
+  smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
+        # the old Google APIs images do not boot on this emulator, the plain ones do
+        include:
+          # emulator 37 hangs on the Android 7 image; an older emulator build is used there
+          - { api: 24, target: default, emu: '7425822', profile: Nexus 5 }
+          - { api: 28, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 33, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 35, target: google_apis, emu: '', profile: pixel_6 }
+          - { api: 36, target: google_apis, emu: '', profile: pixel_6 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the emulator APK from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download android-latest -p BSM-scanner-x86_64.apk -D android/ci --clobber
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL || true
+      - name: Install Pillow
+        run: pip install pillow || pip install --break-system-packages pillow
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run app on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          ram-size: 4096M
+          cores: 4
+          disk-size: 4096M
+          arch: x86_64
+          target: ${{ matrix.target }}
+          profile: ${{ matrix.profile }}
+          emulator-build: ${{ matrix.emu }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: android/ci
+          script: bash smoke.sh
