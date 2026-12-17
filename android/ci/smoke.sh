@@ -83,6 +83,14 @@ adb shell input swipe $((W/2)) $((H*2/3)) $((W/2)) $((H/3)) 400; sleep 2
 shot zoom_scrolled
 tap_text "الخروج من ملء الشاشة"; sleep 2
 shot fullscreen_exit
+# large system font and display size: tool labels must stay readable
+adb shell settings put system font_scale 1.3
+adb shell wm density $(( $(adb shell wm density | tail -1 | sed 's/.*: //' | tr -d '\r') * 115 / 100 ))
+sleep 4
+shot editor_bigfont
+adb shell settings put system font_scale 1.0
+adb shell wm density reset
+sleep 4
 tap_text "تغطية"; sleep 1
 adb shell input swipe 300 900 800 900 600; sleep 1
 shot brush

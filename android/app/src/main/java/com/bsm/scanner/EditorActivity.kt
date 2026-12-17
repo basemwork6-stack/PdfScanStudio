@@ -605,8 +605,13 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 iconGravity = MaterialButton.ICON_GRAVITY_TOP
                 iconPadding = Dialogs.dp(this@EditorActivity, 2f)
                 text = getString(label)
-                textSize = 11f
+                // large system fonts cut the label off: limit how far it grows
+                val fs = resources.configuration.fontScale.coerceIn(0.85f, 1.25f)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 11f * fs)
                 isAllCaps = false
+                maxLines = 1
+                insetTop = 0; insetBottom = 0
+                minHeight = 0; minimumHeight = 0
                 minWidth = Dialogs.dp(this@EditorActivity, 64f)
                 setPadding(Dialogs.dp(context, 6f), Dialogs.dp(context, 4f), Dialogs.dp(context, 6f), Dialogs.dp(context, 4f))
                 setOnClickListener { if (tool != null) setTool(tool) else action?.invoke() }
