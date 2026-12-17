@@ -1,7 +1,7 @@
 ; Inno Setup script — BSM Scanner installer (Arabic / English)
 #define AppName "BSM Scanner"
 #ifndef AppVersion
-  #define AppVersion "3.5"
+  #define AppVersion "3.5.1"
 #endif
 #define AppExe "BSMScanner.exe"
 

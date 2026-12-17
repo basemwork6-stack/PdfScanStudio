@@ -575,4 +575,6 @@ EN = {
     'استبدال الصورة...': 'Replace image...',
     'إدراج صورة / توقيع': 'Insert image / signature',
     'اسحب لتحريك الصورة — اسحب الزوايا لتغيير الحجم — انقر مرتين للقص — Delete للحذف': 'Drag to move. Drag corners to resize. Double-click to crop. Delete to remove',
+    'إدراج صورة': 'Insert image',
+    'أضف صورة أو توقيعاً إلى الصفحة ثم اسحبها لمكانها وغيّر حجمها أو قصها': 'Add a picture or signature to the page, then drag it into place, resize or crop it',
 }
