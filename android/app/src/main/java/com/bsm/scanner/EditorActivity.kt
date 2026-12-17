@@ -218,6 +218,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     private fun failOpen(e: Throwable) {
+        // the screen was rebuilt (rotation, font size): the new one opens the file again
+        if (e is kotlinx.coroutines.CancellationException || isFinishing || isDestroyed) return
         loading.visibility = View.GONE
         MaterialAlertDialogBuilder(this@EditorActivity).setTitle(R.string.error)
             .setMessage(getString(R.string.cannot_open) + "\n" + (e.message ?: ""))
