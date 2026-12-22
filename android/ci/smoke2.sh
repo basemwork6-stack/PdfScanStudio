@@ -89,13 +89,33 @@ tap_text "حفظ"; sleep 3
 shot scan_save
 adb shell input keyevent KEYCODE_BACK; sleep 1
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
-# both sides of a card: cut out, evenly lit, on one sheet
-adb push card_photo.jpg /data/local/tmp/card_photo.jpg; adb shell chmod 644 /data/local/tmp/card_photo.jpg
+# a card that lies askew, with a finger on it: cut out, evenly lit and sharp, on one sheet; corners by hand
+for f in card_photo.jpg passport_photo.jpg; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --es bsm_test_image /data/local/tmp/card_photo.jpg; sleep 15
 shot card_front
-tap_text "تخطي"; sleep 10
+tap_text "تخطي"; sleep 12
 shot card_sheet
+tap_text "الصفحة التالية"
+adb shell input tap $((W/2)) $((H*30/100)); sleep 6
+shot card_large
+adb shell input keyevent KEYCODE_BACK; sleep 2
+tap_text "أبيض وأسود"; sleep 12
+shot card_bw
+tap_text "تدوير"; sleep 12
+shot card_turned
+tap_text "قص"; sleep 6
+shot card_corners
+tap_text "تطبيق"; sleep 12
+shot card_by_hand
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
+# the data page of an open passport
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4 --es bsm_test_image /data/local/tmp/passport_photo.jpg; sleep 25
+shot passport_sheet
+adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
+# no card to be seen: the corners are asked for
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --es bsm_test_image /data/local/tmp/english.png; sleep 12
+shot card_unclear
+adb shell input keyevent KEYCODE_BACK; sleep 2
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4; sleep 6
 shot camera_passport
 tap_text "خطوط الشبكة"; sleep 1

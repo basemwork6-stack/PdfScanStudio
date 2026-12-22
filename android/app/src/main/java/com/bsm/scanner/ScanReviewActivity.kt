@@ -56,6 +56,10 @@ class ScanReviewActivity : BaseActivity() {
         /** The camera mode (and its choice) the pictures were made in, to take a finished picture again. */
         const val EXTRA_FROM = "from"
         const val EXTRA_OPTION = "option"
+        /** One or two sides of a card: photo, cut out card and corners (8 numbers or empty) of each, for one sheet. */
+        const val EXTRA_CARD = "card"
+        const val EXTRA_CARD_PART = "card_part"
+        const val EXTRA_CARD_RATIO = "card_ratio"
     }
 
     private val pages = ArrayList<File>()
@@ -83,6 +87,7 @@ class ScanReviewActivity : BaseActivity() {
     private var asDocument = true
     private var saved = false
     private var editIndex = -1
+    private var editSide = -1
     private val dir by lazy { File(cacheDir, "scan_session").apply { mkdirs() } }
     private val cache = object : android.util.LruCache<String, Bitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
@@ -107,6 +112,19 @@ class ScanReviewActivity : BaseActivity() {
         val i = editIndex
         if (i in pages.indices) {
             val f = pages[i]
+            val side = editSide; editSide = -1
+            if (side >= 0) {
+                val q = r.data?.getFloatArrayExtra(CropActivity.RESULT_QUAD)
+                work(listOf(f)) {
+                    File(path).copyTo(cardOf(f, side), overwrite = true)
+                    File(path).delete()
+                    File(cardOf(f, side).path + ".q").writeText(q?.joinToString(" ") ?: "")
+                    val s = stateOf(f)
+                    drawCard(f, ScanPage.ORIGINAL, s.turn, photoOf(f))
+                    render(f, s)
+                }
+                return@registerForActivityResult
+            }
             work(listOf(f)) {
                 File(path).copyTo(flatOf(f), overwrite = true)
                 File(path).delete()
@@ -161,6 +179,7 @@ class ScanReviewActivity : BaseActivity() {
         if (savedInstanceState == null) {
             dir.listFiles()?.forEach { it.deleteRecursively() }
             if (intent.getBooleanExtra(EXTRA_START_SCAN, false)) scan()
+            intent.getStringArrayListExtra(EXTRA_CARD)?.let { addCard(it) }
             intent.getStringArrayListExtra(EXTRA_IMAGES)?.let { l ->
                 addPages(l.map { Uri.fromFile(File(it)) }, if (keep) ScanPage.ORIGINAL else Prefs.scanLook,
                     cut = !keep && intent.getBooleanExtra(EXTRA_CUT, true))
@@ -238,7 +257,7 @@ class ScanReviewActivity : BaseActivity() {
         })
         action(R.drawable.ic_photo_camera, R.string.retake) { i ->
             val from = intent.getStringExtra(EXTRA_FROM)
-            if (from != null && pages.size == 1 && intent.getBooleanExtra(EXTRA_KEEP, false)) {
+            if (from != null && pages.size == 1 && (stateOf(pages[i]).card || intent.getBooleanExtra(EXTRA_KEEP, false))) {
                 // a card, a portrait or a board: once more in its own mode
                 CameraActivity.open(this, from, intent.getIntExtra(EXTRA_OPTION, -1))
                 finish()
@@ -293,7 +312,8 @@ class ScanReviewActivity : BaseActivity() {
     }
 
     private fun lookThumbs(f: File) {
-        val from = if (flatOf(f).length() > 0) flatOf(f) else photoOf(f)
+        val card = stateOf(f).card
+        val from = if (card) cardOf(f, 0) else if (flatOf(f).length() > 0) flatOf(f) else photoOf(f)
         val key = "${from.path} ${from.lastModified()} ${from.length()}"
         if (key == thumbsOf || adding) return
         thumbsOf = key
@@ -302,7 +322,7 @@ class ScanReviewActivity : BaseActivity() {
             try {
                 val b = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@ScanReviewActivity, Uri.fromFile(from), 420) } ?: return@launch
                 for (l in LOOKS) {
-                    val t = withContext(Dispatchers.Default) { ScanPage.sample(b, l.look) }
+                    val t = withContext(Dispatchers.Default) { if (card) ScanPage.cleanCard(b, l.look) else ScanPage.sample(b, l.look) }
                     lookPictures[l.look]?.setImageBitmap(t)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
@@ -432,6 +452,49 @@ class ScanReviewActivity : BaseActivity() {
         }
     }
 
+    /** The sheet with the sides of a card; [l] as in [EXTRA_CARD]. */
+    private fun addCard(l: List<String>) {
+        val f = File(dir, "p_${System.nanoTime()}.jpg")
+        adding = true
+        val dlg = DocTools.progress(this, R.string.scan_working)
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.Default) {
+                    for (i in 0 until l.size / 3) {
+                        File(l[3 * i]).copyTo(File(cardOf(f, i).path + ".photo"), overwrite = true)
+                        File(l[3 * i + 1]).copyTo(cardOf(f, i), overwrite = true)
+                        File(cardOf(f, i).path + ".q").writeText(l[3 * i + 2])
+                        File(l[3 * i]).delete(); File(l[3 * i + 1]).delete()
+                    }
+                    File(cardOf(f, 0).path + ".size").writeText("${intent.getFloatExtra(EXTRA_CARD_PART, 0.62f)} ${intent.getFloatExtra(EXTRA_CARD_RATIO, 1.586f)}")
+                    val s = State(Prefs.scanLook, false, card = true)
+                    s.save(f)
+                    drawCard(f, ScanPage.ORIGINAL, 0, photoOf(f))
+                    render(f, s)
+                }
+                pages += f
+            } catch (e: Throwable) {
+                Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
+            } finally { adding = false; dlg.dismiss() }
+            saved = false
+            adapter.notifyDataSetChanged(); pageAdapter.notifyDataSetChanged()
+            showView()
+            goTo(pages.size - 1)
+        }
+    }
+
+    /** The cut out side [i] of the card on the page [page], before its light is evened; its photo and corners lie next to it. */
+    private fun cardOf(page: File, i: Int) = File(File(dir, "card").apply { mkdirs() }, "${page.name}.$i")
+    private fun sidesOf(page: File) = (0..1).map { cardOf(page, it) }.filter { it.length() > 0 }
+
+    private fun drawCard(f: File, look: Int, turn: Int, to: File) {
+        val part = File(cardOf(f, 0).path + ".size").readText().split(" ")[0].toFloat()
+        val sides = sidesOf(f).map { ScanPage.cleanCard(FileUtil.decodeImage(this, Uri.fromFile(it)) ?: throw java.io.IOException(getString(R.string.cannot_open_image)), look) }
+        val page = ScanPage.cardSheet(sides, part, turn)
+        FileUtil.saveBitmap(page, to, quality = 94)
+        page.recycle(); sides.forEach { it.recycle() }
+    }
+
     /** What the user sees while a page is made, on a small copy of the photo [raw]; the scanner goes on until [busy] is false. */
     private suspend fun play(stage: ScanAnimView, raw: File, look: Int, cut: Boolean, label: String, quick: Boolean, busy: () -> Boolean) {
         val small = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@ScanReviewActivity, Uri.fromFile(raw), 1400) } ?: return
@@ -451,6 +514,7 @@ class ScanReviewActivity : BaseActivity() {
     /** Removes the files of a page. */
     private fun forget(f: File) {
         f.delete(); photoOf(f).delete(); flatOf(f).delete()
+        File(dir, "card").listFiles()?.filter { it.name.startsWith(f.name) }?.forEach { it.delete() }
         cache.remove(f.path)
     }
 
@@ -465,13 +529,14 @@ class ScanReviewActivity : BaseActivity() {
     /**
      * What a page was made from, kept next to it so that it survives a restart of the screen.
      * [own]: the flat page was changed by hand (corners, handwriting), so it also stands for the photo.
+     * [card]: the page is a sheet with the sides of a card, turned [turn] quarters.
      */
-    private class State(var look: Int, var cut: Boolean, var own: Boolean = false) {
-        fun save(page: File) = file(page).writeText("$look $cut $own")
+    private class State(var look: Int, var cut: Boolean, var own: Boolean = false, var card: Boolean = false, var turn: Int = 0) {
+        fun save(page: File) = file(page).writeText("$look $cut $own $card $turn")
         companion object {
             private fun file(page: File) = File(page.parentFile, "state").apply { mkdirs() }.let { File(it, page.name) }
             fun of(page: File): State = try {
-                file(page).readText().split(" ").let { State(it[0].toInt(), it[1].toBoolean(), it[2].toBoolean()) }
+                file(page).readText().split(" ").let { State(it[0].toInt(), it[1].toBoolean(), it[2].toBoolean(), it[3].toBoolean(), it[4].toInt()) }
             } catch (_: Exception) { State(ScanPage.ORIGINAL, false) }
         }
     }
@@ -484,6 +549,7 @@ class ScanReviewActivity : BaseActivity() {
 
     /** Makes the page [f] again from its photo or flat page. */
     private fun render(f: File, s: State) {
+        if (s.card) { drawCard(f, s.look, s.turn, f); return }
         if (s.look == ScanPage.ORIGINAL) { (if (s.own) flatOf(f) else photoOf(f)).copyTo(f, overwrite = true); return }
         val out = ScanPage.clean(flatPage(f, s) ?: throw java.io.IOException(getString(R.string.cannot_open_image)), s.look)
         FileUtil.saveBitmap(out, f, quality = 92)
@@ -532,6 +598,12 @@ class ScanReviewActivity : BaseActivity() {
     }
 
     private fun rotate(i: Int) = work(listOf(pages[i])) { f ->
+        val s = stateOf(f)
+        if (s.card) {
+            s.turn = (s.turn + 1) % 4; s.save(f)
+            drawCard(f, ScanPage.ORIGINAL, s.turn, photoOf(f)); render(f, s)
+            return@work
+        }
         for (x in listOf(photoOf(f), flatOf(f), f)) {
             if (x.length() == 0L) continue
             val b = ScanPage.load(this, Uri.fromFile(x)) ?: continue
@@ -560,14 +632,17 @@ class ScanReviewActivity : BaseActivity() {
                 val changed = withContext(Dispatchers.Default) {
                     val s = stateOf(f)
                     // from the page under its present look: the photo itself, or the flat page
-                    val b = (if (s.look == ScanPage.ORIGINAL) ScanPage.load(this@ScanReviewActivity, Uri.fromFile(f)) else flatPage(f, s))
+                    val b = (if (s.card || s.look == ScanPage.ORIGINAL) ScanPage.load(this@ScanReviewActivity, Uri.fromFile(f)) else flatPage(f, s))
                         ?: return@withContext false
                     val patch = Ink.patch(b, pencil) ?: return@withContext false
                     val r = b.copy(Bitmap.Config.ARGB_8888, true); b.recycle()
                     android.graphics.Canvas(r).drawBitmap(patch, 0f, 0f, null)
                     FileUtil.saveBitmap(r, flatOf(f), quality = 95)
                     patch.recycle(); r.recycle()
-                    s.own = true; s.save(f)
+                    s.own = true
+                    // from now on a finished picture
+                    if (s.card) { s.card = false; s.look = ScanPage.ORIGINAL }
+                    s.save(f)
                     render(f, s)
                     true
                 }
@@ -591,8 +666,26 @@ class ScanReviewActivity : BaseActivity() {
 
     private fun edit(i: Int) {
         editIndex = i
+        editSide = -1
+        val f = pages[i]
+        if (stateOf(f).card) {
+            if (sidesOf(f).size < 2) { editCard(f, 0); return }
+            MaterialAlertDialogBuilder(this).setTitle(R.string.card_which_side)
+                .setItems(arrayOf(getString(R.string.card_front), getString(R.string.card_back))) { _, w -> editCard(f, w) }.show()
+            return
+        }
         editLauncher.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(photoOf(pages[i])))
             .putExtra(CropActivity.EXTRA_CORNERS, true))
+    }
+
+    /** The corners of one side of a card on its own photo. */
+    private fun editCard(f: File, side: Int) {
+        editSide = side
+        val card = cardOf(f, side)
+        val q = try { File(card.path + ".q").readText().split(" ").map { it.toFloat() }.toFloatArray() } catch (_: Exception) { null }
+        val ratio = File(cardOf(f, 0).path + ".size").readText().split(" ")[1].toFloat()
+        editLauncher.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(File(card.path + ".photo")))
+            .putExtra(CropActivity.EXTRA_CORNERS, true).putExtra(CropActivity.EXTRA_QUAD, q).putExtra(CropActivity.EXTRA_RATIO, ratio))
     }
 
     /** Full-screen zoomable preview of one page. */

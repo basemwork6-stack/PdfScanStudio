@@ -157,7 +157,13 @@ class CameraActivity : BaseActivity() {
 
     /** Photos taken in this session (document / batch / book / timestamp). */
     private val shots = ArrayList<File>()
-    private var idFront: Bitmap? = null
+    /** One side of a card: its photo, the card cut out of it, and its corners on the photo. */
+    private class Side(val photo: File, val card: File, val quad: FloatArray?)
+    private var idFront: Side? = null
+    private var cornersWait: kotlinx.coroutines.CompletableDeferred<Intent?>? = null
+    private val askCorners = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        cornersWait?.complete(r.data?.takeIf { r.resultCode == Activity.RESULT_OK }); cornersWait = null
+    }
     private var lensBack = true
     private var photoSize = 0
     private var bookAuto = false
@@ -253,6 +259,7 @@ class CameraActivity : BaseActivity() {
         layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
     }
 
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun buildUi() {
         window.decorView.setBackgroundColor(Color.BLACK)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -262,6 +269,11 @@ class CameraActivity : BaseActivity() {
         }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         guide = GuideView(this)
+        // a touch on the preview: sharp there
+        guide.setOnTouchListener { v, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_UP && !busy) { v.performClick(); focus(e.x, e.y) }
+            true
+        }
         root.addView(guide, FrameLayout.LayoutParams(-1, -1))
 
         // top bar
@@ -600,6 +612,23 @@ class CameraActivity : BaseActivity() {
         busy = true
         shutter.alpha = 0.4f
         val f = File(dir, "shot_${System.nanoTime()}.jpg")
+        // a card is held close to the lens: sharp on its middle first
+        val g = if (mode == ID) guide.guideRect() else null
+        if (g == null) { take(cap, f); return }
+        var gone = false
+        val go = { if (!gone) { gone = true; take(cap, f) } }
+        focus(g.centerX(), g.centerY(), show = false)?.addListener({ go() }, ContextCompat.getMainExecutor(this))
+        guide.postDelayed({ go() }, 1500)
+    }
+
+    /** Sharpness and light for the point [x], [y] of the preview. */
+    private fun focus(x: Float, y: Float, show: Boolean = true): com.google.common.util.concurrent.ListenableFuture<androidx.camera.core.FocusMeteringResult>? = try {
+        if (show) guide.focusAt(x, y)
+        camera?.cameraControl?.startFocusAndMetering(androidx.camera.core.FocusMeteringAction.Builder(preview.meteringPointFactory.createPoint(x, y))
+            .setAutoCancelDuration(5, java.util.concurrent.TimeUnit.SECONDS).build())
+    } catch (_: Throwable) { null }
+
+    private fun take(cap: ImageCapture, f: File) {
         cap.takePicture(ImageCapture.OutputFileOptions.Builder(f).build(), ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(r: ImageCapture.OutputFileResults) { onShot(f) }
@@ -863,9 +892,16 @@ class CameraActivity : BaseActivity() {
                     else -> y * rw + x
                 }] = v
             }
-            showSheet(lum, rw, rh)
+            if (mode == ID && idKinds[idKind].ratio > 0) showCard(lum, rw, rh) else showSheet(lum, rw, rh)
         } catch (_: Throwable) {
         } finally { img.close() }
+    }
+
+    private fun showCard(lum: IntArray, w: Int, h: Int) {
+        for (i in lum.indices) lum[i] = lum[i] * 0x10101
+        val q = CardScan.find(lum, w, h, idKinds[idKind].ratio)?.takeIf { it.sure }?.quad
+        if (q != null) for (i in 0 until 4) { q[2 * i] /= w; q[2 * i + 1] /= h }
+        runOnUiThread { if (watching == Watch.SHEET && !busy) guide.sheetLine = sheet.next(q?.takeIf { guide.accepts(it) }) }
     }
 
     private fun showSheet(lum: IntArray, w: Int, h: Int) {
@@ -933,55 +969,56 @@ class CameraActivity : BaseActivity() {
         } finally { img.close() }
     }
 
-    private suspend fun saveIdCard(front: Bitmap, back: Bitmap?) {
-        val page = withContext(Dispatchers.IO) {
-            File(dir, "id_${System.nanoTime()}.jpg").also { FileUtil.saveBitmap(PdfTools.idCardPage(front, back, idKinds[idKind].part), it, quality = 92) }
-        }
+    private fun saveIdCard(front: Side, back: Side?) {
         idFront = null
-        shots += page
-        finishShots()
+        val sides = listOfNotNull(front, back)
+        startActivity(Intent(this, ScanReviewActivity::class.java)
+            .putStringArrayListExtra(ScanReviewActivity.EXTRA_CARD, ArrayList(sides.flatMap { listOf(it.photo.path, it.card.path, it.quad?.joinToString(" ") ?: "") }))
+            .putExtra(ScanReviewActivity.EXTRA_CARD_PART, idKinds[idKind].part).putExtra(ScanReviewActivity.EXTRA_CARD_RATIO, idKinds[idKind].ratio)
+            .putExtra(ScanReviewActivity.EXTRA_FROM, mode).putExtra(ScanReviewActivity.EXTRA_OPTION, idKind))
+        finish()
     }
 
-    /** The card on the photo [f], cut along its edges, straight and evenly lit; shows how it is scanned. Deletes [f]. */
-    private suspend fun scanCard(f: File, framed: Boolean = true): Bitmap? {
-        val photo = withContext(Dispatchers.IO) { decode(f) } ?: return null
-        f.delete()
-        val (q, flat) = withContext(Dispatchers.Default) { cardOf(photo, framed) }
+    /**
+     * The card on the photo [f], cut along its edges and straight; shows how it is scanned. When the edges are not
+     * clear the user puts the corners right first. [framed]: it was photographed inside the frame on the screen.
+     */
+    private suspend fun scanCard(f: File, framed: Boolean = true): Side? {
+        val photo = withContext(Dispatchers.IO) { ScanPage.load(this@CameraActivity, Uri.fromFile(f)) } ?: return null
+        val kind = idKinds[idKind]
+        val out = File(dir, "card_${System.nanoTime()}.jpg")
+        val all = android.graphics.Rect(0, 0, photo.width, photo.height)
+        val room = (if (framed) guideOn(photo, 0.14f) else null) ?: all
+        val guess = (if (framed) guideOn(photo) else null) ?: all
+        val found = withContext(Dispatchers.Default) { ScanPage.card(photo, kind.ratio, room, guess) }
+        var quad: FloatArray? = found.quad
+        val flat = if (found.sure) withContext(Dispatchers.Default) { ScanPage.cutCard(photo, found.quad, kind.ratio, ScanPage.cardWidth(kind.part)) } else {
+            Toast.makeText(this, R.string.card_corners, Toast.LENGTH_LONG).show()
+            val wait = kotlinx.coroutines.CompletableDeferred<Intent?>(); cornersWait = wait
+            askCorners.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(f))
+                .putExtra(CropActivity.EXTRA_CORNERS, true).putExtra(CropActivity.EXTRA_QUAD, found.quad).putExtra(CropActivity.EXTRA_RATIO, kind.ratio))
+            val r = wait.await() ?: return null
+            quad = r.getFloatArrayExtra(CropActivity.RESULT_QUAD)
+            withContext(Dispatchers.IO) {
+                val c = File(r.getStringExtra(CropActivity.RESULT_PATH)!!)
+                FileUtil.decodeImage(this@CameraActivity, Uri.fromFile(c)).also { c.delete() }
+            } ?: return null
+        }
         val stage = ScanAnimView(this)
         addContentView(stage, FrameLayout.LayoutParams(-1, -1))
         try {
-            stage.show(photo, q, getString(R.string.scan_working))
+            // a copy the size of the screen is enough for the show
+            val k = min(1f, 1600f / kotlin.math.max(photo.width, photo.height))
+            val small = Bitmap.createScaledBitmap(photo, (photo.width * k).toInt(), (photo.height * k).toInt(), true)
+            stage.show(small, quad?.let { q -> FloatArray(8) { q[it] * k } }, getString(R.string.scan_working))
             val clean = withContext(Dispatchers.Default) {
-                val px = IntArray(flat.width * flat.height)
-                flat.getPixels(px, 0, flat.width, 0, 0, flat.width, flat.height)
-                PaperScan.card(px, flat.width, flat.height)
-                Bitmap.createBitmap(px, flat.width, flat.height, Bitmap.Config.ARGB_8888)
+                FileUtil.saveBitmap(flat, out, quality = 96)
+                ScanPage.cleanCard(flat, Prefs.scanLook)
             }
             stage.flatten(flat, 420)
             stage.sweep(clean, 1000)
-            return clean
         } finally { stage.animate().alpha(0f).setDuration(220).withEndAction { (stage.parent as? ViewGroup)?.removeView(stage) }.start() }
-    }
-
-    /** Corners of the card on the photo and the card cut out; what was inside the frame when its edges are not clear. */
-    private fun cardOf(b: Bitmap, framed: Boolean): Pair<FloatArray, Bitmap> {
-        val all = android.graphics.Rect(0, 0, b.width, b.height)
-        val wide = if (framed) guideOn(b, 0.07f) else all
-        if (wide != null) try {
-            val frame = Bitmap.createBitmap(b, wide.left, wide.top, wide.width(), wide.height())
-            ScanPage.corners(frame)?.let { q ->
-                val (w, h) = DocDetect.outSize(q)
-                val ratio = w.toFloat() / h
-                // only an outline of the size and shape of the card: a dark band at its top must not be cut off
-                if (w * h > (if (framed) 0.5f else 0.1f) * frame.width * frame.height && kotlin.math.abs(ratio / guide.cardRatio - 1) < 0.07f)
-                    ScanPage.cut(frame, q, paper = false)?.let { c ->
-                        return FloatArray(8) { q[it] + if (it % 2 == 0) wide.left else wide.top } to c
-                    }
-            }
-        } catch (e: Throwable) { android.util.Log.e("BSM", "card", e) }
-        val g = (if (framed) guideOn(b) else null) ?: all
-        val l = g.left.toFloat(); val t = g.top.toFloat(); val r = g.right.toFloat(); val u = g.bottom.toFloat()
-        return floatArrayOf(l, t, r, t, r, u, l, u) to Bitmap.createBitmap(b, g.left, g.top, g.width(), g.height())
+        return Side(f, out, quad)
     }
 
     /** Cuts the part of the photo that was inside the guide on screen. */
@@ -1014,8 +1051,7 @@ class CameraActivity : BaseActivity() {
         }
         if (kind != null && shots.isNotEmpty() && !returnMode) { convertShots(kind); return }
         if (mode == ID && idFront != null && shots.isEmpty()) {
-            val front = idFront!!
-            lifecycleScope.launch { saveIdCard(front, null) }
+            saveIdCard(idFront!!, null)
             return
         }
         if (shots.isEmpty()) return
@@ -1025,8 +1061,8 @@ class CameraActivity : BaseActivity() {
             setResult(RESULT_OK, Intent().putStringArrayListExtra(RESULT_PATHS, paths))
         } else {
             startActivity(Intent(this, ScanReviewActivity::class.java).putStringArrayListExtra(ScanReviewActivity.EXTRA_IMAGES, paths)
-                // cards on their sheet, portraits, boards and photos with a date are finished pictures
-                .putExtra(ScanReviewActivity.EXTRA_KEEP, mode == PHOTO || mode == BOARD || mode == TIME || (mode == ID && idKinds[idKind].ratio > 0))
+                // portraits, boards and photos with a date are finished pictures
+                .putExtra(ScanReviewActivity.EXTRA_KEEP, mode == PHOTO || mode == BOARD || mode == TIME)
                 .putExtra(ScanReviewActivity.EXTRA_FROM, mode).putExtra(ScanReviewActivity.EXTRA_OPTION, if (mode == ID) idKind else -1)
                 // exam papers are cut out already
                 .putExtra(ScanReviewActivity.EXTRA_CUT, mode != EXAM))
@@ -1238,15 +1274,25 @@ class GuideView(ctx: Context) : View(ctx) {
         return RectF((w - 3 * k) / 2, (h - 4 * k) / 2, (w + 3 * k) / 2, (h + 4 * k) / 2)
     }
 
+    private var focusX = -1f; private var focusY = 0f
+    private val focusOff = Runnable { focusX = -1f; invalidate() }
+    /** A small ring where the camera is made sharp. */
+    fun focusAt(x: Float, y: Float) { focusX = x; focusY = y; invalidate(); removeCallbacks(focusOff); postDelayed(focusOff, 900) }
+
+    override fun dispatchDraw(c: Canvas) {
+        super.dispatchDraw(c)
+        if (focusX >= 0) c.drawCircle(focusX, focusY, 30 * resources.displayMetrics.density, ring)
+    }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2 * ctx.resources.displayMetrics.density }
+
     /** With a card frame on the screen only an outline that fills the frame is shown. */
     fun accepts(q: FloatArray): Boolean {
         val g = guideRect() ?: return true
         val p = pictureRect()
         val xs = (0 until 4).map { p.left + q[2 * it] * p.width() }; val ys = (0 until 4).map { p.top + q[2 * it + 1] * p.height() }
         val r = RectF(xs.min(), ys.min(), xs.max(), ys.max())
-        val m = g.width() * 0.08f
-        return r.left > g.left - m && r.right < g.right + m && r.top > g.top - m && r.bottom < g.bottom + m && r.width() * r.height() > 0.5f * g.width() * g.height() &&
-            kotlin.math.abs(r.width() / r.height() / (g.width() / g.height()) - 1) < 0.1f
+        val m = g.width() * 0.14f
+        return r.left > g.left - m && r.right < g.right + m && r.top > g.top - m && r.bottom < g.bottom + m && r.width() * r.height() > 0.3f * g.width() * g.height()
     }
 
     /** Emulator test: puts the background picture where the preview would be. */

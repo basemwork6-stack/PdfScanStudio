@@ -205,24 +205,6 @@ object PdfTools {
         return page
     }
 
-    /** One or two sides of a card on an A4 sheet; [part] = width of the card as a part of the sheet. */
-    fun idCardPage(front: Bitmap, back: Bitmap?, part: Float = 0.62f): Bitmap {
-        val pw = 1240; val ph = 1754
-        val page = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
-        val c = Canvas(page)
-        c.drawColor(Color.WHITE)
-        val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val cardW = pw * part
-        fun put(b: Bitmap, top: Float) {
-            val h = cardW * b.height / b.width
-            val l = (pw - cardW) / 2
-            c.drawBitmap(b, null, android.graphics.RectF(l, top, l + cardW, top + h), p)
-        }
-        put(front, ph * 0.10f)
-        back?.let { put(it, ph * 0.52f) }
-        return page
-    }
-
     /** Splits a photo of an open book into its two pages, in reading order. */
     fun splitBook(b: Bitmap, rtl: Boolean): List<Bitmap> {
         val half = b.width / 2

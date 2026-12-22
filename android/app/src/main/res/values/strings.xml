@@ -601,4 +601,8 @@
     <string name="rename_scan">File name</string>
     <string name="previous_page">Previous page</string>
     <string name="next_page">Next page</string>
+    <string name="card_corners">The edges of the card are not clear. Put the corners on it.</string>
+    <string name="card_which_side">Edges of which side?</string>
+    <string name="card_front">Front</string>
+    <string name="card_back">Back</string>
 </resources>
