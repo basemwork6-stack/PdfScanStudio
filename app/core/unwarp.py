@@ -324,13 +324,14 @@ def _shape(area, lg, jump):
             parts[i] = [np.roll(c, -first, 0)[:(last - first) % n + 1]]
             cut_off.append(i)
     axis, sign = (1, 0, 1, 0), (1, 1, -1, -1)
-    sides = [np.concatenate(sorted(p, key=lambda q: q[0][axis[i]] * sign[i])) for i, p in enumerate(parts)]
+    whole = [np.concatenate(sorted(p, key=lambda q: q[0][axis[i]] * sign[i])) for i, p in enumerate(parts)]
+    sides = [s if i in cut_off else _true_ends(s) for i, s in enumerate(whole)]
     for i, s in enumerate(sides):
         if math.dist(s[0], s[-1]) < 0.3 * (w if i % 2 else h) or i not in cut_off and not _edge(s, lg, 0.75 * jump, 4 if jump < 0.05 else 6):
             return None
 
     def corner(p, q):
-        part = 0.08 if math.dist(sides[p][-1], sides[q][0]) < 0.04 * max(w, h) else 0.2
+        part = 0.08 if math.dist(whole[p][-1], whole[q][0]) < 0.04 * max(w, h) else 0.2
         return _cross(_tail(sides[p], True, part), _tail(sides[q], False, part))
     quad = [corner(3, 0), corner(2, 3), corner(1, 2), corner(0, 1)]
     if any(q is None for q in quad):
@@ -344,6 +345,22 @@ def _shape(area, lg, jump):
         for a, b in ((0, 1), (3, 2)) if i == 0 else ((3, 0), (2, 1)) if i == 1 else ((1, 0), (2, 3)) if i == 2 else ((0, 3), (1, 2)):
             wide[a] += 0.03 * (quad[a] - quad[b])
     return wide, [np.empty((0, 2)) if i in cut_off else s for i, s in enumerate(sides)]
+
+
+def _true_ends(s):
+    """The side s without steps near its ends: something white beside a corner of the sheet, or a corner that is
+    folded, leads the outline away from the line the edge runs along."""
+    n = len(s)
+    if n < 40:
+        return s
+
+    def cut(q):
+        a, b = int(0.6 * n), int(0.8 * n)
+        d, i = q[b] - q[a], np.arange(b, n - 3)
+        u = q[i + 3] - q[i - 3]
+        off = np.flatnonzero(u @ d < 0.766 * np.linalg.norm(d) * np.linalg.norm(u, axis=1))    # more than 40 degrees
+        return b + off[0] - 3 if len(off) else n - 1
+    return s[n - 1 - cut(s[::-1]):cut(s) + 1]
 
 
 def _edge(s, lg, least, near):
