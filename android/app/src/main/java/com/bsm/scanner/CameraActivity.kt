@@ -770,6 +770,7 @@ class CameraActivity : BaseActivity() {
 
     // ---------------------------------------------------------------- photo to Word / Excel
     private fun convertShots(kind: String) {
+        if (!storageReady()) return   // the photos stay until the permission is given
         val list = ArrayList(shots); shots.clear(); updateDone()
         val dlg = DocTools.progress(this, R.string.creating_pdf)
         lifecycleScope.launch {

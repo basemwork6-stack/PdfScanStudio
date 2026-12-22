@@ -94,6 +94,11 @@ object FileUtil {
         } catch (_: Exception) { u.toString() }
     }
 
+    /** False when the permission that Android 9 and older need for saving is missing. */
+    fun canSave(ctx: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || saveFolderDocUri(ctx) != null ||
+        androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
     /** Saves a file into the user's chosen folder, else Downloads/BSM Scanner (or Pictures/BSM Scanner for images). Returns its Uri. */
     fun saveToPublic(ctx: Context, src: File, displayName: String, mime: String): Uri {
         saveFolderDocUri(ctx)?.let { parent ->
@@ -127,6 +132,7 @@ object FileUtil {
             ctx.contentResolver.update(uri, values, null, null)
             return uri
         } else {
+            if (!canSave(ctx)) throw java.io.IOException(ctx.getString(R.string.storage_needed))
             @Suppress("DEPRECATION")
             val dir = File(
                 Environment.getExternalStoragePublicDirectory(

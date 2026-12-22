@@ -542,4 +542,5 @@
     <string name="convert_word">تحويل إلى Word</string>
     <string name="convert_pdf">تحويل إلى PDF</string>
     <string name="convert_table">صورة إلى جدول</string>
+    <string name="storage_needed">لا يمكن الحفظ لأن إذن التخزين غير ممنوح. اسمح به من إعدادات الهاتف: التطبيقات > BSM Scanner > الأذونات.</string>
 </resources>

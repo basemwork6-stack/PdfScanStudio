@@ -80,6 +80,12 @@ start() {
   adb install -r BSM-scanner-x86_64.apk
   adb logcat -c
   adb shell am start -n $PKG/.MainActivity; sleep 6
+  if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -lt 29 ]; then
+    # old Android: the app asks for the storage permission first
+    shot storage_ask
+    tap_text ALLOW || tap_text Allow; sleep 2
+    adb shell dumpsys package $PKG | grep "WRITE_EXTERNAL_STORAGE: granted"
+  fi
   shot lang
   tap_text "العربية"; sleep 3
   shot home_ar

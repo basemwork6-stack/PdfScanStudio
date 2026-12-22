@@ -582,4 +582,5 @@
     <string name="convert_word">To Word</string>
     <string name="convert_pdf">To PDF</string>
     <string name="convert_table">Picture to table</string>
+    <string name="storage_needed">The file cannot be saved because the storage permission is off. Allow it in the phone\'s settings: Apps > BSM Scanner > Permissions.</string>
 </resources>
