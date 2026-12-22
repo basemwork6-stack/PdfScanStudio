@@ -10,6 +10,17 @@ from app.gui import office_page
 u = ctypes.windll.user32
 
 
+import http.server, threading
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers()
+        self.wfile.write(f"<body style='background:rgb({self.path[1:]})'>x".encode())
+    def log_message(self, *a): pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+B = f"http://127.0.0.1:{srv.server_port}/"
+print("GO")
+
+
 def wait(s):
     e = time.time() + s
     while time.time() < e:
@@ -35,7 +46,7 @@ def mk():
     st.setCurrentIndex(1); top.show()
     v = office_page.web_view_class()()
     box = QWidget.createWindowContainer(v, host); hl.addWidget(box)
-    v.setUrl(QUrl("data:text/html,<body style='background:rgb(255,0,0)'>x")); wait(3)
+    v.setUrl(QUrl(B + "255,0,0")); box.show(); wait(4)
     return top, st, v, box
 
 
@@ -67,7 +78,7 @@ for f in (nothing, resize, viewhide, boxhide, native):
     st.setCurrentIndex(0); wait(0.7); home = colour(top); st.setCurrentIndex(1); wait(0.7)
     c0 = colour(top); f(st, v, box); wait(0.5); paint(v, "0,0,255"); c = colour(top)
     if f is nothing: print("after:\n" + "\n".join(tree(top.winId())))
-    v.setUrl(QUrl("data:text/html,<body style='background:rgb(255,255,0)'>y")); wait(1.5); d = colour(top)
+    v.setUrl(QUrl(B + "255,255,0")); wait(1.5); d = colour(top)
     top.resize(1000, 700); wait(1); e = colour(top)
     print(f.__name__, "start", a, "green", b, "home", home, "back", c0, "blue", c, "newurl yellow", d, "resized", e, flush=True)
     top.hide()
