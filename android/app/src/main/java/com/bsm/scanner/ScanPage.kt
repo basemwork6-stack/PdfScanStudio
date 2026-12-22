@@ -153,7 +153,9 @@ object ScanPage {
         sides.forEachIndexed { i, b ->
             val h = w * b.height / b.width; val t = SHEET_H * (if (i == 0) 0.10f else 0.52f)
             val at = android.graphics.RectF(l, t, l + w, t + h)
-            c.drawBitmap(b, null, at, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+            // a hair inside the edges, so no dark rim of the table is left
+            val e = (b.width * 0.006f).roundToInt()
+            c.drawBitmap(b, android.graphics.Rect(e, e, b.width - e, b.height - e), at, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
             // plastic cards have round corners: the table behind them becomes white
             if (b.width > 1.5f * b.height) c.drawPath(android.graphics.Path().apply {
                 fillType = android.graphics.Path.FillType.EVEN_ODD
