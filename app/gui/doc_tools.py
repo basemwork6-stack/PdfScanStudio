@@ -148,6 +148,10 @@ class TextResultDialog(QDialog):
         copy = QPushButton(theme.icon("mdi6.content-copy"), tr("نسخ الكل"))
         copy.clicked.connect(lambda: QApplication.clipboard().setText(self.edit.toPlainText()))
         row.addWidget(copy)
+        translate = QPushButton(theme.icon("mdi6.translate"), tr("ترجمة Google"))
+        translate.setToolTip(tr("يفتح موقع ترجمة Google في المتصفح ويرسل إليه هذا النص"))
+        translate.clicked.connect(self._translate)
+        row.addWidget(translate)
         for url in (links or [])[:3]:
             b = QPushButton(theme.icon("mdi6.open-in-new"), tr("فتح الرابط"))
             b.setToolTip(url)
@@ -164,6 +168,18 @@ class TextResultDialog(QDialog):
         row.addWidget(close)
         lay.addLayout(row)
         self.resize(560, 420)
+
+
+    def _translate(self):
+        from urllib.parse import quote
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        text = self.edit.toPlainText().strip()
+        arabic = sum("\u0600" <= c <= "\u06ff" for c in text)
+        to = "en" if arabic * 2 > sum(c.isalpha() for c in text) else "ar"
+        QApplication.clipboard().setText(text)   # a long text is pasted there by hand
+        QDesktopServices.openUrl(QUrl.fromEncoded(
+            f"https://translate.google.com/?sl=auto&tl={to}&op=translate&text={quote(text[:1500])}".encode()))
 
 
 class SummaryDialog(QDialog):

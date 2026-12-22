@@ -352,6 +352,13 @@ class ScanTab(QWidget):
                 ("تقسيم صفحتي الكتاب (اليمنى أولاً)", "mdi6.book-open-page-variant-outline", lambda: self.split_book(True)),
                 ("تقسيم صفحتي الكتاب (اليسرى أولاً)", "mdi6.book-open-variant", lambda: self.split_book(False)),
                 (None, None, None),
+                ("ورقة امتحان: إزالة الكتابة الملوّنة", "mdi6.school-outline", lambda: self.apply_selected(scan_tools.exam_paper)),
+                ("ورقة امتحان: إزالة الملوّن وقلم الرصاص", "mdi6.eraser-variant",
+                 lambda: self.apply_selected(lambda img: scan_tools.exam_paper(img, pencil=True))),
+                (None, None, None),
+                ("صفحة بطاقة: هوية، رخصة، بطاقة بنك (الوجهان)", "mdi6.card-bulleted-outline", lambda: self.id_page("card")),
+                ("صفحة جواز السفر", "mdi6.passport", lambda: self.id_page("passport")),
+                ("صفحة شهادة", "mdi6.certificate-outline", lambda: self.id_page("certificate")),
                 ("صانع صور الهوية والجواز", "mdi6.card-account-details-outline", self.id_photo),
                 ("قراءة رمز QR أو الباركود", "mdi6.qrcode-scan", self.read_codes),
                 ("استخراج النص من الصورة", "mdi6.text-recognition", self.extract_text)]:
@@ -856,6 +863,26 @@ class ScanTab(QWidget):
             it = self.list.takeItem(self.list.count() - len(new) + k)
             self.list.insertItem(row + k, it)
         self.list.setCurrentRow(row)
+        self._update_count()
+
+    def id_page(self, kind: str):
+        """One A4 page from the selected scans: both sides of a card, a passport page or a certificate."""
+        paths = self._targets()
+        if not paths:
+            self._need_pages()
+            return
+        import time
+        sides = scan_tools.ID_PAPERS[kind][1]
+        if sides == 2 and len(paths) == 1:
+            self.status.emit(tr("لوضع وجهي البطاقة في صفحة واحدة حدد صورتيهما معاً (Ctrl + نقر)"))
+        new = []
+        for i in range(0, len(paths), sides):
+            page = scan_tools.id_page([enhance.read_image(p) for p in paths[i:i + sides]], kind)
+            dst = os.path.join(self.work_dir, f"{int(time.time() * 1000)}_{kind}_{i}.png")
+            enhance.write_image(dst, page)
+            new.append(dst)
+        self.list.add_files(new)
+        self.list.setCurrentRow(self.list.count() - 1)
         self._update_count()
 
     def id_photo(self):

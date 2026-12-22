@@ -162,13 +162,15 @@ def insert_text_ex(page: fitz.Page, rect: fitz.Rect, text: str, fontsize: float 
                     % os.path.basename(fallback))
     has_arabic = _has_arabic(text)
     direction = "rtl" if has_arabic else "ltr"
+    # Arabic starts at the right by itself; naming a side would be mirrored for right-to-left text
+    side = "" if align == "auto" else f" text-align: {align};"
     if align == "auto":
         align = "right" if has_arabic else "left"
     r, g, b = (int(c * 255) for c in color)
     body = _font_html(text, font_path, fallback)
     weight = "bold" if bold else "normal"
-    css += (" body {font-size: %.1fpx; color: rgb(%d,%d,%d); text-align: %s; direction: %s; font-weight: %s; margin:0;}"
-            % (fontsize, r, g, b, align, direction, weight))
+    css += (" body {font-size: %.1fpx; color: rgb(%d,%d,%d); %s direction: %s; font-weight: %s; margin:0;}"
+            % (fontsize, r, g, b, side, direction, weight))
     html_text = f'<body dir="{direction}">{body}</body>'
     rect = fitz.Rect(rect)
     for _ in range(6):
@@ -219,9 +221,9 @@ def brush_stroke(page: fitz.Page, points: list[tuple[float, float]], color=(1, 1
     shape.commit(overlay=True)
 
 
-def insert_patch(page: fitz.Page, rect: fitz.Rect, png_bytes: bytes):
+def insert_patch(page: fitz.Page, rect: fitz.Rect, png_bytes: bytes, mask: bytes | None = None):
     """Place an image patch exactly over rect (rect in unrotated page coordinates)."""
-    page.insert_image(rect, stream=png_bytes, keep_proportion=False, overlay=True,
+    page.insert_image(rect, stream=png_bytes, mask=mask, keep_proportion=False, overlay=True,
                       rotate=(-page.rotation) % 360 if page.rotation else 0)
 
 

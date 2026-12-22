@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, Q
                                QMenu, QPlainTextEdit, QSlider, QSpinBox, QSplitter, QToolBar, QToolButton, QVBoxLayout,
                                QWidget)
 
-from ..core import inpaint, pdf_ops, settings
+from ..core import inpaint, page_edit, pdf_ops, settings
 from ..core.i18n import is_rtl, tr
 from . import theme
 from .common import (IMAGE_FILTER, OPEN_FILTER_ALL, PDF_FILTER, fitz_pixmap_to_qimage, print_pdf,
@@ -33,11 +33,13 @@ TOOLS = [
     ("browse", "تصفح", "mdi6.hand-back-right-outline"),
     ("select_text", "تحديد ونسخ نص", "mdi6.cursor-text"),
     ("text", "كتابة نص", "mdi6.format-text"),
+    ("edit_text", "تعديل نص موجود", "mdi6.text-box-edit-outline"),
     ("pen", "قلم حر", "mdi6.draw"),
     ("highlight", "تظليل", "mdi6.marker"),
     ("rect", "مستطيل", "mdi6.rectangle-outline"),
     ("brush", "فرشاة تغطية", "mdi6.brush"),
     ("cover", "تغطية مستطيلة", "mdi6.square-rounded"),
+    ("mosaic", "فسيفساء (إخفاء)", "mdi6.blur"),
     ("picker", "قطارة الألوان", "mdi6.eyedropper"),
     ("ai_erase", "إزالة بالذكاء الاصطناعي", "mdi6.auto-fix"),
     ("image", "إدراج صورة / توقيع", "mdi6.image-plus"),
@@ -578,7 +580,7 @@ class PageView(QGraphicsView):
     def set_tool(self, tool):
         self.tool = tool
         self.setDragMode(QGraphicsView.ScrollHandDrag if tool == "browse" else QGraphicsView.NoDrag)
-        cur = {"browse": Qt.OpenHandCursor, "text": Qt.IBeamCursor, "select_text": Qt.IBeamCursor, "picker": Qt.PointingHandCursor}
+        cur = {"browse": Qt.OpenHandCursor, "text": Qt.IBeamCursor, "select_text": Qt.IBeamCursor, "edit_text": Qt.IBeamCursor, "picker": Qt.PointingHandCursor}
         self.viewport().setCursor(cur.get(tool, Qt.CrossCursor))
         if self._cursor_ring is not None:
             self._cursor_ring.setVisible(False)
@@ -627,7 +629,7 @@ class PageView(QGraphicsView):
             return super().mousePressEvent(e)
         if self.inline_active is not None and self.inline_active():
             self.finish_inline()
-            if self.tool == "text":
+            if self.tool in ("text", "edit_text"):
                 return  # the click only ends the current text
         if not self._is_stroke_tool() and isinstance(hit, (TextItem, ImageItem)):
             return super().mousePressEvent(e)
@@ -719,6 +721,8 @@ class EditorTab(QWidget):
         self.ai_strokes: list[tuple[list[tuple[float, float]], float]] = []  # zoom-1 pixel coords
         self.text_objs: list[TextObj] = []
         self._last_pix = None
+        self._page_lines = {}     # page -> its text lines, for changing them
+        self._replacing = None    # (text box, its first text and look, undo length) while a line of the page is changed
 
         self.view = PageView()
         self.view.setBackgroundBrush(QColor(theme.colors()["canvas"]))
@@ -847,6 +851,8 @@ class EditorTab(QWidget):
         for text, icon_name, slot in [("تحويل إلى Word", "mdi6.file-word-outline", lambda: self.convert_to("docx")),
                                       ("تحويل إلى Excel", "mdi6.file-excel-outline", lambda: self.convert_to("xlsx")),
                                       ("تحويل إلى PowerPoint", "mdi6.file-powerpoint-outline", lambda: self.convert_to("pptx")),
+                                      ("إزالة الكتابة اليدوية...", "mdi6.eraser-variant", self.remove_handwriting),
+                                      ("ختم...", "mdi6.stamper", self.add_stamp),
                                       ("تلخيص الملف", "mdi6.text-box-search-outline", self.summarize),
                                       ("حذف عدة صفحات...", "mdi6.file-remove", self.delete_pages_dialog)]:
             self.doc_menu.addAction(theme.icon(icon_name), tr(text), slot)
@@ -1012,7 +1018,7 @@ class EditorTab(QWidget):
 
     PROPS_FOR_TOOL = {
         "browse": [], "select_text": [], "text": ["font", "color"], "pen": ["color", "width"],
-        "highlight": [], "rect": ["color", "width"], "brush": ["cover", "auto", "brush"],
+        "edit_text": ["font", "color"], "mosaic": [], "highlight": [], "rect": ["color", "width"], "brush": ["cover", "auto", "brush"],
         "cover": ["cover"], "picker": ["color", "cover"], "ai_erase": ["brush"], "image": [], "crop": [],
     }
 
@@ -1180,7 +1186,10 @@ class EditorTab(QWidget):
             self._clear_text_selection()
         if key in self.tool_actions:
             self.tool_actions[key].setChecked(True)
+        lines_shown = self.view.tool == "edit_text"
         self.view.set_tool(key)
+        if lines_shown != (key == "edit_text") and self.doc:
+            self.render()
         self.ai_bar.setVisible(key == "ai_erase")
         if key != "ai_erase" and self.ai_strokes:
             self.clear_ai_mask()
@@ -1188,6 +1197,8 @@ class EditorTab(QWidget):
         hints = {
             "browse": "اسحب للتنقل داخل الصفحة. Ctrl + عجلة الفأرة للتكبير والتصغير.",
             "text": "انقر في أي مكان واكتب مباشرة. انقر خارج النص أو Ctrl+Enter للإنهاء، Esc للإلغاء.",
+            "edit_text": "انقر على سطر من نص الصفحة لتعديله. انقر خارجه أو Ctrl+Enter للإنهاء، Esc للإلغاء.",
+            "mosaic": "ارسم مربعاً حول ما تريد إخفاءه. يُحذف ما تحته من الملف نهائياً عند الحفظ.",
             "pen": "ارسم بالفأرة مباشرة على الصفحة.",
             "highlight": "ارسم مربعاً حول النص المراد تظليله.",
             "rect": "ارسم مستطيلاً.",
@@ -1310,6 +1321,8 @@ class EditorTab(QWidget):
                           lambda progress=None: office.office_to_pdf(path, tmp), on_done=done)
 
     def load_doc(self, doc, path, dirty=None):
+        self._page_lines = {}
+        self._replacing = None
         if self.doc is not None and self.doc is not doc:
             self.doc.close()
         self.doc = doc
@@ -1447,6 +1460,8 @@ class EditorTab(QWidget):
         self.view.set_image(img)
         self.view.scene().setSceneRect(QRectF(0, 0, pix.width / dpr, pix.height / dpr))
         self._draw_text_overlay()
+        if self.view.tool == "edit_text":
+            self._draw_lines()
         self._draw_ai_overlay()
         self.zoom_lbl.setText(f" {int(self.zoom * 100)}% ")
         self.zoom_slider.blockSignals(True)
@@ -1632,6 +1647,145 @@ class EditorTab(QWidget):
         self.dirty = True
         self.status.emit(tr("تم تحريك النص"))
 
+    # ------------------------------------------------------------ changing the text of the page
+    def _line_key(self):
+        page = self.doc[self.page_no]
+        return page.xref, tuple(page.rect)
+
+    def _lines(self) -> list | None:
+        """The text lines of the current page that are still seen, or None before they were read."""
+        lines = self._page_lines.get(self._line_key())
+        if lines is None or not lines or not lines[0].scanned:
+            lines = page_edit.lines_of(self.doc[self.page_no]) or lines
+        if not lines or not lines[0].scanned:
+            return lines
+        pix = self._last_pix   # a line of a scan that was painted over is gone
+        arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+        k = self.zoom * self.devicePixelRatioF()
+
+        def seen(r):
+            part = arr[max(0, int(r[1] * k)):int(r[3] * k) + 1, max(0, int(r[0] * k)):int(r[2] * k) + 1]
+            return part.size and int(part.max()) - int(part.min()) > 50
+        return [ln for ln in lines if seen(ln.rect)]
+
+    def _draw_lines(self):
+        if self.doc[self.page_no].rotation:
+            return
+        lines = self._lines()
+        if lines is None:
+            QTimer.singleShot(0, self._read_lines)
+            return
+        z = self.zoom
+        for ln in lines:
+            x0, y0, x1, y1 = ln.rect
+            item = QGraphicsRectItem(QRectF(x0 * z - 2, y0 * z - 1, (x1 - x0) * z + 4, (y1 - y0) * z + 2))
+            pen = QPen(QColor(30, 136, 229, 170), 1, Qt.DashLine)
+            item.setPen(pen)
+            item.setBrush(QBrush(QColor(30, 136, 229, 18)))
+            item.setZValue(30)
+            self.view.scene().addItem(item)
+
+    def _read_lines(self):
+        """A scanned page: its lines are read with Windows OCR, once."""
+        if not self.doc or self.view.tool != "edit_text" or getattr(self, "_reading_lines", False):
+            return
+        key = self._line_key()
+        self._reading_lines = True
+
+        def done(lines):
+            self._reading_lines = False
+            self._page_lines[key] = lines or []
+            if lines is None:
+                self._toast(tr("هذه الصفحة صورة ممسوحة ولا تحتوي نصاً. التعرف على النص (OCR) يحتاج ويندوز 10 أو 11."))
+            elif not lines:
+                self._toast(tr("لم يُعثر على نص"))
+            self.render()
+
+        data, pno = self.doc.tobytes(), self.page_no
+        run_with_progress(self, tr("جارٍ التعرف على النص..."), lambda progress=None: page_edit.scan_lines(data, pno), on_done=done)
+
+    def edit_line_at(self, p: QPointF):
+        page = self.doc[self.page_no]
+        if page.rotation:
+            self._toast(tr("لا يمكن تعديل نص صفحة مُدارة"))
+            return
+        pt = self._to_pdf_point(p)
+        near = [ln for ln in self._lines() or [] if fitz.Rect(ln.rect) + (-4, -4, 4, 4) & fitz.Rect(pt, pt + (0.1, 0.1))]
+        if not near:
+            self._toast(tr("انقر على سطر محاط بإطار أزرق"))
+            return
+        ln = min(near, key=lambda n: abs((n.rect[1] + n.rect[3]) / 2 - pt.y))
+        rect, size = page_edit.text_box(page, ln)
+        self._snapshot()
+        page_edit.take_out(page, ln)
+        obj = TextObj(self.page_no, rect, ln.text, ln.family, round(size, 1), ln.color, ln.bold)
+        self.text_objs.append(obj)
+        self._changed()
+        self.start_inline(p, obj)
+        # the look as the options bar gives it back, so an untouched line is recognised
+        self._replacing = (obj, (ln.text, self.font_family, self.font_size, self.bold), len(self.undo_stack))
+        obj.family, obj.size, obj.bold = self.font_family, self.font_size, self.bold
+
+    def _put_line_back(self, obj) -> bool:
+        """A line that was opened and not changed becomes the page's own text again."""
+        was, self._replacing = self._replacing, None
+        if was is None or was[0] is not obj or was[1] != (obj.text, obj.family, obj.size, obj.bold) \
+                or len(self.undo_stack) != was[2]:
+            return False
+        self._restore(self.undo_stack.pop())
+        return True
+
+    def remove_handwriting(self):
+        if not self.doc:
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("إزالة الكتابة اليدوية"))
+        box.setText(tr("ما الذي تريد إزالته من هذه الصفحة؟"))
+        box.setInformativeText(tr("يبقى الحبر الأسود الداكن لأنه يشبه الطباعة؛ امسحه بأداة «إزالة بالذكاء الاصطناعي»."
+                                  " وقد يُزال المطبوع الملوّن أيضاً."))
+        pen = box.addButton(tr("القلم الملوّن"), QMessageBox.AcceptRole)
+        both = box.addButton(tr("الملوّن وقلم الرصاص"), QMessageBox.AcceptRole)
+        box.addButton(tr("إلغاء"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() not in (pen, both):
+            return
+        self.commit_inline()
+        data, pno, pencil = self.doc.tobytes(), self.page_no, box.clickedButton() is both
+
+        def done(patch):
+            if patch is None:
+                self._toast(tr("لم يُعثر على كتابة يدوية"))
+                return
+            page = self.doc[pno]
+            self._snapshot()
+            pdf_ops.insert_patch(page, (page.rect * page.derotation_matrix).normalize(), *patch)
+            self._changed()
+            self.status.emit(tr("تمت إزالة الكتابة. يمكنك التراجع بـ Ctrl+Z"))
+
+        run_with_progress(self, tr("جارٍ إزالة الكتابة اليدوية..."),
+                          lambda progress=None: page_edit.ink_patch(data, pno, pencil), on_done=done)
+
+    def add_stamp(self):
+        if not self.doc:
+            return
+        from .stamp_dialog import StampDialog
+        dlg = StampDialog(self)
+        if dlg.exec() == QDialog.Accepted:
+            self.set_tool("browse")
+            self.add_image(dlg.image())
+
+    def hide_area(self, rect: fitz.Rect):
+        self._snapshot()
+        page = self.doc[self.page_no]
+        # text boxes and pictures under the mosaic are written into the page first, so they are hidden too
+        under = [o for o in self.text_objs if o.page == self.page_no and fitz.Rect(o.rect).intersects(rect)]
+        for obj in under:
+            self._burn(page, obj)
+            self.text_objs.remove(obj)
+        page_edit.mosaic(page, rect)
+        self._changed()
+        self.status.emit(tr("أُخفيت المنطقة. يمكنك التراجع بـ Ctrl+Z"))
+
     # ------------------------------------------------------------ direct (inline) typing
     def start_inline(self, scene_pt: QPointF, obj: TextObj | None = None):
         self.commit_inline()
@@ -1668,7 +1822,7 @@ class EditorTab(QWidget):
                 self.view.scene().removeItem(item)
             except RuntimeError:
                 pass
-            if item.obj is not None:
+            if item.obj is not None and not self._put_line_back(item.obj):
                 self.render()
 
     def commit_inline(self, rerender=True):
@@ -1703,7 +1857,7 @@ class EditorTab(QWidget):
                 else:
                     self.text_objs.remove(obj)
                 self.dirty = True
-            if rerender:
+            if not self._put_line_back(obj) and rerender:
                 self.render()
             return
         if not text:
@@ -1755,14 +1909,17 @@ class EditorTab(QWidget):
         self.commit_inline()
         out = fitz.open("pdf", self.doc.tobytes())
         for obj in self.text_objs:
-            if isinstance(obj, ImageObj):
-                if 0 <= obj.page < len(out):
-                    out[obj.page].insert_image(fitz.Rect(obj.rect), stream=obj.data, keep_proportion=False, overlay=True)
-                continue
             if 0 <= obj.page < len(out):
-                pdf_ops.insert_text(out[obj.page], fitz.Rect(obj.rect), obj.text, fontsize=obj.size,
-                                    color=obj.color, bold=obj.bold, family=obj.family)
+                self._burn(out[obj.page], obj)
         return out
+
+    @staticmethod
+    def _burn(page, obj):
+        if isinstance(obj, ImageObj):
+            page.insert_image(fitz.Rect(obj.rect), stream=obj.data, keep_proportion=False, overlay=True)
+        else:
+            pdf_ops.insert_text(page, fitz.Rect(obj.rect), obj.text, fontsize=obj.size, color=obj.color,
+                                bold=obj.bold, family=obj.family)
 
     # ------------------------------------------------------------ movable images
     def insert_image_dialog(self, center: fitz.Point | None = None, box: fitz.Rect | None = None):
@@ -2136,7 +2293,9 @@ class EditorTab(QWidget):
         if self.view.tool == "image":
             self.insert_image_dialog(center=self._to_pdf_point(p))
             return
-        if self.view.tool == "text":
+        if self.view.tool == "edit_text":
+            self.edit_line_at(p)
+        elif self.view.tool == "text":
             if self.doc[self.page_no].rotation:
                 pt = self._to_pdf_point(p)
                 self.write_text(fitz.Rect(pt.x, pt.y, pt.x + 200, pt.y + 60), anchor_click=pt)
@@ -2184,6 +2343,10 @@ class EditorTab(QWidget):
             self._changed()
         elif tool == "picker":
             self.on_click(r.center())
+        elif tool == "edit_text":
+            self.edit_line_at(r.center())
+        elif tool == "mosaic":
+            self.hide_area(rect)
         elif tool == "crop":
             self.crop_to(rect)
         elif tool == "image":

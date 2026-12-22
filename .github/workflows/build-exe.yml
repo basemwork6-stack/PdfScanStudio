@@ -35,6 +35,7 @@ jobs:
         timeout-minutes: 6
         run: |
           mkdir -p shots && python tests/office_view_test.py shots
+          python -W ignore tests/page_tools_test.py shots
           for f in shots/*.png; do echo "=====SHOT $(basename $f) BEGIN"; base64 -w 200 "$f"; echo "=====SHOT END"; done
       - name: Build app (one-folder)
         run: pyinstaller --noconfirm --clean build.spec
