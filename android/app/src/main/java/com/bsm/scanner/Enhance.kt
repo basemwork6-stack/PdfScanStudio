@@ -73,16 +73,17 @@ object Enhance {
         val f = max(1, max(w, h) / 256)
         val sw = (w + f - 1) / f; val sh = (h + f - 1) / f
         val small = FloatArray(sw * sh)
+        val paper = IntArray(sw * sh)
         for (y in 0 until sh) for (x in 0 until sw) {
-            var m = 0
+            var m = 0; var mc = 0
             val y1 = min(h, (y + 1) * f); val x1 = min(w, (x + 1) * f)
             var yy = y * f
             while (yy < y1) {
                 var xx = x * f
-                while (xx < x1) { val l = lum(px[yy * w + xx]); if (l > m) m = l; xx += 2 }
+                while (xx < x1) { val c = px[yy * w + xx]; val l = lum(c); if (l > m) { m = l; mc = c }; xx += 2 }
                 yy += 2
             }
-            small[y * sw + x] = m.toFloat()
+            small[y * sw + x] = m.toFloat(); paper[y * sw + x] = mc
         }
         // dilate (max) a little to skip text strokes, then blur
         val dil = FloatArray(sw * sh)
@@ -95,6 +96,7 @@ object Enhance {
             dil[y * sw + x] = m
         }
         val bg = Inpaint.boxBlur(dil, sw, sh, 3)
+        val cast = paperCast(paper)
         for (y in 0 until h) {
             val fy = ((y + 0.5f) / f - 0.5f).coerceIn(0f, (sh - 1).toFloat())
             val iy = fy.toInt(); val ay = fy - iy; val iy1 = min(iy + 1, sh - 1)
@@ -111,13 +113,28 @@ object Enhance {
                     val o = if (v > 175) 255 else 0
                     px[i] = Color.rgb(o, o, o)
                 } else {
-                    var r = Color.red(c) * k; var g = Color.green(c) * k; var bl = Color.blue(c) * k
+                    var r = Color.red(c) * k * cast[0]; var g = Color.green(c) * k * cast[1]; var bl = Color.blue(c) * k * cast[2]
                     // push near-white paper to pure white
                     if (r > 225 && g > 225 && bl > 225) { r = 255f; g = 255f; bl = 255f }
                     px[i] = Color.rgb(r.toInt().coerceIn(0, 255), g.toInt().coerceIn(0, 255), bl.toInt().coerceIn(0, 255))
                 }
             }
         }
+    }
+
+    /** Gains for red, green and blue that turn the tint of the paper (warm lamp light) into grey. */
+    private fun paperCast(paper: IntArray): FloatArray {
+        var r = 0L; var g = 0L; var b = 0L; var l = 0L; var n = 0
+        for (c in paper) {
+            val hi = max(Color.red(c), max(Color.green(c), Color.blue(c)))
+            val lo = min(Color.red(c), min(Color.green(c), Color.blue(c)))
+            // strongly coloured areas are print or pictures, not paper
+            if (hi < 60 || hi - lo > hi * 0.4f) continue
+            r += Color.red(c); g += Color.green(c); b += Color.blue(c); l += lum(c); n++
+        }
+        if (n < paper.size / 4) return floatArrayOf(1f, 1f, 1f)
+        fun gain(v: Long) = (l.toFloat() / max(1L, v)).coerceIn(0.75f, 1.5f)
+        return floatArrayOf(gain(r), gain(g), gain(b))
     }
 
     /** Unsharp mask on luminance (memory friendly), applied equally to R, G and B. */

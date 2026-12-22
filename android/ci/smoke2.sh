@@ -59,7 +59,8 @@ adb shell pm grant $PKG android.permission.CAMERA
 for f in exam.jpg english.png; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4; sleep 6
 shot camera_passport
-tap_text "خطوط الشبكة"; tap_text "شهادة"; sleep 1
+tap_text "خطوط الشبكة"; sleep 1
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 5; sleep 6
 shot camera_certificate
 tap_text "ورقة امتحان"; sleep 2
 shot camera_exam

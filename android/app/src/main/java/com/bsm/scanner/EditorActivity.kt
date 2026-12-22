@@ -650,6 +650,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 minHeight = 0; minimumHeight = 0
                 minWidth = Dialogs.dp(this@EditorActivity, 64f)
                 setPadding(Dialogs.dp(context, 6f), Dialogs.dp(context, 4f), Dialogs.dp(context, 6f), Dialogs.dp(context, 4f))
+                // the icon takes its place above the label only once it is tinted
+                setTextColor(defaultTextColor())
+                iconTint = ColorStateList.valueOf(defaultTextColor())
+                setBackgroundColor(Color.TRANSPARENT)
                 setOnClickListener { if (tool != null) setTool(tool) else action?.invoke() }
             }
             toolsRow.addView(b)
