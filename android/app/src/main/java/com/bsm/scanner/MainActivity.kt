@@ -105,6 +105,7 @@ class MainActivity : BaseActivity() {
         intent.getStringExtra("bsm_camera")?.takeIf { savedInstanceState == null }?.let { mode ->
             startActivity(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_MODE, mode)
                 .putExtra(CameraActivity.EXTRA_OPTION, intent.getIntExtra("option", -1))
+                .putExtra("bsm_test_outline", intent.getBooleanExtra("bsm_test_outline", false))
                 .putExtra("bsm_test_image", intent.getStringExtra("bsm_test_image")))
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -957,7 +958,7 @@ class MainActivity : BaseActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- scanning (Google's smart scanner)
+    // ---------------------------------------------------------------- scanning
     fun launchScanner(asDocument: Boolean) {
         startActivity(Intent(this, ScanReviewActivity::class.java)
             .putExtra(ScanReviewActivity.EXTRA_START_SCAN, true)

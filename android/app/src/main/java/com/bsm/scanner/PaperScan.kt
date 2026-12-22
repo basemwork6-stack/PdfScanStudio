@@ -16,11 +16,13 @@ import kotlin.math.sqrt
  */
 object PaperScan {
     const val COLOR = 0; const val GRAY = 1; const val BW = 2
+    /** Scanner colours at full strength and darker ink: the look a page gets by itself. */
+    const val MAGIC = 3
 
     /** Light falling on the paper, on a grid of [gw] x [gh] cells of [cell] pixels, for red, green and blue. */
     private class Light(val cell: Int, val gw: Int, val gh: Int, val rgb: Array<FloatArray>, val paper: BooleanArray)
 
-    /** Changes [px] ([w] x [h]) in place. [look] is [COLOR], [GRAY] or [BW]. */
+    /** Changes [px] ([w] x [h]) in place. [look] is [MAGIC], [COLOR], [GRAY] or [BW]. */
     fun clean(px: IntArray, w: Int, h: Int, look: Int) {
         if (w < 32 || h < 32) return
         val light = light(px, w, h) ?: return
@@ -42,6 +44,37 @@ object PaperScan {
             }
         }.forEach { it.join() }
         failed.firstNotNullOfOrNull { it }?.let { throw it }
+    }
+
+    /**
+     * A card (identity, bank, licence, passport page): the same even light, but its tinted ground, pattern and
+     * portrait stay as they are printed, because they are not white paper.
+     */
+    fun card(px: IntArray, w: Int, h: Int) {
+        if (w < 32 || h < 32) return
+        val t = light(px, w, h) ?: return
+        // the ground of the card in good light: its lightest channel nearly white
+        val mean = FloatArray(3) { c -> t.rgb[c].average().toFloat() }
+        val top = max(mean[0], max(mean[1], mean[2]))
+        if (top < 1f) return
+        val goal = FloatArray(3) { mean[it] / top * 246f }
+        val row = Array(3) { FloatArray(w) }
+        for (y in 0 until h) {
+            lightRow(t, y, w, row)
+            for (x in 0 until w) {
+                val i = y * w + x; val p = px[i]
+                val r = ((p shr 16) and 255) * row[0][x] * goal[0]
+                val g = ((p shr 8) and 255) * row[1][x] * goal[1]
+                val b = (p and 255) * row[2][x] * goal[2]
+                val l = (r * 77 + g * 150 + b * 29) / 256
+                // darker letters, slightly fuller colours
+                val e = l / 255f; val k = if (e < 1f) l * (1 - 0.28f * (1 - e) * (1 - e) * 1.6f) else l
+                px[i] = (255 shl 24) or
+                    ((k + (r - l) * 1.12f).toInt().coerceIn(0, 255) shl 16) or
+                    ((k + (g - l) * 1.12f).toInt().coerceIn(0, 255) shl 8) or
+                    (k + (b - l) * 1.12f).toInt().coerceIn(0, 255)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- the light on the paper
@@ -263,7 +296,7 @@ object PaperScan {
                 val ink = 1 - smooth(0.12f, 0.35f, sat)
                 val floor = black * ink
                 var e = ((v - floor) / (white - floor)).coerceIn(0f, 1f)
-                e *= 1 - 0.25f * ink * (1 - e)
+                e *= 1 - (if (look == MAGIC) 0.45f else 0.25f) * ink * (1 - e)
                 // pale colours (marker, filled cells) are not paper
                 val bare = paper * (1 - smooth(0.08f, 0.14f, sat))
                 e += (1 - e) * bare
@@ -273,7 +306,7 @@ object PaperScan {
                     continue
                 }
                 // grey stays pure grey, colours come out a little stronger
-                val k = smooth(0.07f, 0.20f, sat) * 1.12f * (1 - bare)
+                val k = smooth(0.07f, 0.20f, sat) * (if (look == MAGIC) 1.4f else 1.12f) * (1 - bare)
                 val r = ((e + (soft[0] - sl) * k) * 255).toInt().coerceIn(0, 255)
                 val g = ((e + (soft[1] - sl) * k) * 255).toInt().coerceIn(0, 255)
                 val b = ((e + (soft[2] - sl) * k) * 255).toInt().coerceIn(0, 255)

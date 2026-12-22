@@ -57,12 +57,22 @@ adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE
 # camera modes, with a picture in place of the camera's
 adb shell pm grant $PKG android.permission.CAMERA
 for f in exam.jpg english.png paper_photo.jpg; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
-# a photographed sheet under a shadow becomes a scanned page; other looks, the corners, the saved file
-adb shell am start -S -n $PKG/.MainActivity --es bsm_camera doc --es bsm_test_image /data/local/tmp/paper_photo.jpg; sleep 30
-shot scan_color
+# the outline of the paper on the camera picture
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera doc --ez bsm_test_outline true --es bsm_test_image /data/local/tmp/paper_photo.jpg; sleep 8
+shot scan_outline
+# a photographed sheet under a shadow becomes a scanned page: the way there (slowed down), looks, the corners, the views
+adb shell settings put global animator_duration_scale 10
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera doc --es bsm_test_image /data/local/tmp/paper_photo.jpg; sleep 8
+for i in 1 2 3 4 5; do shot scan_way_$i; sleep 1; done
+adb shell settings put global animator_duration_scale 1
+sleep 25
+shot scan_magic
+tap_text "المقارنة"; sleep 3
+shot scan_compare
+tap_text "الصورة قبل المسح"; sleep 2
 tap_text "أبيض وأسود"; sleep 15
 shot scan_bw
-tap_text "الصورة الأصلية"; sleep 8
+tap_text "الأصل"; sleep 8
 shot scan_original
 tap_text "قص"; sleep 8
 shot scan_corners
@@ -70,8 +80,21 @@ adb shell input swipe $((W*85/100)) $((H*25/100)) $((W*70/100)) $((H*32/100)) 90
 shot scan_corners_moved
 tap_text "تطبيق"; sleep 10
 shot scan_cut_by_hand
-tap_text "مسح ملوّن"; sleep 15
-shot scan_color_again
+tap_text "بدون ظل"; sleep 15
+shot scan_no_shadow
+tap_text "صفحة واحدة / كل الصفحات"; sleep 5
+shot scan_grid
+tap_text "صفحة واحدة / كل الصفحات"; sleep 3
+tap_text "حفظ"; sleep 3
+shot scan_save
+adb shell input keyevent KEYCODE_BACK; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
+# both sides of a card: cut out, evenly lit, on one sheet
+adb push card_photo.jpg /data/local/tmp/card_photo.jpg; adb shell chmod 644 /data/local/tmp/card_photo.jpg
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --es bsm_test_image /data/local/tmp/card_photo.jpg; sleep 15
+shot card_front
+tap_text "تخطي"; sleep 10
+shot card_sheet
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4; sleep 6
 shot camera_passport
