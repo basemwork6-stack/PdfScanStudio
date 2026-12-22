@@ -1703,8 +1703,20 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     private val ownCamera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val paths = r.data?.getStringArrayListExtra(CameraActivity.RESULT_PATHS)
-        if (r.resultCode == android.app.Activity.RESULT_OK && !paths.isNullOrEmpty())
+        if (r.resultCode != android.app.Activity.RESULT_OK || paths.isNullOrEmpty()) return@registerForActivityResult
+        val dlg = progressDialog(R.string.scan_working)
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.Default) {
+                    for (p in paths) ScanPage.scan(this@EditorActivity, Uri.fromFile(File(p)), Prefs.scanLook)?.let {
+                        FileUtil.saveBitmap(it, File(p)); it.recycle()
+                    }
+                }
+            } catch (e: Throwable) {
+                Toast.makeText(this@EditorActivity, e.message ?: e.toString(), Toast.LENGTH_LONG).show()
+            } finally { dlg.dismiss() }
             insertItems(paths.map { PdfOps.MergeItem.Image(Uri.fromFile(File(it))) })
+        }
     }
 
     private val pickAddFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->

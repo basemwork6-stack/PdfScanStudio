@@ -174,7 +174,7 @@
     <string name="view_all">عرض الكل</string>
     <string name="all_tools">كل الأدوات</string>
     <string name="q_scan">مسح ضوئي</string>
-    <string name="import_images">استيراد صور</string>
+    <string name="import_images">مسح من المعرض</string>
     <string name="import_files">استيراد ملفات</string>
     <string name="more">المزيد</string>
     <string name="clear_recent_q">مسح قائمة الملفات الأخيرة؟ لن تُحذف الملفات نفسها.</string>
@@ -543,4 +543,14 @@
     <string name="convert_pdf">تحويل إلى PDF</string>
     <string name="convert_table">صورة إلى جدول</string>
     <string name="storage_needed">لا يمكن الحفظ لأن إذن التخزين غير ممنوح. اسمح به من إعدادات الهاتف: التطبيقات > BSM Scanner > الأذونات.</string>
+    <string name="look_color">مسح ملوّن</string>
+    <string name="look_gray">مسح رمادي</string>
+    <string name="look_bw">أبيض وأسود</string>
+    <string name="look_original">الصورة الأصلية</string>
+    <string name="page_look">مظهر الصفحة</string>
+    <string name="scan_working">جارٍ مسح الصفحة…</string>
+    <string name="scan_working_n">جارٍ مسح الصفحة %1$d من %2$d…</string>
+    <string name="scan_from_camera">الكاميرا</string>
+    <string name="crop_corners">حدود الورقة</string>
+    <string name="cannot_open_image">تعذّر فتح الصورة.</string>
 </resources>

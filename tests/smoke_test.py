@@ -84,7 +84,7 @@ _s, _k = summ.summarize("The cat sat on the mat. Cats like mats very much. The d
 assert _s and _k, (_s, _k)
 print("document tools OK")
 # v3.1: exact-layout PDF -> Word / PowerPoint / Excel, PowerPoint -> PDF, scanner tools
-from app.core import convert, scan_tools, xlsx_exact
+from app.core import convert, paper_scan, scan_tools, xlsx_exact
 _t = os.path.join(_d, "tab.pdf")
 _doc = fitz.open()
 _pg = _doc.new_page()
@@ -110,6 +110,14 @@ assert scan_tools.magic_clean(_img).shape == _img.shape and len(scan_tools.split
 assert scan_tools.add_timestamp(_img).shape == _img.shape
 _sheet, _n = scan_tools.id_sheet(scan_tools.crop_id(_img, 40, 60), 210, 297)
 assert _n > 4, _n
+# a photographed sheet with a shadow on a dark table comes out like a page from a scanner
+_ph = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android", "ci", "paper_photo.jpg"))
+_q = paper_scan.corners(_ph)
+assert _q is not None
+_pg = paper_scan.scan(_ph)
+assert (_pg.min(axis=2) > 250).mean() > 0.6 and (_pg.max(axis=2) < 80).mean() > 0.01, "paper is not white or ink not dark"
+assert (_pg[:20].min(axis=2) > 240).mean() > 0.98 and (_pg[-20:].min(axis=2) > 240).mean() > 0.98, "table left at the edge"
+assert paper_scan.scan(np.full((300, 200, 3), 90, np.uint8)).ndim == 3
 if sys.platform == "win32" and ocr.available():
     _o = np.full((120, 700, 3), 255, np.uint8)
     cv2.putText(_o, "Hello layout 2026", (20, 80), cv2.FONT_HERSHEY_SIMPLEX, 1.6, (0, 0, 0), 3)

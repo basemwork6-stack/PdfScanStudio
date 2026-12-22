@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButto
 
 from PySide6.QtWidgets import QMenu
 
-from ..core import enhance, pdf_ops, scan_tools, scanner, settings
+from ..core import enhance, paper_scan, pdf_ops, scan_tools, scanner, settings
 from ..core.i18n import tr
 from . import theme
 from .common import (OPEN_FILTER_ALL, IMAGE_FILTER, PDF_FILTER, FileListWidget, bgr_to_qimage, print_files, run_with_progress,
@@ -292,6 +292,11 @@ class ScanTab(QWidget):
         form.addRow(self.native_ui)
         form.addRow(self.continuous)
         form.addRow(self.auto_enh)
+        self.photo_scan = QCheckBox(tr("مسح الصور المستوردة كالطابعة"))
+        self.photo_scan.setToolTip(tr("صور الأوراق (من الهاتف أو واتساب): قص الورقة وتعديل ميلها وإزالة الظلال، لتبدو ممسوحة بماسح الطابعة. زر «تراجع» يعيد الصورة الأصلية"))
+        self.photo_scan.setChecked(settings.get("scan/photo_scan"))
+        self.photo_scan.toggled.connect(lambda on: settings.set("scan/photo_scan", on))
+        form.addRow(self.photo_scan)
         save_def = QPushButton(theme.icon("mdi6.content-save-cog-outline"), tr("حفظ كإعدادات افتراضية"))
         save_def.clicked.connect(self.save_defaults)
         form.addRow(save_def)
@@ -337,6 +342,17 @@ class ScanTab(QWidget):
         act("تدوير لليمين", "mdi6.rotate-right", lambda: self.rotate_current(90), icon_only=True)
         self.crop_act = act("قص", "mdi6.crop", self.toggle_crop, checkable=True)
         act("تحسين المستند", "mdi6.auto-fix", self.enhance_current)
+        paper_btn = QToolButton()
+        paper_btn.setText(tr("مسح كالطابعة"))
+        paper_btn.setIcon(theme.icon("mdi6.scanner"))
+        paper_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        paper_btn.setPopupMode(QToolButton.InstantPopup)
+        paper_btn.setToolTip(tr("تحويل صورة ورقة إلى صفحة كأنها مُسحت بماسح الطابعة"))
+        paper_menu = QMenu(self)
+        for text, look in [("مسح ملوّن", "color"), ("مسح رمادي", "gray"), ("أبيض وأسود", "bw")]:
+            paper_menu.addAction(tr(text), lambda k=look: self.apply_selected(lambda img: paper_scan.scan(img, k)))
+        paper_btn.setMenu(paper_menu)
+        ptb.addWidget(paper_btn)
         tools_btn = QToolButton()
         tools_btn.setText(tr("أدوات"))
         tools_btn.setIcon(theme.icon("mdi6.magic-staff"))
@@ -819,9 +835,9 @@ class ScanTab(QWidget):
         p = self.current_path()
         return [p] if p else []
 
-    def apply_selected(self, fn):
-        """Apply fn(img) -> img to the selected pages (or the current one), with undo."""
-        paths = self._targets()
+    def apply_selected(self, fn, paths=None):
+        """Apply fn(img) -> img to the selected pages (or the current one, or paths), with undo."""
+        paths = paths or self._targets()
         if not paths:
             if self._need_pages():
                 pass
@@ -959,8 +975,14 @@ class ScanTab(QWidget):
     def import_images(self):
         paths, _ = QFileDialog.getOpenFileNames(self, tr("استيراد صور أو PDF"), "", OPEN_FILTER_ALL)
         if paths:
+            before = set(self.list.files())
             self.list.add_files(paths)
             self.list.setCurrentRow(self.list.count() - 1)
+            # photos of paper; pages of a PDF file (saved as PNG by the list) are clean already
+            pdfs = tuple("_" + os.path.splitext(os.path.basename(p))[0] + "_" for p in paths if p.lower().endswith(".pdf"))
+            photos = [p for p in self.list.files() if p not in before and not (p.endswith(".png") and any(n in p for n in pdfs))]
+            if photos and self.photo_scan.isChecked() and self.profile() == "document":
+                self.apply_selected(paper_scan.scan, photos)
 
     def _need_pages(self):
         if not self.list.count():
