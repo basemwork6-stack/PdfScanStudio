@@ -126,6 +126,9 @@ _pg = paper_scan.scan(_ph)
 _m2 = unwarp.find(cv2.resize(_pg, None, fx=0.7, fy=0.7, interpolation=cv2.INTER_AREA))
 print("bent sheet: %.4f -> %.4f" % (_m.bend, _m2.bend))
 assert _m2.bend < 0.003, "still bent"
+# the photo ends before the sheet does: the other three edges are followed all the same
+_m3 = unwarp.find(cv2.resize(_ph[:int(_ph.shape[0] * 0.8)], None, fx=0.8, fy=0.8, interpolation=cv2.INTER_AREA))
+assert _m3 is not None and _m3.edges and _m3.cut_off, _m3
 assert paper_scan.scan(np.full((300, 200, 3), 90, np.uint8)).ndim == 3
 if sys.platform == "win32" and ocr.available():
     _o = np.full((120, 700, 3), 255, np.uint8)

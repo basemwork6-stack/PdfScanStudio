@@ -27,6 +27,7 @@ class Mesh:
     ratio: float        # height / width of the page
     bend: float         # how far from flat it was, as a part of its size
     edges: bool         # the edges of the sheet were seen, so the page ends there
+    cut_off: bool = False   # the photo cuts off a whole side of the sheet
 
 
 def find(photo: np.ndarray, corners: np.ndarray | None = None) -> Mesh | None:
@@ -61,7 +62,7 @@ def find(photo: np.ndarray, corners: np.ndarray | None = None) -> Mesh | None:
     if sheet is not None:
         # left, bottom, right, top
         for c, goal in zip(sheet[1], (s.mx, s.my + s.h, s.mx + s.w, s.my)):
-            sides.append((_map(to_page, c), 1.5, float(goal)))
+            sides.append((_map(to_page, c) if len(c) else c, 1.5, float(goal)))
     grey = photo.astype(np.float32) @ LUM
     bend, sure = 0.0, 1.0
     for step in range(2):
@@ -77,10 +78,10 @@ def find(photo: np.ndarray, corners: np.ndarray | None = None) -> Mesh | None:
         if len(rows) + len(sides) // 2 < 4 and not sides:
             return None
         stiff = 2.0 if step == 0 else 0.8
-        dy = _solve(s, rows + sides[1::2], 1, stiff, sheet is None, None)
+        dy = _solve(s, rows + [c for c in sides[1::2] if len(c[0])], 1, stiff, sheet is None, None)
         if step == 0:
             sure = _straight(s, rows, dy)
-        dx = _solve(s, cols + sides[0::2], 0, stiff, sheet is None, dy)
+        dx = _solve(s, cols + [c for c in sides[0::2] if len(c[0])], 0, stiff, sheet is None, dy)
         # where each point of the page came from
         goal = s.points()
         p = goal.copy()
@@ -93,7 +94,7 @@ def find(photo: np.ndarray, corners: np.ndarray | None = None) -> Mesh | None:
             return None     # folded over: not to be trusted
         bend = max(bend, float(np.linalg.norm(p - goal, axis=-1).max()))
         mesh = _map(to_photo, p) if step == 0 else s.look(mesh, p)
-        sides = [(c + np.stack([s.value(dx, c), s.value(dy, c)], -1), wt, goal) for c, wt, goal in sides]
+        sides = [(c + np.stack([s.value(dx, c), s.value(dy, c)], -1) if len(c) else c, wt, goal) for c, wt, goal in sides]
     a, b = mesh[:-1, 1:] - mesh[:-1, :-1], mesh[1:, :-1] - mesh[:-1, :-1]
     if (a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0] <= 0).any():
         return None
@@ -104,7 +105,26 @@ def find(photo: np.ndarray, corners: np.ndarray | None = None) -> Mesh | None:
             mesh, ratio = _respace(mesh, down), float(down.sum())
         if across is not None:
             mesh = _respace(mesh.swapaxes(0, 1), across).swapaxes(0, 1)
-    return Mesh(mesh, ratio, bend / long, framed)
+    cut_off = sheet is not None and not all(len(c) for c in sheet[1])
+    if cut_off:
+        mesh, high, wide = _trimmed(mesh, w, h)
+        ratio *= high / wide
+    return Mesh(mesh, ratio, bend / long, framed, cut_off)
+
+
+def _trimmed(mesh, w, h):
+    """mesh without the rows and columns that lie beyond the photo altogether, and the parts of its height and width that stay."""
+    ny, nx = mesh.shape[:2]
+    shown = ((mesh >= 0) & (mesh < [w, h])).all(-1)
+    rows, cols = np.flatnonzero(shown.any(1)), np.flatnonzero(shown.any(0))
+    if len(rows) < ny // 3 or len(cols) < nx // 3:
+        return mesh, 1.0, 1.0
+    b, a = np.linspace(rows[0], rows[-1], ny), np.linspace(cols[0], cols[-1], nx)
+    y, x = np.minimum(b.astype(int), ny - 2), np.minimum(a.astype(int), nx - 2)
+    q, p = (b - y)[:, None, None], (a - x)[None, :, None]
+    m = mesh[y] * (1 - q) + mesh[y + 1] * q
+    m = m[:, x] * (1 - p) + m[:, x + 1] * p
+    return m, (rows[-1] - rows[0]) / (ny - 1), (cols[-1] - cols[0]) / (nx - 1)
 
 
 def flatten(img: np.ndarray, m: Mesh, scale: float, w: int, h: int) -> np.ndarray:
@@ -139,7 +159,7 @@ def flatten(img: np.ndarray, m: Mesh, scale: float, w: int, h: int) -> np.ndarra
                         top = best
                 if paper[side] is not None:
                     band[r, x0:x1] = paper[side]
-                elif x1 - x0 == w:
+                elif x1 - x0 == w and blank == y0 + r:
                     blank = y0 + r + 1
                 else:
                     band[r, x0:x1] = 255
@@ -201,7 +221,8 @@ def _blur(a, r):
 
 # ------------------------------------------------------------------ the sheet on the photo
 def _sheet(photo, jump):
-    """Corners from the top left clockwise, also outside the photo, and the left, bottom, right and top side."""
+    """Corners from the top left clockwise, also outside the photo, and what is seen of the left, bottom, right
+    and top side; nothing for a side the photo cuts off."""
     ph, pw = photo.shape[:2]
     k = min(1.0, 640 / max(pw, ph))
     w, h = int(pw * k), int(ph * k)
@@ -288,12 +309,24 @@ def _shape(area, lg, jump):
             if abs((deg - to + 540) % 360 - 180) < 42:
                 parts[side].append(c[i:j])
                 break
-    if not all(parts):
-        return None
+    rim = (c[:, 0] < 3, c[:, 1] > h - 3, c[:, 0] > w - 3, c[:, 1] < 3)
+    cut_off = []
+    for i, p in enumerate(parts):
+        if sum(map(len, p)) < 0.3 * (w if i % 2 else h):
+            # the photo ends before the sheet does
+            at = np.flatnonzero(rim[i])
+            if cut_off or not len(at):
+                return None
+            # the outline may start in the middle of it
+            gap = np.diff(np.r_[at, at[0] + n])
+            first = at[(int(np.argmax(gap)) + 1) % len(at)]
+            last = at[int(np.argmax(gap))]
+            parts[i] = [np.roll(c, -first, 0)[:(last - first) % n + 1]]
+            cut_off.append(i)
     axis, sign = (1, 0, 1, 0), (1, 1, -1, -1)
     sides = [np.concatenate(sorted(p, key=lambda q: q[0][axis[i]] * sign[i])) for i, p in enumerate(parts)]
     for i, s in enumerate(sides):
-        if math.dist(s[0], s[-1]) < 0.3 * (w if i % 2 else h) or not _edge(s, lg, 0.75 * jump, 4 if jump < 0.05 else 6):
+        if math.dist(s[0], s[-1]) < 0.3 * (w if i % 2 else h) or i not in cut_off and not _edge(s, lg, 0.75 * jump, 4 if jump < 0.05 else 6):
             return None
 
     def corner(p, q):
@@ -305,7 +338,12 @@ def _shape(area, lg, jump):
     quad = np.array(quad)
     if (quad < [-0.35 * w, -0.35 * h]).any() or (quad > [1.35 * w, 1.35 * h]).any() or not cv2.isContourConvex(quad.astype(np.float32)):
         return None
-    return quad, sides
+    # where the photo cuts off a side, the page goes on a little, so that nothing is lost when it is straightened
+    wide = quad.copy()
+    for i in cut_off:
+        for a, b in ((0, 1), (3, 2)) if i == 0 else ((3, 0), (2, 1)) if i == 1 else ((1, 0), (2, 3)) if i == 2 else ((0, 3), (1, 2)):
+            wide[a] += 0.03 * (quad[a] - quad[b])
+    return wide, [np.empty((0, 2)) if i in cut_off else s for i, s in enumerate(sides)]
 
 
 def _edge(s, lg, least, near):

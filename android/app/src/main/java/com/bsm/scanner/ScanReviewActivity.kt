@@ -500,7 +500,7 @@ class ScanReviewActivity : BaseActivity() {
         val small = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@ScanReviewActivity, Uri.fromFile(raw), 1400) } ?: return
         val found = if (cut) withContext(Dispatchers.Default) { ScanPage.find(small, key = keyOf(raw)) } else null
         val q = found?.corners
-        stage.show(small, q, label)
+        stage.show(small, found, label)
         val flat = withContext(Dispatchers.Default) {
             if (!cut) small else ScanPage.flat(small.copy(Bitmap.Config.ARGB_8888, true), keyOf(raw))
         }

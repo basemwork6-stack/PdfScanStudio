@@ -36,6 +36,10 @@ class ScanAnimView(ctx: Context) : View(ctx) {
 
     private var photo: Bitmap? = null
     private var quad = FloatArray(8)
+    /** The edges of the paper, and where the points of the flat page lie on the photo when it is bent. */
+    private var sides: List<FloatArray> = emptyList()
+    private var mesh: Unwarp.Mesh? = null
+    private var scale = 1f
     /** The page after it was cut out, and after it was cleaned. */
     private var flat: Bitmap? = null
     private var clean: Bitmap? = null
@@ -47,10 +51,12 @@ class ScanAnimView(ctx: Context) : View(ctx) {
 
     init { setBackgroundColor(ContextCompat.getColor(ctx, R.color.scan_dark)); isClickable = true }
 
-    /** A new photo; [q] = corners of the paper on it, or null when it fills the photo. */
-    fun show(b: Bitmap, q: FloatArray?, caption: String) {
+    /** A new photo, and the paper found on it; [page] is null or without corners when it fills the photo. */
+    fun show(b: Bitmap, page: ScanPage.Found?, caption: String) {
         photo = b
-        quad = q ?: floatArrayOf(0f, 0f, b.width.toFloat(), 0f, b.width.toFloat(), b.height.toFloat(), 0f, b.height.toFloat())
+        quad = page?.corners ?: floatArrayOf(0f, 0f, b.width.toFloat(), 0f, b.width.toFloat(), b.height.toFloat(), 0f, b.height.toFloat())
+        sides = page?.corners?.let { page.sides } ?: ScanPage.straight(quad)
+        mesh = page?.mesh; scale = page?.scale ?: 1f
         flat = null; clean = null; turned = 0f; line = -1f; text = caption
         invalidate()
     }
@@ -97,7 +103,7 @@ class ScanAnimView(ctx: Context) : View(ctx) {
         c.drawRect(on, veil)
         val from = FloatArray(8) { if (it % 2 == 0) on.left + quad[it] * k else on.top + quad[it] * k }
         val f = flat
-        if (f == null) outline(c, from)
+        if (f == null) outline(c, sides.map { s -> FloatArray(s.size) { if (it % 2 == 0) on.left + s[it] * k else on.top + s[it] * k } })
         else {
             val to = fit(f.width, f.height, RectF(room).apply { inset(28 * d, 28 * d) })
             val end = floatArrayOf(to.left, to.top, to.right, to.top, to.right, to.bottom, to.left, to.bottom)
@@ -105,8 +111,22 @@ class ScanAnimView(ctx: Context) : View(ctx) {
             val m = Matrix()
             val w = f.width.toFloat(); val h = f.height.toFloat()
             m.setPolyToPoly(floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h), 0, now, 0, 4)
-            c.drawBitmap(f, m, smooth)
-            if (line < 0) outline(c, now)
+            val bent = mesh?.takeIf { turned < 1f }
+            if (bent == null) c.drawBitmap(f, m, smooth)
+            else {
+                // each part of the page goes from where it lies on the photo to its place
+                val nx = bent.nx; val ny = bent.ny
+                val at = FloatArray(bent.at.size) {
+                    val i = it / 2
+                    val a = if (it % 2 == 0) on.left + bent.at[it] / scale * k else on.top + bent.at[it] / scale * k
+                    val z = if (it % 2 == 0) to.left + to.width() * (i % nx) / (nx - 1) else to.top + to.height() * (i / nx) / (ny - 1)
+                    a + (z - a) * turned
+                }
+                c.drawBitmapMesh(f, nx - 1, ny - 1, at, 0, null, 0, smooth)
+                fun side(n: Int, node: (Int) -> Int) = FloatArray(2 * n) { at[2 * node(it / 2) + it % 2] }
+                outline(c, listOf(side(nx) { it }, side(ny) { it * nx + nx - 1 }, side(nx) { ny * nx - 1 - it }, side(ny) { (ny - 1 - it) * nx }))
+            }
+            if (line < 0) { if (bent == null) outline(c, ScanPage.straight(now)) }
             else {
                 val y = to.top + to.height() * line
                 clean?.let {
@@ -125,7 +145,7 @@ class ScanAnimView(ctx: Context) : View(ctx) {
         c.drawText(text, width / 2f, height - 22 * d, label)
     }
 
-    private fun outline(c: Canvas, q: FloatArray) = c.drawPath(Path().apply {
-        moveTo(q[0], q[1]); lineTo(q[2], q[3]); lineTo(q[4], q[5]); lineTo(q[6], q[7]); close()
+    private fun outline(c: Canvas, s: List<FloatArray>) = c.drawPath(Path().apply {
+        moveTo(s[0][0], s[0][1]); for (l in s) for (i in 2 until l.size step 2) lineTo(l[i], l[i + 1]); close()
     }, edge)
 }

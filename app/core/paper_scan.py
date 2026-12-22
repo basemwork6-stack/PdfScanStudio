@@ -186,7 +186,7 @@ def page(img: np.ndarray):
     except (cv2.error, ArithmeticError, ValueError, np.linalg.LinAlgError):
         m = None
     # a flat sheet is cut out by its corners alone
-    if m is None or not (m.bend > (0.006 if q is None else 0.004) or (q is None and m.edges)):
+    if m is None or not (m.bend > (0.006 if q is None else 0.004) or m.cut_off or (q is None and m.edges)):
         return None if q is None else cut(img, q)
     # as large as its longest row on the photo
     w = float(np.linalg.norm(np.diff(m.at, axis=1), axis=2).sum(axis=1).max()) / k

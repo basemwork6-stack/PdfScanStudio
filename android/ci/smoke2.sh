@@ -100,6 +100,15 @@ tap_text "قص"; sleep 10
 shot bent_corners
 tap_text "تطبيق"; sleep 20
 shot bent_by_hand
+# one corner moved by hand: its edges bend with it; large letters do not break the buttons
+adb shell settings put system font_scale 1.6; sleep 6
+tap_text "قص"; sleep 10
+shot bent_large
+adb shell input swipe $((W*9/100)) $((H*18/100)) $((W*20/100)) $((H*24/100)) 900; sleep 2
+shot bent_moved
+tap_text "تطبيق"; sleep 20
+shot bent_moved_page
+adb shell settings put system font_scale 1.0; sleep 4
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
 adb logcat -d | grep -E "BSM +:.*(unwarp|scan)" | tail -5
 # a card that lies askew, with a finger on it: cut out, evenly lit and sharp, on one sheet; corners by hand

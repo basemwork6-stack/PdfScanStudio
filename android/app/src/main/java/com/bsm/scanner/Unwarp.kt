@@ -35,18 +35,10 @@ object Unwarp {
     private const val NX = 43; private const val NY = 61
 
     /**
-     * [px] argb of a copy of the photo, 1200 to 1800 px long. [corners]: the sheet as it was found some other way
-     * (clockwise from the top left), used when its curved edges cannot be followed; when they were put there [byHand],
-     * a sheet elsewhere is not meant. Null when there is nothing to go by.
+     * [px] argb of a copy of the photo, 1200 to 1800 px long. [sheet]: its curved edges. [corners]: the sheet as it was
+     * found some other way (clockwise from the top left), used when there is no [sheet]. Null when there is nothing to go by.
      */
-    fun find(px: IntArray, w: Int, h: Int, corners: FloatArray? = null, byHand: Boolean = false): Mesh? {
-        // a sheet on a table as white as itself has faint edges
-        val sheet = (sheet(px, w, h, 0.08f) ?: sheet(px, w, h, 0.025f))?.takeIf { f ->
-            !byHand || corners == null || (0 until 4).all {
-                // corners beyond the photo can only be put on its border
-                hypot(f.quad[2 * it].coerceIn(0.0, w.toDouble()) - corners[2 * it], f.quad[2 * it + 1].coerceIn(0.0, h.toDouble()) - corners[2 * it + 1]) < 0.04 * max(w, h)
-            }
-        }
+    fun find(px: IntArray, w: Int, h: Int, corners: FloatArray? = null, sheet: Sheet? = outline(px, w, h)): Mesh? {
         val framed = sheet != null || corners != null
         val wide: Boolean
         val quad: DoubleArray
@@ -84,8 +76,8 @@ object Unwarp {
         for (pass in 0..1) {
             val page = s.picture(px, w, h, if (pass == 0) { x, y, o -> map(toPhoto, x, y, o, 0) } else { x, y, o -> s.look(mesh, x, y, o) })
             val (rows, cols) = curves(page, s, framed)
-            val across = rows + sides.filterIndexed { i, _ -> i % 2 == 1 }
-            val down = cols + sides.filterIndexed { i, _ -> i % 2 == 0 }
+            val across = rows + sides.filterIndexed { i, c -> i % 2 == 1 && c.x.isNotEmpty() }
+            val down = cols + sides.filterIndexed { i, c -> i % 2 == 0 && c.x.isNotEmpty() }
             if (across.size < 4 && sides.isEmpty()) return null
             // a picture without edges must hold enough rows that agree, or it is no page
             if (!framed && (pass == 0 && rows.sumOf { it.x.size } * 8 < 5 * s.w || sure < 0.75)) return null
@@ -121,7 +113,24 @@ object Unwarp {
             if (down != null) { mesh = respace(mesh, down, false); ratio = down.sum() }
             if (across != null) mesh = respace(mesh, across, true)
         }
+        if (sheet?.open == true) trimmed(mesh, w, h)?.let { (m, high, wide) -> mesh = m; ratio *= high / wide }
         return Mesh(NX, NY, FloatArray(mesh.size) { mesh[it].toFloat() }, ratio.toFloat(), (bend / long).toFloat(), framed)
+    }
+
+    /** [mesh] without the rows and columns that lie beyond the photo altogether, and the parts of its height and width that stay. */
+    private fun trimmed(mesh: DoubleArray, w: Int, h: Int): Triple<DoubleArray, Double, Double>? {
+        fun shown(i: Int, j: Int): Boolean { val p = 2 * (j * NX + i); return mesh[p] >= 0 && mesh[p + 1] >= 0 && mesh[p] < w && mesh[p + 1] < h }
+        val rows = (0 until NY).filter { j -> (0 until NX).any { shown(it, j) } }
+        val cols = (0 until NX).filter { i -> (0 until NY).any { shown(i, it) } }
+        if (rows.size < NY / 3 || cols.size < NX / 3) return null
+        val top = rows.first(); val high = rows.last() - top; val left = cols.first(); val wide = cols.last() - left
+        val out = DoubleArray(mesh.size)
+        for (j in 0 until NY) for (i in 0 until NX) {
+            val a = left + wide * i / (NX - 1.0); val b = top + high * j / (NY - 1.0)
+            val x = min(a.toInt(), NX - 2); val y = min(b.toInt(), NY - 2); val p = a - x; val q = b - y; val n = 2 * (y * NX + x)
+            for (c in 0..1) out[2 * (j * NX + i) + c] = (mesh[n + c] * (1 - p) + mesh[n + 2 + c] * p) * (1 - q) + (mesh[n + 2 * NX + c] * (1 - p) + mesh[n + 2 * NX + 2 + c] * p) * q
+        }
+        return Triple(out, high / (NY - 1.0), wide / (NX - 1.0))
     }
 
     /** The flat page, [ow] x [oh] pixels, out of the photo [src] ([w] x [h]) that is [k] times as large as the one given to [find]. */
@@ -160,7 +169,7 @@ object Unwarp {
                 if (y > 0 && m.blank == y) m.top = (255 shl 24) or (n[0].toInt() shl 16) or (n[1].toInt() shl 8) or n[2].toInt()
             }
             val c = if (m.paper[o] < 0) -1 else (255 shl 24) or (m.paper[o].toInt() shl 16) or (m.paper[o + 1].toInt() shl 8) or m.paper[o + 2].toInt()
-            if (c == -1 && a0 == 0 && x == ow) m.blank = y + 1
+            if (m.paper[o] < 0 && a0 == 0 && x == ow && m.blank == y) m.blank = y + 1
             for (i in a0 until x) out[i] = c
         }
     }
@@ -207,8 +216,49 @@ object Unwarp {
     private fun grey(c: Int) = ((c shr 16) and 255) * 0.299f + ((c shr 8) and 255) * 0.587f + (c and 255) * 0.114f
 
     // ---------------------------------------------------------------- the sheet on the photo
-    /** [quad]: corners from the top left clockwise, also outside the photo. [sides]: left, bottom, right, top as points x, y. */
-    private class Sheet(val quad: DoubleArray, val sides: List<FloatArray>)
+    /**
+     * [quad]: corners from the top left clockwise, also outside the photo. [sides]: what is seen of the edges on the
+     * left, bottom, right and top as points x, y; empty for a side the photo cuts off. [frame]: the outline of the part
+     * the photo shows: top, right, bottom and left side as points x, y, clockwise, each up to where the next one starts.
+     */
+    class Sheet internal constructor(internal val quad: DoubleArray, internal val sides: List<FloatArray>, val frame: List<FloatArray>) {
+        /** The photo cuts off a whole side of the sheet. */
+        val open get() = sides.any { it.isEmpty() }
+    }
+
+    /** The sheet of paper on the photo, or null when its edges are not seen. A smaller copy ([quick]: only clear edges) is enough. */
+    fun outline(px: IntArray, w: Int, h: Int, quick: Boolean = false): Sheet? =
+        // a sheet on a table as white as itself has faint edges
+        sheet(px, w, h, 0.08f) ?: if (quick) null else sheet(px, w, h, 0.025f)
+
+    /** The sheet inside the [frame] a user has put on the photo of [w] x [h] pixels. */
+    fun sheet(frame: List<FloatArray>, w: Int, h: Int): Sheet {
+        val quad = DoubleArray(8) { frame[it / 2][it % 2].toDouble() }
+        val near = 0.006f * max(w, h)
+        val sides = List(4) { side ->
+            // in the direction of [Sheet.sides]
+            val f = frame[3 - side]; val n = f.size / 2; val out = ArrayList<Float>()
+            for (i in n - 1 downTo 0) {
+                val x = f[2 * i]; val y = f[2 * i + 1]
+                // the border of the photo is no edge
+                if (i >= n / 40 && i < n - n / 40 && x > near && y > near && x < w - near && y < h - near) { out += x; out += y }
+            }
+            if (out.size > n / 2) out.toFloatArray() else FloatArray(0)
+        }
+        return Sheet(widen(quad, sides), sides, frame)
+    }
+
+    /** Where the photo cuts off a side, the page goes on a little, so that nothing is lost when it is straightened. */
+    private fun widen(quad: DoubleArray, sides: List<FloatArray>): DoubleArray {
+        val q = quad.copyOf()
+        for ((side, s) in sides.withIndex()) if (s.isEmpty()) {
+            // corners at the ends of the side, and those across from them
+            val (a, b) = when (side) { 0 -> 0 to 3; 1 -> 3 to 2; 2 -> 2 to 1; else -> 1 to 0 }
+            val (c, d) = when (side) { 0 -> 1 to 2; 1 -> 0 to 1; 2 -> 3 to 0; else -> 2 to 3 }
+            for (o in 0..1) { q[2 * a + o] += 0.03 * (quad[2 * a + o] - quad[2 * c + o]); q[2 * b + o] += 0.03 * (quad[2 * b + o] - quad[2 * d + o]) }
+        }
+        return q
+    }
 
     private fun sheet(px: IntArray, pw: Int, ph: Int, jump: Float): Sheet? {
         // a small copy
@@ -248,7 +298,7 @@ object Unwarp {
             return Sheet(DoubleArray(8) { s.quad[it] * (if (it % 2 == 0) kx else ky) }, s.sides.map { c ->
                 val m = c.size / 2 / 4
                 FloatArray(2 * m) { c[2 * (4 * (it / 2)) + it % 2] * (if (it % 2 == 0) kx else ky).toFloat() }
-            })
+            }, s.frame.map { c -> FloatArray(c.size) { (c[it] * (if (it % 2 == 0) kx else ky)).toFloat().coerceIn(0f, (if (it % 2 == 0) pw else ph).toFloat()) } })
         }
         return null
     }
@@ -289,8 +339,18 @@ object Unwarp {
             }
             from = i + 1
         }
+        val cutOff = BooleanArray(4)
         val sides = parts.mapIndexed { side, p ->
-            if (p.isEmpty()) return null
+            if (p.sumOf { it.last - it.first + 1 } < 0.3f * (if (side % 2 == 0) h else w)) {
+                // the photo ends before the sheet does
+                p.clear()
+                val rim = { i: Int -> when (side) { 0 -> cx(i) < 3; 1 -> cy(i) > h - 3; 2 -> cx(i) > w - 3; else -> cy(i) < 3 } }
+                val on = (0 until n).filter(rim); if (on.isEmpty()) return null
+                // the outline may start in the middle of it: it begins after the longest way elsewhere
+                val s = on.indices.maxByOrNull { on[it] - (if (it == 0) on.last() - n else on[it - 1]) }!!
+                p += on[s]..(if (s == 0) on.last() else on[s - 1] + n); cutOff[side] = true
+                if (cutOff.count { it } > 1) return null
+            }
             // in the direction of the outline: down, right, up, left
             fun key(q: IntRange): Float = when (side) { 0 -> cy(q.first); 1 -> cx(q.first); 2 -> -cy(q.first); else -> -cx(q.first) }
             val f = ArrayList<Float>(); for (q in p.sortedBy(::key)) for (i in q) { f += cx(i); f += cy(i) }
@@ -299,7 +359,7 @@ object Unwarp {
         for ((i, s) in sides.withIndex()) {
             val len = hypot(s[s.size - 2] - s[0], s[s.size - 1] - s[1])
             if (len < 0.3f * (if (i % 2 == 0) h else w)) return null
-            if (!edge(s, lg, w, h, 0.75f * jump, if (jump < 0.05f) 4f else 6f)) return null
+            if (!cutOff[i] && !edge(s, lg, w, h, 0.75f * jump, if (jump < 0.05f) 4f else 6f)) return null
         }
         fun corner(p: Int, q: Int): DoubleArray? {
             val u = sides[p]; val v = sides[q]
@@ -316,7 +376,37 @@ object Unwarp {
             val z = (quad[2 * a1] - quad[2 * i]) * (quad[2 * a2 + 1] - quad[2 * a1 + 1]) - (quad[2 * a1 + 1] - quad[2 * i + 1]) * (quad[2 * a2] - quad[2 * a1])
             if (z <= 0) return null
         }
-        return Sheet(quad, sides)
+        val seen = sides.mapIndexed { i, s -> if (cutOff[i]) FloatArray(0) else s }
+        return Sheet(widen(quad, seen), seen, frame(c, quad, w, h, far) ?: return null)
+    }
+
+    /** The outline [c] of a sheet in four pieces, from corner to corner of [quad], as [Sheet.frame]. */
+    private fun frame(c: FloatArray, quad: DoubleArray, w: Int, h: Int, far: Int): List<FloatArray>? {
+        val n = c.size / 2
+        // the outline is round at the corners: they are put back
+        val inside = BooleanArray(4) { quad[2 * it] > 0 && quad[2 * it + 1] > 0 && quad[2 * it] < w && quad[2 * it + 1] < h }
+        val at = IntArray(4) { k -> (0 until n).minByOrNull { hypot(c[2 * it] - quad[2 * k], c[2 * it + 1] - quad[2 * k + 1]) }!! }
+        // it runs a little inside the edge
+        val out = FloatArray(2 * n) { k ->
+            val i = k / 2; val a = 2 * ((i + n - 4) % n); val b = 2 * ((i + 4) % n)
+            val dx = c[b] - c[a]; val dy = c[b + 1] - c[a + 1]; val len = max(0.1f, hypot(dx, dy))
+            if (k % 2 == 0) (c[k] - dy / len * 2f).coerceIn(0f, w.toFloat()) else (c[k] + dx / len * 2f).coerceIn(0f, h.toFloat())
+        }
+        // the outline goes the other way round: top left, bottom left, bottom right, top right
+        fun way(from: Int, to: Int) = (at[to] - at[from] + n) % n
+        if (way(0, 3) + way(3, 2) + way(2, 1) + way(1, 0) != n) return null
+        return List(4) { k ->
+            val a = k; val b = (k + 1) % 4; val len = way(b, a)
+            if (len < far) return null
+            val side = ArrayList<Float>()
+            fun point(i: Int) { val j = 2 * (((at[a] - i) % n + n) % n); side += out[j]; side += out[j + 1] }
+            fun corner(q: Int) { side += quad[2 * q].toFloat(); side += quad[2 * q + 1].toFloat() }
+            if (inside[a]) corner(a) else point(0)
+            val gap = far / 2
+            for (i in 4 until len - 3 step 4) if ((i >= gap || !inside[a]) && (i <= len - gap || !inside[b])) point(i)
+            if (inside[b]) corner(b) else point(len)
+            side.toFloatArray()
+        }
     }
 
     /** True when it is darker, or at least another thing, on the outer side along most of [s]. */
