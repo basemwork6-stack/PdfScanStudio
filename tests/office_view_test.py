@@ -35,9 +35,14 @@ def wait(cond, secs=60):
     return False
 
 
+def shot(name):
+    """The whole screen, as a person sees it."""
+    page.screen().grabWindow(0).save(os.path.join(shots, name + ".png"))
+
+
 assert office_page.web_view_class() is not None, "no web view class"
 page = office_page.OfficePage()
-page.resize(1280, 800)
+page.resize(960, 640)   # smaller than the screen of the test machine
 page.show()
 EDIT = {
     "docx": "document.querySelector('.region.body').focus();"
@@ -62,17 +67,17 @@ for kind in ("docx", "xlsx", "pptx"):
             assert "BSMTEST" in z.read("word/document.xml").decode("utf-8")
     if shots:
         wait(lambda: False, 1.5)
-        page.screen().grabWindow(page.winId()).save(os.path.join(shots, kind + ".png"))
+        shot(kind)
         if kind == "docx":   # hidden and shown again, as when another page of the program is visited
             page.hide()
             wait(lambda: False, 1)
             page.show()
             wait(lambda: False, 1.5)
-            page.screen().grabWindow(page.winId()).save(os.path.join(shots, "back.png"))
+            shot("back")
         if kind == "xlsx":   # the view must follow the window when it moves inside it
             page.layout().setContentsMargins(160, 60, 0, 0)
             wait(lambda: False, 1.5)
-            page.screen().grabWindow(page.winId()).save(os.path.join(shots, "moved.png"))
+            shot("moved")
             page.layout().setContentsMargins(0, 0, 0, 0)
     page.dirty = False
     page.close_doc()
