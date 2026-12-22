@@ -87,7 +87,7 @@ object PdfOps {
     }
 
     /** Draws an overlay bitmap (covering the whole rendered page) on top of the page content. */
-    fun stamp(doc: PDDocument, page: PDPage, ov: Bitmap) {
+    fun stamp(doc: PDDocument, page: PDPage, ov: Bitmap, photo: Boolean = false) {
         val w = ov.width; val h = ov.height
         val px = IntArray(w * h)
         ov.getPixels(px, 0, w, 0, 0, w, h)
@@ -101,7 +101,7 @@ object PdfOps {
         if (r < 0) return
         r++; b++
         val sub = Bitmap.createBitmap(ov, l, t, r - l, b - t)
-        val img = LosslessFactory.createFromImage(doc, sub)
+        val img = if (photo) JPEGFactory.createFromImage(doc, sub, 0.9f) else LosslessFactory.createFromImage(doc, sub)
         val (wd, hd) = displaySize(page)
         val sx = wd / w; val sy = hd / h
         val m = displayToUser(page.cropBox, page.rotation)
@@ -133,7 +133,14 @@ object PdfOps {
             val all = (0 until doc.numberOfPages).map { doc.getPage(it) }
             for (ps in pages) {
                 val page = all[ps.origIndex]
-                overlayFor(ps)?.let { ov -> stamp(doc, page, ov); ov.recycle() }
+                overlayFor(ps)?.let { ov ->
+                    if (ps.flat) {
+                        page.setContents(com.tom_roush.pdfbox.pdmodel.common.PDStream(doc))
+                        page.resources = com.tom_roush.pdfbox.pdmodel.PDResources()
+                        page.annotations = emptyList()
+                    }
+                    stamp(doc, page, ov, ps.flat); ov.recycle()
+                }
                 ps.crop?.let { applyCrop(page, it) }
                 if (ps.rotation != 0) page.rotation = norm(page.rotation + ps.rotation)
             }

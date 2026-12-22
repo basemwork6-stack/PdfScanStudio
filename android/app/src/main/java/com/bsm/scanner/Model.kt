@@ -70,6 +70,7 @@ class PageState(val origIndex: Int, var widthPt: Float = 0f, var heightPt: Float
     var crop: RectF? = null          // normalised (0..1) crop rect in the rendered page space
     val texts = ArrayList<TextItem>()
     var overlayFile: File? = null    // saved overlay (brush / AI edits), PNG, same size as rendered bitmap
+    var flat = false                 // saved as a picture: what a mosaic hides must not stay in the file
     var bmpW = 0
     var bmpH = 0
 

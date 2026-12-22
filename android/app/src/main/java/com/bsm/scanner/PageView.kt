@@ -26,7 +26,7 @@ import kotlin.math.min
  */
 class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
 
-    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP, SELECT, STAMP }
+    enum class Tool { PAN, TEXT, BRUSH, ERASER, PICK, AI, CROP, SELECT, STAMP, MOSAIC, EDIT_TEXT }
 
     interface Listener {
         fun onTapEmpty(x: Float, y: Float) {}
@@ -37,6 +37,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         fun onStampChanged() {}       // picture being placed was moved / resized
         fun beforeEdit() {}          // push undo snapshot
         fun onEdited() {}            // content changed
+        fun onMosaic() {}            // the mask holds what should become a mosaic
     }
 
     var listener: Listener? = null
@@ -68,6 +69,11 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             selected = null
             invalidate()
         }
+    /** The AI eraser and the mosaic paint a mask instead of a colour. */
+    private val masking get() = tool == Tool.AI || tool == Tool.MOSAIC
+    /** Lines of text that can be changed (bitmap px), outlined with the edit-text tool. */
+    var lineBoxes: List<RectF> = emptyList()
+        set(v) { field = v; invalidate() }
     var brushColor = Color.WHITE
     var brushSizeDp = 24f
     var rectMode = false
@@ -158,6 +164,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         style = Paint.Style.STROKE; color = 0xFFB3121B.toInt(); strokeWidth = 1.5f * resources.displayMetrics.density
         pathEffect = DashPathEffect(floatArrayOf(10f, 6f), 0f)
     }
+    private val linePaint = Paint().apply { color = 0x222196F3 }
     private val pageShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33000000 }
     private val previewPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val brushPreview = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -281,6 +288,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         canvas.clipRect(r)
         canvas.drawBitmap(b, 0f, 0f, bmpPaint)
         overlay?.let { canvas.drawBitmap(it, 0f, 0f, bmpPaint) }
+        if (tool == Tool.EDIT_TEXT && hiddenItem == null) for (r in lineBoxes) canvas.drawRect(r, linePaint)
         for (t in texts) if (t !== hiddenItem) t.draw(canvas)
         selected?.let { t ->
             canvas.save()
@@ -301,10 +309,10 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 canvas.drawCircle(h[0], h[1], rad, handleStroke)
             }
         } }
-        mask?.let { if (tool == Tool.AI) canvas.drawBitmap(it, 0f, 0f, maskPaint) }
+        mask?.let { if (masking) canvas.drawBitmap(it, 0f, 0f, maskPaint) }
         rectStart?.let { s ->
             rectEnd?.let { e ->
-                previewPaint.color = when (tool) { Tool.AI -> 0x88FF2020.toInt(); Tool.SELECT -> 0x442196F3; else -> brushColor }
+                previewPaint.color = when (tool) { Tool.AI, Tool.MOSAIC -> 0x88FF2020.toInt(); Tool.SELECT -> 0x442196F3; else -> brushColor }
                 canvas.drawRect(min(s[0], e[0]), min(s[1], e[1]), max(s[0], e[0]), max(s[1], e[1]), previewPaint)
             }
         }
@@ -313,7 +321,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         canvas.restore()
         // brush size preview ring
         hover?.let {
-            if (tool == Tool.BRUSH || tool == Tool.ERASER || tool == Tool.AI) {
+            if (tool == Tool.BRUSH || tool == Tool.ERASER || masking) {
                 canvas.drawCircle(it[0], it[1], brushSizeDp * density / 2f, brushPreview)
             }
         }
@@ -479,7 +487,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private fun onSingleDown(x: Float, y: Float) {
         val p = toBitmap(x, y)
         when (tool) {
-            Tool.PAN, Tool.TEXT -> {
+            Tool.PAN, Tool.TEXT, Tool.EDIT_TEXT -> {
                 val t = hitText(p)
                 dragItem = t
                 dragMoved = false
@@ -489,13 +497,13 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                     invalidate()
                 }
             }
-            Tool.BRUSH, Tool.ERASER, Tool.AI -> {
+            Tool.BRUSH, Tool.ERASER, Tool.AI, Tool.MOSAIC -> {
                 if (rectMode && tool != Tool.ERASER) {
                     rectStart = p; rectEnd = p
                 } else {
                     drawing = true
                     last = p
-                    if (tool != Tool.AI) listener?.beforeEdit()
+                    if (!masking) listener?.beforeEdit()
                     drawSegment(p, p)
                 }
             }
@@ -525,7 +533,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private fun onSingleMove(x: Float, y: Float) {
         val p = toBitmap(x, y)
         when (tool) {
-            Tool.PAN, Tool.TEXT -> {
+            Tool.PAN, Tool.TEXT, Tool.EDIT_TEXT -> {
                 val t = dragItem
                 if (t != null) {
                     if (!dragMoved && Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) < 4 * density) return
@@ -540,7 +548,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                     invalidate()
                 }
             }
-            Tool.BRUSH, Tool.ERASER, Tool.AI -> {
+            Tool.BRUSH, Tool.ERASER, Tool.AI, Tool.MOSAIC -> {
                 if (rectStart != null) {
                     rectEnd = p; invalidate()
                 } else if (drawing) {
@@ -590,27 +598,28 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         val p = toBitmap(x, y)
         val isTap = Math.hypot((x - downX).toDouble(), (y - downY).toDouble()) < 10 * density
         when (tool) {
-            Tool.PAN, Tool.TEXT -> {
+            Tool.PAN, Tool.TEXT, Tool.EDIT_TEXT -> {
                 val t = dragItem
                 if (t != null) {
                     if (dragMoved) listener?.onEdited()
                     else if (isTap) listener?.onTextTapped(t)
                 } else if (isTap) {
                     selected = null
-                    if (tool == Tool.TEXT) listener?.onTapEmpty(p[0], p[1])
+                    if (tool == Tool.TEXT || tool == Tool.EDIT_TEXT) listener?.onTapEmpty(p[0], p[1])
                     invalidate()
                 }
                 dragItem = null
             }
-            Tool.BRUSH, Tool.ERASER, Tool.AI -> {
+            Tool.BRUSH, Tool.ERASER, Tool.AI, Tool.MOSAIC -> {
                 val s = rectStart
                 val en = rectEnd
                 if (s != null && en != null) {
                     val r = RectF(min(s[0], en[0]), min(s[1], en[1]), max(s[0], en[0]), max(s[1], en[1]))
                     if (r.width() > 2 && r.height() > 2) {
-                        if (tool == Tool.AI) {
+                        if (masking) {
                             val c = Canvas(ensureMask())
                             c.drawRect(r, Paint().apply { color = 0xFFFF2020.toInt() })
+                            if (tool == Tool.MOSAIC) listener?.onMosaic()
                         } else {
                             listener?.beforeEdit()
                             Canvas(ensureOverlay()).drawRect(r, Paint().apply { color = brushColor })
@@ -620,7 +629,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                     rectStart = null; rectEnd = null
                 } else if (drawing) {
                     drawing = false
-                    if (tool != Tool.AI) listener?.onEdited()
+                    if (tool == Tool.MOSAIC) listener?.onMosaic() else if (!masking) listener?.onEdited()
                 }
                 invalidate()
             }
@@ -651,7 +660,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private fun cancelSingle() {
         if (drawing) {
             drawing = false
-            if (tool != Tool.AI) listener?.onEdited()
+            if (tool == Tool.MOSAIC) clearMask() else if (!masking) listener?.onEdited()
         }
         rectStart = null; rectEnd = null
         dragItem = null
@@ -663,7 +672,7 @@ class PageView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         stroke.strokeWidth = w
         val c: Canvas
         when (tool) {
-            Tool.AI -> {
+            Tool.AI, Tool.MOSAIC -> {
                 c = Canvas(ensureMask()); stroke.xfermode = null; stroke.color = 0xFFFF2020.toInt()
             }
             Tool.ERASER -> {

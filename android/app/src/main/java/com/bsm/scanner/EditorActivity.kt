@@ -608,6 +608,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             val crop = ps.crop?.let { RectF(it.left * bmp.width, it.top * bmp.height, it.right * bmp.width, it.bottom * bmp.height) }
             pv.setPage(bmp, ov, ps.texts, ps.rotation, crop)
             if (old != null && old !== bmp) old.recycle()
+            pv.lineBoxes = emptyList()
+            if (pv.tool == PageView.Tool.EDIT_TEXT) loadLines()
             loading.visibility = View.GONE
             (thumbs.adapter as ThumbAdapter).notifyDataSetChanged()
             thumbs.scrollToPosition(i)
@@ -648,13 +650,17 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         }
         add(PageView.Tool.PAN, R.drawable.ic_pan_tool, R.string.tool_view)
         add(PageView.Tool.TEXT, R.drawable.ic_text_fields, R.string.tool_text)
+        add(PageView.Tool.EDIT_TEXT, R.drawable.ic_edit_text, R.string.tool_edit_text)
         add(PageView.Tool.BRUSH, R.drawable.ic_brush, R.string.tool_brush)
         add(PageView.Tool.ERASER, R.drawable.ic_cleaning_services, R.string.tool_eraser)
         add(PageView.Tool.AI, R.drawable.ic_auto_awesome, R.string.tool_ai)
+        add(null, R.drawable.ic_no_ink, R.string.tool_ink) { Ink.ask(this) { pencil -> removeInk(pencil) } }
+        add(PageView.Tool.MOSAIC, R.drawable.ic_mosaic, R.string.tool_mosaic)
         add(PageView.Tool.SELECT, R.drawable.ic_highlight_alt, R.string.tool_select_text)
         add(PageView.Tool.CROP, R.drawable.ic_crop, R.string.tool_crop)
         add(null, R.drawable.ic_image, R.string.tool_image) { startImageInsert() }
         add(null, R.drawable.ic_draw, R.string.tool_signature) { startSignature() }
+        add(null, R.drawable.ic_stamp, R.string.tool_stamp) { startStamp() }
         toolLabels[PageView.Tool.STAMP] = R.string.tool_signature
         add(null, R.drawable.ic_collections, R.string.tool_pages) {
             thumbs.visibility = if (thumbs.visibility == View.VISIBLE) View.GONE else View.VISIBLE
@@ -678,7 +684,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     private fun setTool(t: PageView.Tool) {
         if (t != PageView.Tool.TEXT) commitInline()
-        if (pv.tool == PageView.Tool.AI && t != PageView.Tool.AI) pv.clearMask()
+        if (t != pv.tool && (pv.tool == PageView.Tool.AI || pv.tool == PageView.Tool.MOSAIC)) pv.clearMask()
         if (pv.tool == PageView.Tool.STAMP && t != PageView.Tool.STAMP) { pv.stamp = null; pv.stampRect = null }
         pv.rectMode = false
         pv.tool = t
@@ -748,6 +754,14 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         when (t) {
             PageView.Tool.PAN -> optionsBar.visibility = View.GONE
             PageView.Tool.TEXT -> buildTextOptions()
+            PageView.Tool.EDIT_TEXT -> if (textTarget() != null) buildTextOptions() else {
+                optionsBar.addView(TextView(this).apply { text = getString(R.string.edit_text_hint); textSize = 13f })
+                loadLines()
+            }
+            PageView.Tool.MOSAIC -> {
+                optionsBar.addView(sizeSlider())
+                optionsBar.addView(rectToggle())
+            }
             PageView.Tool.SELECT -> {
                 optionsBar.addView(TextView(this).apply {
                     text = getString(R.string.select_text_hint)
@@ -1085,12 +1099,23 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                 }
                 inlineIsNew -> {}
                 t.isBlank() -> { beforeEdit(); list.remove(item); pv.selected = null; onEdited() }
-                t != item.text -> { beforeEdit(); item.text = t; pv.selected = item; onEdited() }
+                t != item.text -> {
+                    beforeEdit()
+                    // Arabic text keeps its right edge when it gets longer or shorter
+                    val right = item.x + item.width()
+                    item.text = t
+                    if (DocLayout.hasArabic(t) && item.angle == 0f) item.x = right - item.width()
+                    pv.selected = item; onEdited()
+                }
                 else -> pv.selected = item
             }
         }
+        // the line that was on the page was not changed after all: put the original back
+        val r = replacing
+        replacing = null
+        if (r != null && item === r.item && t == r.text && undo.size == r.undoSize) doUndo()
         pv.invalidate()
-        if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
+        if (pv.tool == PageView.Tool.TEXT || pv.tool == PageView.Tool.EDIT_TEXT) buildOptions(pv.tool)
     }
 
     private fun buildBrushOptions(t: PageView.Tool) {
@@ -1136,6 +1161,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     override fun onTapEmpty(x: Float, y: Float) {
         if (cur < 0) return
+        if (pv.tool == PageView.Tool.EDIT_TEXT) { editLineAt(x, y); return }
         val k = pxPerPt()
         val item = TextItem("", x, y, Prefs.defaultTextSize * k, Prefs.defaultTextColor, Prefs.defaultFont, tBold,
             -pages[cur].rotation.toFloat())
@@ -1143,7 +1169,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     }
 
     override fun onTextTapped(item: TextItem) {
-        if (pv.tool != PageView.Tool.TEXT) setTool(PageView.Tool.TEXT)
+        if (pv.tool != PageView.Tool.TEXT && pv.tool != PageView.Tool.EDIT_TEXT) setTool(PageView.Tool.TEXT)
         startInline(item, false)
     }
 
@@ -1164,6 +1190,146 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         }
         pv.brushColor = color
         setTool(PageView.Tool.BRUSH)
+    }
+
+    // ---------------------------------------------------------------- mosaic, handwriting, stamps
+    override fun onMosaic() {
+        val mask = pv.mask ?: return
+        val page = pv.composite()
+        val list = pages[cur].texts
+        for (t in list) t.draw(Canvas(page))
+        val p = Mosaic.make(page, mask, max(8, max(page.width, page.height) / 110))
+        page.recycle()
+        pv.clearMask()
+        if (p == null) return
+        beforeEdit()
+        val ov = Canvas(pv.ensureOverlay())
+        // text boxes lie above the overlay: those touched by the mosaic become part of the page
+        val area = RectF(p.left.toFloat(), p.top.toFloat(), (p.left + p.bitmap.width).toFloat(), (p.top + p.bitmap.height).toFloat())
+        val under = list.filter { t -> t.angle != 0f || RectF.intersects(area, RectF(t.x, t.y, t.x + t.width(), t.y + t.height())) }
+        for (t in under) t.draw(ov)
+        list.removeAll(under)
+        ov.drawBitmap(p.bitmap, area.left, area.top, null)
+        p.bitmap.recycle()
+        pages[cur].flat = true
+        onEdited()
+        pv.invalidate()
+        if (!Prefs.sp.getBoolean("hint_mosaic", false)) {
+            Prefs.sp.edit().putBoolean("hint_mosaic", true).apply()
+            Toast.makeText(this, R.string.mosaic_saved_hint, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun removeInk(pencil: Boolean) {
+        if (pv.base == null) return
+        // work on the page that is seen, on its own (the list only shows small pictures of the pages)
+        zoomedSingle = true
+        updateScrollMode()
+        val dlg = progressDialog(R.string.removing)
+        lifecycleScope.launch {
+            try {
+                // the page may still be loading after leaving the list
+                repeat(40) { if (loading.visibility == View.VISIBLE) kotlinx.coroutines.delay(100) }
+                val at = cur
+                val page = pv.composite()
+                val patch = withContext(Dispatchers.Default) { Ink.patch(page, pencil) }
+                page.recycle()
+                if (cur != at) return@launch
+                if (patch == null) { Toast.makeText(this@EditorActivity, R.string.ink_none, Toast.LENGTH_LONG).show(); return@launch }
+                beforeEdit()
+                Canvas(pv.ensureOverlay()).drawBitmap(patch, 0f, 0f, null)
+                patch.recycle()
+                onEdited()
+                pv.invalidate()
+            } catch (e: Throwable) {
+                error(e)
+            } finally { dlg.dismiss() }
+        }
+    }
+
+    private fun startStamp() {
+        if (src == null || pv.base == null) return
+        commitInline()
+        StampMaker.ask(this) { bmp -> placeStamp(bmp, R.string.tool_stamp, 0.3f, 0.75f, R.string.signature_place_hint) }
+    }
+
+    // ---------------------------------------------------------------- changing the text of the page
+    private var lines: List<PageText.Piece> = emptyList()
+    private var linesOf = -1
+
+    /** The text box that stands for a line of the page being changed, with the line's own text. */
+    private class Replacing(val item: TextItem, val text: String, val undoSize: Int)
+    private var replacing: Replacing? = null
+
+    /** Finds the lines of the current page: the PDF's own text, or OCR for a scan. */
+    private fun loadLines() {
+        val s = src ?: return
+        if (cur < 0) return
+        val ps = pages[cur]
+        if (linesOf == ps.origIndex) { showLines(); return }
+        pv.lineBoxes = emptyList()
+        if (ps.bmpW <= 0) return   // called again when the page is on the screen
+        lifecycleScope.launch {
+            val own = try {
+                withContext(Dispatchers.IO) {
+                    val doc = textDoc ?: com.tom_roush.pdfbox.pdmodel.PDDocument.load(s.file).also { textDoc = it }
+                    PageText.ofPdf(doc, ps.origIndex, ps.bmpW)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("BSM", "page text", e)
+                emptyList()
+            }
+            if (own.isNotEmpty()) { lines = own; linesOf = ps.origIndex; showLines(); return@launch }
+            // a scanned page
+            Ocr.ensure(this@EditorActivity) {
+                val copy = pv.base?.copy(Bitmap.Config.ARGB_8888, false) ?: return@ensure
+                val dlg = progressDialog(R.string.reading_text)
+                lifecycleScope.launch {
+                    try {
+                        lines = withContext(Dispatchers.Default) { PageText.ofPicture(this@EditorActivity, copy) }
+                        linesOf = ps.origIndex
+                        if (lines.isEmpty()) toast(R.string.no_text_found)
+                        showLines()
+                    } catch (e: Throwable) {
+                        error(e)
+                    } finally { dlg.dismiss(); copy.recycle() }
+                }
+            }
+        }
+    }
+
+    private fun showLines() {
+        if (cur < 0 || pages[cur].origIndex != linesOf) return
+        pv.lineBoxes = lines.filter { !covered(it) }.map { it.box }
+    }
+
+    /** True when an edit already covers this line, so the original is no longer seen. */
+    private fun covered(p: PageText.Piece): Boolean {
+        val ov = pv.overlay ?: return false
+        val y = p.box.centerY().toInt().coerceIn(0, ov.height - 1)
+        return (1..5).count { i -> Color.alpha(ov.getPixel((p.box.left + p.box.width() * i / 6f).toInt().coerceIn(0, ov.width - 1), y)) > 200 } >= 4
+    }
+
+    private fun editLineAt(x: Float, y: Float) {
+        if (linesOf != pages[cur].origIndex) { loadLines(); return }
+        val slop = 10 * resources.displayMetrics.density / max(0.01f, pv.currentScale())
+        val p = lines.filter { !covered(it) && RectF(it.box).apply { inset(-slop, -slop) }.contains(x, y) }
+            .minByOrNull { kotlin.math.abs(it.box.centerY() - y) }
+        if (p == null) { toast(R.string.edit_text_none); return }
+        val page = pv.composite()
+        val paper = PageText.paper(page, p.box)
+        page.recycle()
+        val item = PageText.toItem(p)
+        beforeEdit()
+        val pad = p.box.height() * 0.06f
+        Canvas(pv.ensureOverlay()).drawRect(p.box.left - pad, p.box.top - pad, p.box.right + pad, p.box.bottom + pad,
+            android.graphics.Paint().apply { color = paper })
+        pages[cur].texts.add(item)
+        onEdited()
+        startInline(item, false)
+        replacing = Replacing(item, p.text, undo.size)
     }
 
     override fun onSwipe(next: Boolean) = go(if (next) cur + 1 else cur - 1)
@@ -1347,7 +1513,12 @@ class EditorActivity : BaseActivity(), PageView.Listener {
                         }
                         val w = if (ps.bmpW > 0) ps.bmpW else ov?.width ?: 1
                         val h = if (ps.bmpH > 0) ps.bmpH else ov?.height ?: 1
-                        val r = PdfOps.overlayWithTexts(ov, w, h, ps.texts)
+                        // a page with a mosaic is written as one picture
+                        val under = if (!ps.flat) ov else s.render(ps.origIndex, PdfOps.RENDER_SIDE).also { b ->
+                            if (ov != null) Canvas(b).drawBitmap(ov, null, android.graphics.Rect(0, 0, b.width, b.height), null)
+                        }
+                        val r = PdfOps.overlayWithTexts(under, w, h, ps.texts)
+                        if (under !== ov) under?.recycle()
                         if (r !== ov) ov?.recycle()
                         r
                     }
