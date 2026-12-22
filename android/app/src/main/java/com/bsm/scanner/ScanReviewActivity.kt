@@ -53,6 +53,9 @@ class ScanReviewActivity : BaseActivity() {
         const val EXTRA_KEEP = "keep"
         /** False: the pages are cut out already, only their light and colours are made those of a scanner. */
         const val EXTRA_CUT = "cut"
+        /** The camera mode (and its choice) the pictures were made in, to take a finished picture again. */
+        const val EXTRA_FROM = "from"
+        const val EXTRA_OPTION = "option"
     }
 
     private val pages = ArrayList<File>()
@@ -234,6 +237,13 @@ class ScanReviewActivity : BaseActivity() {
             setOnClickListener { if (!adding && current in pages.indices) { compare(false); job(current) } }
         })
         action(R.drawable.ic_photo_camera, R.string.retake) { i ->
+            val from = intent.getStringExtra(EXTRA_FROM)
+            if (from != null && pages.size == 1 && intent.getBooleanExtra(EXTRA_KEEP, false)) {
+                // a card, a portrait or a board: once more in its own mode
+                CameraActivity.open(this, from, intent.getIntExtra(EXTRA_OPTION, -1))
+                finish()
+                return@action
+            }
             editIndex = i
             retakeCamera.launch(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_RETURN, true)
                 .putExtra(CameraActivity.EXTRA_MODE, CameraActivity.DOC).putExtra(CameraActivity.EXTRA_SINGLE, true))
@@ -765,8 +775,7 @@ class ScanReviewActivity : BaseActivity() {
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         menu.add(0, 1, 0, R.string.view_pages).setIcon(if (single) R.drawable.ic_grid else R.drawable.ic_view_day)
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, 3, 0, R.string.share).setIcon(R.drawable.ic_share)
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 3, 0, R.string.share)
         menu.add(0, 5, 0, R.string.print)
         menu.add(0, 2, 0, R.string.open_in_editor)
         menu.add(0, 6, 0, R.string.rename_scan)

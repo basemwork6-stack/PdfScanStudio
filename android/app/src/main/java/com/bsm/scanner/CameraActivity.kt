@@ -1027,6 +1027,7 @@ class CameraActivity : BaseActivity() {
             startActivity(Intent(this, ScanReviewActivity::class.java).putStringArrayListExtra(ScanReviewActivity.EXTRA_IMAGES, paths)
                 // cards on their sheet, portraits, boards and photos with a date are finished pictures
                 .putExtra(ScanReviewActivity.EXTRA_KEEP, mode == PHOTO || mode == BOARD || mode == TIME || (mode == ID && idKinds[idKind].ratio > 0))
+                .putExtra(ScanReviewActivity.EXTRA_FROM, mode).putExtra(ScanReviewActivity.EXTRA_OPTION, if (mode == ID) idKind else -1)
                 // exam papers are cut out already
                 .putExtra(ScanReviewActivity.EXTRA_CUT, mode != EXAM))
         }
@@ -1206,7 +1207,7 @@ class GuideView(ctx: Context) : View(ctx) {
         color = ContextCompat.getColor(ctx, R.color.scan_line); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND
         strokeWidth = 2.5f * ctx.resources.displayMetrics.density
     }
-    private val inside = Paint().apply { color = (ContextCompat.getColor(ctx, R.color.scan_line) and 0xFFFFFF) or 0x22000000 }
+    private val inside = Paint().apply { color = (ContextCompat.getColor(ctx, R.color.scan_line) and 0xFFFFFF) or 0x14000000 }
     private val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeWidth = ctx.resources.displayMetrics.density }
     private val dim = Paint().apply { color = 0x88000000.toInt() }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
