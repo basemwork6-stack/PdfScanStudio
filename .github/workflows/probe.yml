@@ -1,0 +1,11 @@
+name: probe
+on: { push: { paths: ['tests/webview_probe.py'] } }
+jobs:
+  p:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install "PySide6>=6.12" pymupdf numpy qtawesome opencv-python-headless
+      - run: python -X utf8 tests/webview_probe.py
