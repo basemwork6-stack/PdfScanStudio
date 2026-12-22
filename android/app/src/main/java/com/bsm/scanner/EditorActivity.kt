@@ -1693,14 +1693,6 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 
     // ---------------------------------------------------------------- add pages (scan / files / blank) while editing
 
-    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
-        if (r.resultCode != android.app.Activity.RESULT_OK) return@registerForActivityResult
-        val res = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(r.data)
-        val pdf = res?.pdf?.uri
-        if (pdf != null) insertItems(listOf(PdfOps.MergeItem.Pdf(pdf)))
-        else res?.pages?.map { PdfOps.MergeItem.Image(it.imageUri) }?.takeIf { it.isNotEmpty() }?.let { insertItems(it) }
-    }
-
     private val ownCamera = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val paths = r.data?.getStringArrayListExtra(CameraActivity.RESULT_PATHS)
         if (r.resultCode != android.app.Activity.RESULT_OK || paths.isNullOrEmpty()) return@registerForActivityResult
@@ -1758,32 +1750,8 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             .setNegativeButton(R.string.cancel, null).show()
     }
 
-    private fun scanPages() {
-        try {
-            val b = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
-                .setGalleryImportAllowed(Prefs.scanGallery)
-                .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-                .setScannerMode(
-                    when (Prefs.scanMode) {
-                        "base" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE
-                        "filter" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
-                        else -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL
-                    }
-                )
-            com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(b.build()).getStartScanIntent(this)
-                .addOnSuccessListener { sender ->
-                    try { scanLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build()) } catch (_: Throwable) { cameraPage() }
-                }
-                .addOnFailureListener { cameraPage() }
-        } catch (_: Throwable) {
-            cameraPage()
-        }
-    }
-
-    private fun cameraPage() {
-        Toast.makeText(this, R.string.scanner_unavailable, Toast.LENGTH_LONG).show()
+    private fun scanPages() =
         ownCamera.launch(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_RETURN, true))
-    }
 
     /** Adds an empty page of the current page's size (A4 if unknown). */
     private fun insertBlank() {

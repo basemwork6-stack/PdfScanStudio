@@ -140,8 +140,10 @@ object FileUtil {
                 ), FOLDER
             )
             dir.mkdirs()
-            val dst = File(dir, displayName)
-            src.copyTo(dst, overwrite = true)
+            // an older file of the same name stays, as on newer Android
+            var dst = File(dir, displayName); var n = 1
+            while (dst.exists()) dst = File(dir, displayName.substringBeforeLast('.') + " (${n++})." + displayName.substringAfterLast('.'))
+            src.copyTo(dst)
             return FileProvider.getUriForFile(ctx, ctx.packageName + ".files", dst)
         }
     }

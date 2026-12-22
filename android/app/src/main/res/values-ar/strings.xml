@@ -50,7 +50,6 @@
     <string name="scan_saved_pdf">تم حفظ المسح في التنزيلات/BSM Scanner (%1$d صفحة في ملف واحد).</string>
     <string name="scan_saved_images">تم حفظ %1$d صورة في %2$s.</string>
     <string name="make_pdf">تحويل إلى PDF</string>
-    <string name="scanner_unavailable">الماسح الذكي غير متوفر على هذا الجهاز، سيتم استخدام الكاميرا.</string>
     <string name="saved_in_downloads">تم الحفظ في %2$s/%1$s</string>
     <string name="scanned_pages">الصفحات الممسوحة</string>
     <string name="scan_review_hint">اضغط على الصفحة لعرضها بالحجم الكامل. اضغط مطولاً واسحب لإعادة الترتيب.</string>
@@ -63,7 +62,6 @@
     <string name="scan_not_saved">الصفحات الممسوحة لم تُحفظ بعد.</string>
     <string name="n_pages">%1$d صفحة</string>
     <string name="open_in_editor">فتح في المحرر</string>
-    <string name="view_size">حجم العرض: كبير / متوسط</string>
     <string name="select">تحديد</string>
     <string name="select_all">تحديد الكل</string>
     <string name="select_none">إلغاء التحديد</string>
@@ -543,14 +541,24 @@
     <string name="convert_pdf">تحويل إلى PDF</string>
     <string name="convert_table">صورة إلى جدول</string>
     <string name="storage_needed">لا يمكن الحفظ لأن إذن التخزين غير ممنوح. اسمح به من إعدادات الهاتف: التطبيقات > BSM Scanner > الأذونات.</string>
-    <string name="look_color">مسح ملوّن</string>
-    <string name="look_gray">مسح رمادي</string>
+    <string name="look_color">بدون ظل</string>
+    <string name="look_gray">رمادي</string>
     <string name="look_bw">أبيض وأسود</string>
-    <string name="look_original">الصورة الأصلية</string>
+    <string name="look_original">الأصل</string>
     <string name="page_look">مظهر الصفحة</string>
     <string name="scan_working">جارٍ مسح الصفحة…</string>
     <string name="scan_working_n">جارٍ مسح الصفحة %1$d من %2$d…</string>
     <string name="scan_from_camera">الكاميرا</string>
     <string name="crop_corners">حدود الورقة</string>
     <string name="cannot_open_image">تعذّر فتح الصورة.</string>
+    <string name="look_magic">سحري</string>
+    <string name="compare">المقارنة</string>
+    <string name="compare_original">الصورة قبل المسح</string>
+    <string name="retake">إعادة أخذ</string>
+    <string name="view_pages">صفحة واحدة / كل الصفحات</string>
+    <string name="apply_all_pages">كل الصفحات</string>
+    <string name="look_applied">طُبّق على هذه الصفحة.</string>
+    <string name="rename_scan">اسم الملف</string>
+    <string name="previous_page">الصفحة السابقة</string>
+    <string name="next_page">الصفحة التالية</string>
 </resources>

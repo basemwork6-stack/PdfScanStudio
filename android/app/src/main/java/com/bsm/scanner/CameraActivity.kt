@@ -72,6 +72,8 @@ class CameraActivity : BaseActivity() {
     companion object {
         const val EXTRA_MODE = "mode"
         const val EXTRA_RETURN = "return"
+        /** With [EXTRA_RETURN]: goes back after the first photo. */
+        const val EXTRA_SINGLE = "single"
         const val RESULT_PATHS = "paths"
         const val DOC = "doc"; const val BATCH = "batch"; const val ID = "id"; const val BOOK = "book"
         const val TIME = "time"; const val OCR = "ocr"; const val TRANSLATE = "translate"; const val QR = "qr"
@@ -131,6 +133,7 @@ class CameraActivity : BaseActivity() {
     private lateinit var modes: List<Mode>
     private var mode = DOC
     private var returnMode = false
+    private val single by lazy { intent.getBooleanExtra(EXTRA_SINGLE, false) }
 
     private lateinit var preview: PreviewView
     private lateinit var guide: GuideView
@@ -221,11 +224,13 @@ class CameraActivity : BaseActivity() {
         idKind = if (mode == ID && option in idKinds.indices) option else 0
         buildUi()
         selectMode(mode)
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+        if (intent.getBooleanExtra("bsm_test_outline", false)) { /* emulator test without a camera, see below */ }
+        else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else askCamera.launch(Manifest.permission.CAMERA)
         // emulator test: a picture instead of the camera's
         intent.getStringExtra("bsm_test_image")?.takeIf { it.startsWith("/data/local/tmp/") && savedInstanceState == null }?.let { p ->
             val f = File(dir, "test_${System.nanoTime()}.jpg")
+            if (intent.getBooleanExtra("bsm_test_outline", false)) { testOutline(File(p)); return@let }
             try { File(p).copyTo(f, true); onShot(f) } catch (e: Exception) { android.util.Log.e("BSM", "test image", e) }
         }
     }
@@ -380,7 +385,6 @@ class CameraActivity : BaseActivity() {
 
     private fun selectMode(key: String) {
         if (busy) return
-        val leavingQr = mode == QR && key != QR
         mode = key
         idFront = null
         for ((k, tv) in modeViews) {
@@ -396,14 +400,14 @@ class CameraActivity : BaseActivity() {
         guide.kind = when (key) { ID -> GuideView.Kind.CARD; QR -> GuideView.Kind.SQUARE; BOOK -> GuideView.Kind.BOOK; PHOTO -> GuideView.Kind.PHOTO; else -> GuideView.Kind.NONE }
         PHOTO_SIZES[photoSize].let { (w, h) -> guide.ratio = w.toFloat() / h }
         buildOptions()
-        val wasBookAuto = autoBtn.visibility == View.VISIBLE && bookAuto
         autoBtn.visibility = if (key == BOOK) View.VISIBLE else View.GONE
         updateAutoBtn()
-        if (key != PHOTO && !lensBack) { lensBack = true; if (provider != null) bindUseCases() }
+        val turned = key != PHOTO && !lensBack
+        if (turned) lensBack = true
         lensBtn.visibility = if (key == PHOTO) View.VISIBLE else View.GONE
         shutter.visibility = if (key == QR) View.INVISIBLE else View.VISIBLE
         updateDone()
-        if (provider != null && (key == QR || leavingQr || (key == BOOK && bookAuto) || wasBookAuto)) bindUseCases()
+        if (provider != null && (turned || watcher() != watching)) bindUseCases()
     }
 
     // ---------------------------------------------------------------- choices of a mode
@@ -537,8 +541,20 @@ class CameraActivity : BaseActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    /** What the frames of the preview are looked at for. */
+    private enum class Watch { NOTHING, CODE, PAGE_TURN, SHEET }
+    private var watching = Watch.NOTHING
+    private fun watcher() = when (mode) {
+        QR -> Watch.CODE
+        BOOK -> if (bookAuto) Watch.PAGE_TURN else Watch.NOTHING
+        PHOTO -> Watch.NOTHING
+        else -> Watch.SHEET
+    }
+
     private fun bindUseCases() {
         val p = provider ?: return
+        watching = watcher()
+        sheet.reset(); guide.sheetLine = null
         val sel = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
         val pv = Preview.Builder().setResolutionSelector(sel).build().also { it.setSurfaceProvider(preview.surfaceProvider) }
         val cap = ImageCapture.Builder()
@@ -555,18 +571,20 @@ class CameraActivity : BaseActivity() {
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 an.setAnalyzer(analysisExec) { img -> analyze(img) }
                 p.bindToLifecycle(this, lens, pv, an)
-            } else if (mode == BOOK && bookAuto) {
-                // page-turn watcher next to the photo use case (small frames are enough)
+            } else if (watching != Watch.NOTHING) {
+                // page turns or the edges of the paper, seen next to the photo use case (small frames are enough)
                 val an = ImageAnalysis.Builder()
                     .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                         .setResolutionStrategy(androidx.camera.core.resolutionselector.ResolutionStrategy(android.util.Size(640, 480),
                             androidx.camera.core.resolutionselector.ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 motion.reset()
-                an.setAnalyzer(analysisExec) { img -> watchPages(img) }
+                val turns = watching == Watch.PAGE_TURN
+                an.setAnalyzer(analysisExec) { img -> if (turns) watchPages(img) else watchSheet(img) }
                 try { p.bindToLifecycle(this, lens, pv, cap, an) } catch (e: Throwable) {
+                    // a camera without a third stream still takes photos
                     p.unbindAll()
-                    runOnUiThread { Toast.makeText(this, R.string.book_auto_unavailable, Toast.LENGTH_LONG).show() }
+                    if (turns) runOnUiThread { Toast.makeText(this, R.string.book_auto_unavailable, Toast.LENGTH_LONG).show() }
                     p.bindToLifecycle(this, lens, pv, cap)
                 }
             } else p.bindToLifecycle(this, lens, pv, cap)
@@ -611,12 +629,15 @@ class CameraActivity : BaseActivity() {
     private suspend fun handlePhoto(f: File) {
         when (mode) {
             // the review screen (or the editor) turns these photos into scanned pages
-            DOC -> { shots += f; if (!returnMode) finishShots() else updateDone() }
+            DOC -> { shots += f; if (!returnMode || single) finishShots() else updateDone() }
             BATCH -> { shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             TIME -> {
                 withContext(Dispatchers.IO) {
-                    val b = decode(f) ?: return@withContext
+                    var b = decode(f) ?: return@withContext
                     val text = SimpleDateFormat("yyyy-MM-dd  HH:mm", Locale.US).format(Date(f.lastModified()))
+                    // a sheet of paper is scanned first; other things stay a photo with its date
+                    try { ScanPage.corners(b)?.let { ScanPage.cut(b, it, paper = true) }?.let { b = ScanPage.clean(it, Prefs.scanLook) } }
+                    catch (e: Throwable) { android.util.Log.e("BSM", "time scan", e) }
                     FileUtil.saveBitmap(PdfTools.timestamp(b, text), f, quality = 92)
                 }
                 shots += f
@@ -640,10 +661,11 @@ class CameraActivity : BaseActivity() {
                 val dlg = DocTools.progress(this, R.string.enhancing)
                 try {
                     withContext(Dispatchers.Default) {
+                        // even light and white paper come from the review screen
                         straightenFile(f)
+                        if (examOption == EXAM_KEEP) return@withContext
                         val b = decode(f) ?: return@withContext
-                        val printed = if (examOption == EXAM_KEEP) b else Ink.remove(b, examOption == EXAM_PENCIL)
-                        FileUtil.saveBitmap(cleanBoard(printed), f, quality = 92)
+                        FileUtil.saveBitmap(Ink.remove(b, examOption == EXAM_PENCIL), f, quality = 95)
                     }
                 } finally { dlg.dismiss() }
                 shots += f
@@ -653,16 +675,11 @@ class CameraActivity : BaseActivity() {
             CONVERT -> { shots += f; taken() }
             ID -> {
                 if (idKinds[idKind].ratio == 0f) {
-                    withContext(Dispatchers.IO) {
-                        straightenFile(f)
-                        decode(f)?.let { FileUtil.saveBitmap(PdfTools.fullPage(it), f, quality = 92) }
-                    }
                     shots += f
                     finishShots()
                     return
                 }
-                val card = withContext(Dispatchers.IO) { decode(f)?.let { cropToGuide(it) } } ?: return
-                f.delete()
+                val card = scanCard(f) ?: return
                 if (idKinds[idKind].sides == 1) { saveIdCard(card, null); return }
                 val front = idFront
                 if (front == null) {
@@ -767,7 +784,7 @@ class CameraActivity : BaseActivity() {
                     com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
                         for (f in list) {
                             val clean = when (kind) {
-                                "pdf" -> ScanPage.scan(this@CameraActivity, Uri.fromFile(f), PaperScan.COLOR)
+                                "pdf" -> ScanPage.scan(this@CameraActivity, Uri.fromFile(f), PaperScan.MAGIC)
                                 "pptx" -> decode(f, 2600)   // slides keep their colours
                                 else -> { straightenFile(f); decode(f, 2600)?.let { cleanBoard(it) } }
                             } ?: continue
@@ -792,6 +809,83 @@ class CameraActivity : BaseActivity() {
                 dlg.dismiss()
                 Dialogs.message(this@CameraActivity, R.string.error, e.message ?: e.toString())
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- the paper's edges on the preview
+    /** The outline of the paper from frame to frame: moves smoothly and does not blink. */
+    private class Sheet {
+        private var shown: FloatArray? = null
+        private var other: FloatArray? = null
+        private var missed = 0
+        fun reset() { shown = null; other = null; missed = 0 }
+
+        /** [q]: corners seen in the newest frame (0..1), or null. Returns the corners to draw. */
+        fun next(q: FloatArray?): FloatArray? {
+            val old = shown
+            if (q == null) {
+                if (++missed > 3) reset()
+                return shown
+            }
+            missed = 0
+            fun far(a: FloatArray) = q.indices.maxOf { kotlin.math.abs(q[it] - a[it]) }
+            if (old == null) shown = q
+            else if (far(old) < 0.12f) { shown = FloatArray(8) { old[it] + (q[it] - old[it]) * 0.6f }; other = null }
+            else {
+                // a jump counts only when the next frame agrees
+                val o = other
+                if (o != null && far(o) < 0.12f) { shown = q; other = null } else other = q
+            }
+            return shown
+        }
+    }
+    private val sheet = Sheet()
+
+    private fun watchSheet(img: ImageProxy) {
+        try {
+            if (busy) return
+            val plane = img.planes[0]
+            val buf = plane.buffer; val stride = plane.rowStride
+            val step = kotlin.math.max(1, kotlin.math.max(img.width, img.height) / 320)
+            val w = img.width / step; val h = img.height / step
+            val turn = img.imageInfo.rotationDegrees
+            val rw = if (turn % 180 == 0) w else h; val rh = if (turn % 180 == 0) h else w
+            val lum = IntArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                // middle of a block of 2 x 2: less grain than a single pixel
+                val o = y * step * stride + x * step
+                val v = if (step == 1) buf.get(o).toInt() and 255 else
+                    ((buf.get(o).toInt() and 255) + (buf.get(o + 1).toInt() and 255) + (buf.get(o + stride).toInt() and 255) + (buf.get(o + stride + 1).toInt() and 255)) / 4
+                lum[when (turn) {
+                    90 -> x * rw + (rw - 1 - y)
+                    180 -> (rh - 1 - y) * rw + (rw - 1 - x)
+                    270 -> (rh - 1 - x) * rw + y
+                    else -> y * rw + x
+                }] = v
+            }
+            showSheet(lum, rw, rh)
+        } catch (_: Throwable) {
+        } finally { img.close() }
+    }
+
+    private fun showSheet(lum: IntArray, w: Int, h: Int) {
+        val q = DocDetect.quad(lum, w, h)
+        if (q != null) for (i in 0 until 4) { q[2 * i] /= w; q[2 * i + 1] /= h }
+        runOnUiThread { if (watching == Watch.SHEET && !busy) guide.sheetLine = sheet.next(q?.takeIf { guide.accepts(it) }) }
+    }
+
+    /** Emulator test: the outline on a picture shown in place of the preview. */
+    private fun testOutline(f: File) {
+        val b = decode(f, 1600) ?: return
+        val k = 320f / kotlin.math.max(b.width, b.height)
+        val s = Bitmap.createScaledBitmap(b, (b.width * k).toInt(), (b.height * k).toInt(), true)
+        val px = IntArray(s.width * s.height); s.getPixels(px, 0, s.width, 0, 0, s.width, s.height)
+        for (i in px.indices) px[i] = (Color.red(px[i]) * 77 + Color.green(px[i]) * 150 + Color.blue(px[i]) * 29) shr 8
+        guide.background = android.graphics.drawable.BitmapDrawable(resources, b).apply { gravity = Gravity.FILL }
+        guide.post {
+            watching = Watch.SHEET
+            guide.fitBackground()
+            analysisExec.execute { showSheet(px, s.width, s.height) }
         }
     }
 
@@ -848,9 +942,55 @@ class CameraActivity : BaseActivity() {
         finishShots()
     }
 
-    /** Cuts the part of the photo that was inside the card guide on screen. */
-    private fun cropToGuide(b: Bitmap): Bitmap {
-        val g = guide.guideRect() ?: return b
+    /** The card on the photo [f], cut along its edges, straight and evenly lit; shows how it is scanned. Deletes [f]. */
+    private suspend fun scanCard(f: File, framed: Boolean = true): Bitmap? {
+        val photo = withContext(Dispatchers.IO) { decode(f) } ?: return null
+        f.delete()
+        val (q, flat) = withContext(Dispatchers.Default) { cardOf(photo, framed) }
+        val stage = ScanAnimView(this)
+        addContentView(stage, FrameLayout.LayoutParams(-1, -1))
+        try {
+            stage.show(photo, q, getString(R.string.scan_working))
+            val clean = withContext(Dispatchers.Default) {
+                val px = IntArray(flat.width * flat.height)
+                flat.getPixels(px, 0, flat.width, 0, 0, flat.width, flat.height)
+                PaperScan.card(px, flat.width, flat.height)
+                Bitmap.createBitmap(px, flat.width, flat.height, Bitmap.Config.ARGB_8888)
+            }
+            stage.flatten(flat, 420)
+            stage.sweep(clean, 1000)
+            return clean
+        } finally { stage.animate().alpha(0f).setDuration(220).withEndAction { (stage.parent as? ViewGroup)?.removeView(stage) }.start() }
+    }
+
+    /** Corners of the card on the photo and the card cut out; what was inside the frame when its edges are not clear. */
+    private fun cardOf(b: Bitmap, framed: Boolean): Pair<FloatArray, Bitmap> {
+        val all = android.graphics.Rect(0, 0, b.width, b.height)
+        val wide = if (framed) guideOn(b, 0.07f) else all
+        if (wide != null) try {
+            val frame = Bitmap.createBitmap(b, wide.left, wide.top, wide.width(), wide.height())
+            ScanPage.corners(frame)?.let { q ->
+                val (w, h) = DocDetect.outSize(q)
+                val ratio = w.toFloat() / h
+                // only an outline of the size and shape of the card: a dark band at its top must not be cut off
+                if (w * h > (if (framed) 0.5f else 0.1f) * frame.width * frame.height && kotlin.math.abs(ratio / guide.cardRatio - 1) < 0.07f)
+                    ScanPage.cut(frame, q, paper = false)?.let { c ->
+                        return FloatArray(8) { q[it] + if (it % 2 == 0) wide.left else wide.top } to c
+                    }
+            }
+        } catch (e: Throwable) { android.util.Log.e("BSM", "card", e) }
+        val g = (if (framed) guideOn(b) else null) ?: all
+        val l = g.left.toFloat(); val t = g.top.toFloat(); val r = g.right.toFloat(); val u = g.bottom.toFloat()
+        return floatArrayOf(l, t, r, t, r, u, l, u) to Bitmap.createBitmap(b, g.left, g.top, g.width(), g.height())
+    }
+
+    /** Cuts the part of the photo that was inside the guide on screen. */
+    private fun cropToGuide(b: Bitmap): Bitmap = guideOn(b)?.let { Bitmap.createBitmap(b, it.left, it.top, it.width(), it.height()) } ?: b
+
+    /** The guide on the screen in pixels of the photo [b], with [more] of its width around it. */
+    private fun guideOn(b: Bitmap, more: Float = 0f): android.graphics.Rect? {
+        val g = guide.guideRect() ?: return null
+        g.inset(-g.width() * more, -g.width() * more)
         // the preview shows the whole photo fitted (FIT_CENTER) in the view
         val vw = guide.width.toFloat(); val vh = guide.height.toFloat()
         val k = min(vw / b.width, vh / b.height)
@@ -859,7 +999,7 @@ class CameraActivity : BaseActivity() {
         val t = ((g.top - oy) / k).toInt().coerceIn(0, b.height - 1)
         val r = ((g.right - ox) / k).toInt().coerceIn(l + 1, b.width)
         val bt = ((g.bottom - oy) / k).toInt().coerceIn(t + 1, b.height)
-        return Bitmap.createBitmap(b, l, t, r - l, bt - t)
+        return android.graphics.Rect(l, t, r, bt)
     }
 
     private fun finishShots() {
@@ -885,8 +1025,11 @@ class CameraActivity : BaseActivity() {
             setResult(RESULT_OK, Intent().putStringArrayListExtra(RESULT_PATHS, paths))
         } else {
             startActivity(Intent(this, ScanReviewActivity::class.java).putStringArrayListExtra(ScanReviewActivity.EXTRA_IMAGES, paths)
-                // cards, portraits, boards and photos with a date are finished pictures
-                .putExtra(ScanReviewActivity.EXTRA_KEEP, mode != DOC && mode != BATCH && mode != BOOK))
+                // cards on their sheet, portraits, boards and photos with a date are finished pictures
+                .putExtra(ScanReviewActivity.EXTRA_KEEP, mode == PHOTO || mode == BOARD || mode == TIME || (mode == ID && idKinds[idKind].ratio > 0))
+                .putExtra(ScanReviewActivity.EXTRA_FROM, mode).putExtra(ScanReviewActivity.EXTRA_OPTION, if (mode == ID) idKind else -1)
+                // exam papers are cut out already
+                .putExtra(ScanReviewActivity.EXTRA_CUT, mode != EXAM))
         }
         finish()
     }
@@ -894,9 +1037,14 @@ class CameraActivity : BaseActivity() {
     private fun launchSmart() {
         try {
             val o = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
-                .setGalleryImportAllowed(true)
+                .setGalleryImportAllowed(Prefs.scanGallery)
                 .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-                .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL).build()
+                .setScannerMode(when (Prefs.scanMode) {
+                    "base" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE
+                    "filter" -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER
+                    else -> com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL
+                })
+                .apply { if (Prefs.scanPageLimit > 0) setPageLimit(Prefs.scanPageLimit) }.build()
             com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(o).getStartScanIntent(this)
                 .addOnSuccessListener { s -> smartScan.launch(androidx.activity.result.IntentSenderRequest.Builder(s).build()) }
                 .addOnFailureListener { Toast.makeText(this, R.string.smart_unavailable, Toast.LENGTH_LONG).show() }
@@ -930,9 +1078,8 @@ class CameraActivity : BaseActivity() {
                             }
                             if (f.length() == 0L) continue
                             if (mode == ID && idKinds[idKind].ratio > 0) {
-                                // a picked picture is used whole as one side of the card
-                                val b = withContext(Dispatchers.IO) { decode(f) } ?: continue
-                                f.delete()
+                                // one side of the card: cut out when its edges are seen, else the whole picture
+                                val b = scanCard(f, framed = false) ?: continue
                                 if (idKinds[idKind].sides == 1) { saveIdCard(b, null); return@launch }
                                 val front = idFront
                                 if (front == null) { idFront = b; hint.setText(R.string.cam_hint_id_back) } else { saveIdCard(front, b); return@launch }
@@ -943,7 +1090,7 @@ class CameraActivity : BaseActivity() {
                                 try { handlePhoto(f) } finally { busy = false }
                             }
                         }
-                        if (mode == DOC && !returnMode) finishShots() else updateDone()
+                        if (mode == DOC && (!returnMode || single)) finishShots() else updateDone()
                     }
                 }
             } catch (e: Throwable) {
@@ -1053,6 +1200,14 @@ class GuideView(ctx: Context) : View(ctx) {
     /** Number of card sides on the small drawing of the finished sheet; 0 hides it. */
     var sheet = 0
         set(v) { field = v; invalidate() }
+    /** Corners of the paper seen by the camera, as parts (0..1) of the picture; null when there is none. */
+    var sheetLine: FloatArray? = null
+        set(v) { if (field == null && v == null) return; field = v; invalidate() }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(ctx, R.color.scan_line); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND
+        strokeWidth = 2.5f * ctx.resources.displayMetrics.density
+    }
+    private val inside = Paint().apply { color = (ContextCompat.getColor(ctx, R.color.scan_line) and 0xFFFFFF) or 0x14000000 }
     private val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeWidth = ctx.resources.displayMetrics.density }
     private val dim = Paint().apply { color = 0x88000000.toInt() }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1081,6 +1236,36 @@ class GuideView(ctx: Context) : View(ctx) {
         val w = width.toFloat(); val h = height.toFloat()
         val k = min(w / 3f, h / 4f)
         return RectF((w - 3 * k) / 2, (h - 4 * k) / 2, (w + 3 * k) / 2, (h + 4 * k) / 2)
+    }
+
+    /** With a card frame on the screen only an outline that fills the frame is shown. */
+    fun accepts(q: FloatArray): Boolean {
+        val g = guideRect() ?: return true
+        val p = pictureRect()
+        val xs = (0 until 4).map { p.left + q[2 * it] * p.width() }; val ys = (0 until 4).map { p.top + q[2 * it + 1] * p.height() }
+        val r = RectF(xs.min(), ys.min(), xs.max(), ys.max())
+        val m = g.width() * 0.08f
+        return r.left > g.left - m && r.right < g.right + m && r.top > g.top - m && r.bottom < g.bottom + m && r.width() * r.height() > 0.5f * g.width() * g.height() &&
+            kotlin.math.abs(r.width() / r.height() / (g.width() / g.height()) - 1) < 0.1f
+    }
+
+    /** Emulator test: puts the background picture where the preview would be. */
+    fun fitBackground() {
+        val b = (background as? android.graphics.drawable.BitmapDrawable) ?: return
+        val r = pictureRect()
+        background = android.graphics.drawable.InsetDrawable(b, r.left.toInt(), r.top.toInt(), (width - r.right).toInt(), (height - r.bottom).toInt())
+    }
+
+    private fun drawSheetLine(c: Canvas) {
+        val q = sheetLine ?: return
+        val r = pictureRect()
+        val p = Path()
+        for (i in 0 until 4) {
+            val x = r.left + q[2 * i] * r.width(); val y = r.top + q[2 * i + 1] * r.height()
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+        }
+        p.close()
+        c.drawPath(p, inside); c.drawPath(p, edge)
     }
 
     private fun drawGrid(c: Canvas) {
@@ -1121,7 +1306,7 @@ class GuideView(ctx: Context) : View(ctx) {
             return
         }
         val r = guideRect()
-        if (r == null) { if (sheet > 0) drawSheet(c); return }
+        if (r == null) { drawSheetLine(c); if (sheet > 0) drawSheet(c); return }
         val rr = 18 * resources.displayMetrics.density
         val p = Path().apply {
             addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
@@ -1137,5 +1322,6 @@ class GuideView(ctx: Context) : View(ctx) {
             return
         }
         c.drawRoundRect(r, rr, rr, line)
+        drawSheetLine(c)
     }
 }

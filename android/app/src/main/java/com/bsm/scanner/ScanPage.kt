@@ -96,6 +96,16 @@ object ScanPage {
         return out
     }
 
+    /** A small picture [b] in the look [look], as large as it is; [b] itself does not change. */
+    fun sample(b: Bitmap, look: Int): Bitmap {
+        if (look == ORIGINAL) return b
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        PaperScan.clean(px, w, h, look)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
     /** The whole way from a photo to a scanned page, or null when it is not a picture. */
     fun scan(ctx: Context, uri: Uri, look: Int): Bitmap? = load(ctx, uri)?.let { if (look == ORIGINAL) it else clean(flat(it), look) }
 

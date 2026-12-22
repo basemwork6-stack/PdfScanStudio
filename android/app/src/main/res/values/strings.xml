@@ -51,7 +51,6 @@
     <string name="scan_saved_pdf">Scan saved to Downloads/BSM Scanner (%1$d pages in one file).</string>
     <string name="scan_saved_images">%1$d image(s) saved to %2$s.</string>
     <string name="make_pdf">Make PDF</string>
-    <string name="scanner_unavailable">Document scanner is not available on this device; using the camera.</string>
     <string name="saved_in_downloads">Saved to %2$s/%1$s</string>
     <string name="scanned_pages">Scanned pages</string>
     <string name="scan_review_hint">Tap a page to view it full screen. Long-press and drag to reorder.</string>
@@ -64,7 +63,6 @@
     <string name="scan_not_saved">The scanned pages are not saved yet.</string>
     <string name="n_pages">%1$d pages</string>
     <string name="open_in_editor">Open in editor</string>
-    <string name="view_size">Page size: large / medium</string>
     <string name="select">Select</string>
     <string name="select_all">Select all</string>
     <string name="select_none">Clear selection</string>
@@ -583,14 +581,24 @@
     <string name="convert_pdf">To PDF</string>
     <string name="convert_table">Picture to table</string>
     <string name="storage_needed">The file cannot be saved because the storage permission is off. Allow it in the phone\'s settings: Apps > BSM Scanner > Permissions.</string>
-    <string name="look_color">Colour scan</string>
-    <string name="look_gray">Grey scan</string>
+    <string name="look_color">No shadow</string>
+    <string name="look_gray">Grey</string>
     <string name="look_bw">Black and white</string>
-    <string name="look_original">Original photo</string>
+    <string name="look_original">Original</string>
     <string name="page_look">Look of the page</string>
     <string name="scan_working">Scanning the page…</string>
     <string name="scan_working_n">Scanning page %1$d of %2$d…</string>
     <string name="scan_from_camera">Camera</string>
     <string name="crop_corners">Edges of the page</string>
     <string name="cannot_open_image">The picture could not be opened.</string>
+    <string name="look_magic">Magic</string>
+    <string name="compare">Compare</string>
+    <string name="compare_original">Before scanning</string>
+    <string name="retake">Retake</string>
+    <string name="view_pages">One page / all pages</string>
+    <string name="apply_all_pages">All pages</string>
+    <string name="look_applied">Applied to this page.</string>
+    <string name="rename_scan">File name</string>
+    <string name="previous_page">Previous page</string>
+    <string name="next_page">Next page</string>
 </resources>

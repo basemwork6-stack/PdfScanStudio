@@ -6,6 +6,9 @@
     <color name="accent">#E5383B</color>
     <color name="launcher_bg">#B3121B</color>
     <color name="canvas_bg">#ECE8E8</color>
+    <!-- edges of the paper on the camera, and the line of the scanner -->
+    <color name="scan_line">#FF4655</color>
+    <color name="scan_dark">#1A1516</color>
     <color name="card_tint_1">#FCE9EA</color>
     <color name="card_tint_2">#E3F7F5</color>
     <color name="card_tint_3">#FFF1E6</color>
