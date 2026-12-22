@@ -147,7 +147,6 @@ class OfficePage(QWidget):
             self.view.setUrl(QUrl(self.url))
             self.box.show()
             QTimer.singleShot(12000, lambda: self._late(doc))
-            QTimer.singleShot(0, self._wake)
         self._title()
 
     def _late(self, doc):
@@ -158,17 +157,6 @@ class OfficePage(QWidget):
             self.box.deleteLater()   # owns the view
             self.view = self.box = None
             self._external()
-
-    def showEvent(self, e):
-        super().showEvent(e)
-        QTimer.singleShot(0, self._wake)
-
-    def _wake(self):
-        """Makes Windows draw the web view again after its page was hidden."""
-        if self.view is not None and self.box.isVisible():
-            size = self.box.size()
-            self.box.resize(size.width(), size.height() - 1)
-            self.box.resize(size)
 
     def _external(self):
         self.note.setText(tr("فُتح المحرر في متصفح الإنترنت لأن مكوّن العرض WebView2 غير متوفر على هذا الجهاز. "
