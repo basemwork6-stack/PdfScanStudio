@@ -139,20 +139,36 @@ class OfficePage(QWidget):
             self._external()
         else:
             self.note.hide()
-            self.view = cls()
+            if self.view is None:   # one view serves every document: the next one opens at once
+                self.view = cls()
+                self.box = QWidget.createWindowContainer(self.view, self.host)
+                self.box.setFocusPolicy(Qt.StrongFocus)
+                self.host_lay.addWidget(self.box, 10)
             self.view.setUrl(QUrl(self.url))
-            self.box = QWidget.createWindowContainer(self.view, self.host)
-            self.box.setFocusPolicy(Qt.StrongFocus)
-            self.host_lay.addWidget(self.box, 10)
-            doc_ = doc
-            QTimer.singleShot(12000, lambda: self._late(doc_))
+            self.box.show()
+            QTimer.singleShot(12000, lambda: self._late(doc))
+            QTimer.singleShot(0, self._wake)
         self._title()
 
     def _late(self, doc):
         """The view stayed empty: WebView2 is missing or broken on this computer."""
         if self.doc is doc and self.view is not None and not self.ready:
-            self._remove_view()
+            self.host_lay.removeWidget(self.box)
+            self.box.hide()
+            self.box.deleteLater()   # owns the view
+            self.view = self.box = None
             self._external()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        QTimer.singleShot(0, self._wake)
+
+    def _wake(self):
+        """Makes Windows draw the web view again after its page was hidden."""
+        if self.view is not None and self.box.isVisible():
+            size = self.box.size()
+            self.box.resize(size.width(), size.height() - 1)
+            self.box.resize(size)
 
     def _external(self):
         self.note.setText(tr("فُتح المحرر في متصفح الإنترنت لأن مكوّن العرض WebView2 غير متوفر على هذا الجهاز. "
@@ -160,15 +176,9 @@ class OfficePage(QWidget):
         self.note.show()
         QDesktopServices.openUrl(QUrl(self.url))
 
-    def _remove_view(self):
-        if self.view is not None:
-            self.box.hide()
-            self.host_lay.removeWidget(self.box)
-            self.box.deleteLater()   # owns the view
-            self.view = self.box = None
-
     def _drop(self):
-        self._remove_view()
+        if self.view is not None:
+            self.view.setUrl(QUrl("about:blank"))
         if self.server:
             self.server.stop()
         self.server = self.doc = None
