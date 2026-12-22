@@ -1,6 +1,6 @@
 """Photos of paper (phone camera, pictures from a chat) made to look like pages from the glass of a
 printer's scanner: the sheet cut out and straight, even light, white paper, crisp text, colours kept.
-The same steps as PaperScan.kt and DocDetect.kt of the Android app."""
+The same steps as PaperScan.kt and DocDetect.kt (and Unwarp.kt for bent paper) of the Android app."""
 from __future__ import annotations
 
 import math
@@ -174,13 +174,43 @@ def corners(img: np.ndarray):
     return ((mid + (best - mid) * 0.992 + 0.5) / f).astype(np.float32)   # a hair inside the paper
 
 
+def page(img: np.ndarray):
+    """The sheet of paper in the photo, flat and straight also when it is bent, or None when there is none."""
+    from . import unwarp
+    q = corners(img)
+    side = max(img.shape[:2])
+    k = min(1.0, 1600 / side)
+    small = cv2.resize(img, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else img
+    try:
+        m = unwarp.find(small, None if q is None else q * k)
+    except (cv2.error, ArithmeticError, ValueError, np.linalg.LinAlgError):
+        m = None
+    # a flat sheet is cut out by its corners alone
+    if m is None or not (m.bend > (0.006 if q is None else 0.004) or (q is None and m.edges)):
+        return None if q is None else cut(img, q)
+    # as large as its longest row on the photo
+    w = float(np.linalg.norm(np.diff(m.at, axis=1), axis=2).sum(axis=1).max()) / k
+    h = w * m.ratio
+    if m.edges:
+        w, h = _a4(w, h)
+    if min(w, h) < 200:
+        return None if q is None else cut(img, q)
+    f = min(1.0, PAGE / max(w, h))
+    return unwarp.flatten(img, m, k, round(w * f), round(h * f))
+
+
+def _a4(w, h):
+    """The size of a page: exactly the shape of A4 when it is nearly that."""
+    if abs(max(w, h) / min(w, h) / math.sqrt(2) - 1) <= 0.1:
+        return (w, w * math.sqrt(2)) if h >= w else (h * math.sqrt(2), h)
+    return w, h
+
+
 def cut(img: np.ndarray, q: np.ndarray) -> np.ndarray:
     """The page between the corners, straight; nearly A4 becomes exactly A4."""
     def d(a, b):
         return float(np.linalg.norm(q[a] - q[b]))
-    w, h = max(d(0, 1), d(3, 2)), max(d(0, 3), d(1, 2))
-    if abs(max(w, h) / min(w, h) / math.sqrt(2) - 1) <= 0.1:
-        w, h = (w, w * math.sqrt(2)) if h >= w else (h * math.sqrt(2), h)
+    w, h = _a4(max(d(0, 1), d(3, 2)), max(d(0, 3), d(1, 2)))
     k = min(1.0, PAGE / max(w, h))
     w, h = round(w * k), round(h * k)
     m = cv2.getPerspectiveTransform(q, np.array([[0, 0], [w, 0], [w, h], [0, h]], np.float32))
@@ -341,9 +371,9 @@ def scan(img: np.ndarray, look: str = "color") -> np.ndarray:
         img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     elif img.shape[2] == 4:
         img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-    q = corners(img)
-    if q is not None:
-        img = cut(img, q)
+    sheet = page(img)
+    if sheet is not None:
+        img = sheet
     side = max(img.shape[:2])
     if side < SMALL:
         k = min(2.5, SMALL / side)
@@ -351,4 +381,4 @@ def scan(img: np.ndarray, look: str = "color") -> np.ndarray:
     elif side > PAGE:
         img = cv2.resize(img, None, fx=PAGE / side, fy=PAGE / side, interpolation=cv2.INTER_AREA)
     out = clean(img, look)
-    return out if q is not None else deskew(out)
+    return out if sheet is not None else deskew(out)

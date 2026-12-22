@@ -26,8 +26,10 @@ object Unwarp {
      * [edges]: the edges of the sheet were seen, so the page ends there.
      */
     class Mesh(val nx: Int, val ny: Int, val at: FloatArray, val ratio: Float, val bend: Float, val edges: Boolean) {
-        /** Colour of the empty paper in the rows made last. */
-        internal var paper = -1
+        /** Colour of the empty paper on the left and on the right of the row made last (red, green, blue of each). */
+        internal val paper = FloatArray(6) { -1f }
+        /** Rows at the top that the photo does not show at all, and the colour for them. */
+        internal var blank = 0; internal var top = -1
     }
 
     private const val NX = 43; private const val NY = 61
@@ -147,14 +149,18 @@ object Unwarp {
             val near = ArrayList<Int>()
             for (i in max(0, a0 - 60) until a0) near += out[i]
             for (i in x until min(ow, x + 60)) if (out[i] != 0) near += out[i]
-            var c = m.paper
+            val side = if (a0 + x > ow) 1 else 0
+            val o = 3 * side
             if (near.size >= 20) {
                 val best = near.sortedByDescending { grey(it) }.subList(near.size / 10, near.size / 2)
-                fun mean(s: Int) = best.sumOf { (it shr s) and 255 } / best.size
-                val n = (255 shl 24) or (mean(16) shl 16) or (mean(8) shl 8) or mean(0)
-                // not from a printed line that runs out of the photo
-                if (c == -1 || grey(n) > 0.93f * grey(c)) { c = n; m.paper = n }
+                val n = FloatArray(3) { c -> best.sumOf { (it shr (16 - 8 * c)) and 255 } / best.size.toFloat() }
+                // it changes slowly, so that a printed line that runs out of the photo leaves no trace
+                val first = m.paper[o] < 0 || n[1] > 1.07f * m.paper[o + 1]
+                for (c in 0..2) m.paper[o + c] = if (first) n[c] else m.paper[o + c] + (n[c] - m.paper[o + c]).coerceIn(-0.4f, 0.4f)
+                if (y > 0 && m.blank == y) m.top = (255 shl 24) or (n[0].toInt() shl 16) or (n[1].toInt() shl 8) or n[2].toInt()
             }
+            val c = if (m.paper[o] < 0) -1 else (255 shl 24) or (m.paper[o].toInt() shl 16) or (m.paper[o + 1].toInt() shl 8) or m.paper[o + 2].toInt()
+            if (c == -1 && a0 == 0 && x == ow) m.blank = y + 1
             for (i in a0 until x) out[i] = c
         }
     }

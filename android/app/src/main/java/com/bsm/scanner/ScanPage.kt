@@ -99,6 +99,7 @@ object ScanPage {
         val ow = (pw * k).roundToInt(); val oh = (ph * k).roundToInt()
         val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
         val rows = 32
+        m.paper.fill(-1f); m.blank = 0; m.top = -1
         val done = IntArray(ow * rows); val line = IntArray(ow)
         var part = IntArray(0)
         var y = 0
@@ -120,6 +121,7 @@ object ScanPage {
             out.setPixels(done, 0, ow, 0, y, ow, n)
             y += n
         }
+        if (m.blank > 0) Canvas(out).drawRect(0f, 0f, ow.toFloat(), m.blank.toFloat(), Paint().apply { color = m.top })
         return out
     }
 

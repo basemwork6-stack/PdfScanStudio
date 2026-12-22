@@ -20,7 +20,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "3.7"
+VERSION = "3.8"
 
 # suggestions and more programs: the developer's contacts
 CONTACT_WHATSAPP = "774728689"          # as Basem wrote it

@@ -117,6 +117,15 @@ assert _q is not None
 _pg = paper_scan.scan(_ph)
 assert (_pg.min(axis=2) > 250).mean() > 0.6 and (_pg.max(axis=2) < 80).mean() > 0.01, "paper is not white or ink not dark"
 assert (_pg[:20].min(axis=2) > 240).mean() > 0.98 and (_pg[-20:].min(axis=2) > 240).mean() > 0.98, "table left at the edge"
+# a bent sheet becomes flat
+from app.core import unwarp
+_ph = cv2.imread(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "android", "ci", "bent_photo.jpg"))
+_m = unwarp.find(cv2.resize(_ph, None, fx=0.8, fy=0.8, interpolation=cv2.INTER_AREA))
+assert _m is not None and _m.edges and _m.bend > 0.01 and abs(_m.ratio - 1.414) < 0.03, _m
+_pg = paper_scan.scan(_ph)
+_m2 = unwarp.find(cv2.resize(_pg, None, fx=0.7, fy=0.7, interpolation=cv2.INTER_AREA))
+print("bent sheet: %.4f -> %.4f" % (_m.bend, _m2.bend))
+assert _m2.bend < 0.003, "still bent"
 assert paper_scan.scan(np.full((300, 200, 3), 90, np.uint8)).ndim == 3
 if sys.platform == "win32" and ocr.available():
     _o = np.full((120, 700, 3), 255, np.uint8)
