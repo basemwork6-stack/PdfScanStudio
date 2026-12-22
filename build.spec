@@ -1,6 +1,7 @@
 # PyInstaller spec — builds dist/BSMScanner/ (one-folder build: starts much faster than one-file)
 # usage:  pyinstaller build.spec
 import glob
+import os
 from PyInstaller.utils.hooks import collect_data_files
 
 excluded = [
@@ -45,6 +46,10 @@ a = Analysis(
     excludes=excluded,
     noarchive=False,
 )
+# the part of Qt that shows Windows' web view (the editor of Word, Excel and PowerPoint files) is a plugin PyInstaller does not know
+import PySide6
+_plugin = glob.glob(os.path.join(os.path.dirname(PySide6.__file__), "plugins", "webview", "qtwebview_webview2.dll"))
+a.binaries += [(os.path.join("PySide6", "plugins", "webview", os.path.basename(p)), p, "BINARY") for p in _plugin]
 a.binaries = [b for b in a.binaries if keep(b)]
 a.datas = [d for d in a.datas if keep(d)]
 pyz = PYZ(a.pure, a.zipped_data)
