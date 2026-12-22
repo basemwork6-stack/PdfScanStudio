@@ -228,6 +228,27 @@ class ScanReviewActivity : BaseActivity() {
         }
     }
 
+    private fun removeInk(i: Int) = Ink.ask(this) { pencil ->
+        val f = pages[i]
+        val dlg = DocTools.progress(this, R.string.removing)
+        lifecycleScope.launch {
+            try {
+                val changed = withContext(Dispatchers.Default) {
+                    val b = BitmapFactory.decodeFile(f.path) ?: return@withContext false
+                    val patch = Ink.patch(b, pencil) ?: return@withContext false
+                    val r = b.copy(Bitmap.Config.ARGB_8888, true); b.recycle()
+                    android.graphics.Canvas(r).drawBitmap(patch, 0f, 0f, null)
+                    FileUtil.saveBitmap(r, f, quality = 95)
+                    patch.recycle(); r.recycle()
+                    true
+                }
+                if (changed) touched(i) else Toast.makeText(this@ScanReviewActivity, R.string.ink_none, Toast.LENGTH_LONG).show()
+            } catch (e: Throwable) {
+                Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
+            } finally { dlg.dismiss() }
+        }
+    }
+
     private fun delete(i: Int) {
         MaterialAlertDialogBuilder(this).setMessage(getString(R.string.delete_page_q, i + 1))
             .setPositiveButton(R.string.delete) { _, _ ->
@@ -475,6 +496,7 @@ class ScanReviewActivity : BaseActivity() {
             v.findViewById<View>(R.id.rotate).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { rotate(it) } }
             v.findViewById<View>(R.id.edit).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { edit(it) } }
             v.findViewById<View>(R.id.enhance).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { clarify(it) } }
+            v.findViewById<View>(R.id.ink).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { removeInk(it) } }
             v.findViewById<View>(R.id.delete).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { delete(it) } }
             h.img.setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { preview(it) } }
             h.check.setOnClickListener {

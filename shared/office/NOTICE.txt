@@ -1,0 +1,2 @@
+The icons in icons.js are from Material Design Icons (https://pictogrammers.com), Apache License 2.0.
+blank.pptx is made from the default template of python-pptx (MIT License).

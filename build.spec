@@ -1,6 +1,7 @@
 # PyInstaller spec — builds dist/BSMScanner/ (one-folder build: starts much faster than one-file)
 # usage:  pyinstaller build.spec
 import glob
+import os
 from PyInstaller.utils.hooks import collect_data_files
 
 excluded = [
@@ -16,7 +17,7 @@ excluded = [
 
 # files that are never used by this app (big Qt parts, software OpenGL, translations ...)
 DROP = ("opengl32sw", "d3dcompiler", "qt6quick", "qt6qml", "qt6pdf", "qt6network", "qt6opengl", "qt6svg",
-        "qt6virtualkeyboard", "qt6webengine", "qt6multimedia", "qt6charts", "qt6designer", "qt6dbus",
+        "qt6virtualkeyboard", "qt6webengine", "qtwebview_webengine", "qt6webviewquick", "qt6multimedia", "qt6charts", "qt6designer", "qt6dbus",
         "/translations/", "qtvirtualkeyboard", "qwebgl", "qminimal", "qoffscreen",
         "qdirect2d", "qnetworklistmanager", "qtuiotouchplugin", "qsvg", "qpdf", "qtiff", "qwebp", "qicns",
         "qtga", "qwbmp", "qcertonly", "qschannel", "qopensslbackend",
@@ -31,6 +32,7 @@ datas = [(f, "models") for f in glob.glob("models/*.pb")]
 datas += [("assets/icon.ico", "assets"), ("assets/splash.png", "assets")]
 datas += [(f, "assets/fonts") for f in glob.glob("assets/fonts/*")]
 datas += [(f, "assets/templates") for f in glob.glob("assets/templates/*")]
+datas += [(f, "shared/office") for f in glob.glob("shared/office/*")]   # Word/Excel/PowerPoint editor page
 datas += collect_data_files("qtawesome")
 
 a = Analysis(
@@ -38,12 +40,16 @@ a = Analysis(
     pathex=["."],
     datas=datas,
     hiddenimports=["win32com", "win32com.client", "pythoncom", "pywintypes", "onnxruntime", "app.core.translations_en",
-                   "segno", "winrt.system", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
+                   "PySide6.QtWebView", "segno", "winrt.system", "winrt.windows.media.ocr", "winrt.windows.graphics.imaging",
                    "winrt.windows.globalization", "winrt.windows.foundation", "winrt.windows.foundation.collections",
                    "winrt.windows.storage.streams"],
     excludes=excluded,
     noarchive=False,
 )
+# the part of Qt that shows Windows' web view (the editor of Word, Excel and PowerPoint files) is a plugin PyInstaller does not know
+import PySide6
+_plugin = glob.glob(os.path.join(os.path.dirname(PySide6.__file__), "plugins", "webview", "qtwebview_webview2.dll"))
+a.binaries += [(os.path.join("PySide6", "plugins", "webview", os.path.basename(p)), p, "BINARY") for p in _plugin]
 a.binaries = [b for b in a.binaries if keep(b)]
 a.datas = [d for d in a.datas if keep(d)]
 pyz = PYZ(a.pure, a.zipped_data)

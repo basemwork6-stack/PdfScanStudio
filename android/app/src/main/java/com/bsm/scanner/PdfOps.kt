@@ -21,7 +21,10 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
-import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceGray
+import com.tom_roush.pdfbox.pdmodel.graphics.color.PDDeviceRGB
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
 import java.io.FileOutputStream
@@ -86,8 +89,46 @@ object PdfOps {
         return if (norm(page.rotation) % 180 == 90) Pair(cb.height, cb.width) else Pair(cb.width, cb.height)
     }
 
+    /**
+     * A picture with transparency. The colour of its edges is carried on under the transparent part: viewers mix
+     * neighbouring pixels when they scale it, and black there would show as a thin grey outline.
+     */
+    private fun lossless(doc: PDDocument, b: Bitmap): PDImageXObject {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val alpha = ByteArray(w * h) { (px[it] ushr 24).toByte() }
+        val filled = BooleanArray(w * h) { alpha[it].toInt() != 0 }
+        repeat(2) {
+            val old = filled.copyOf()
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                if (old[i]) continue
+                val from = when {
+                    x > 0 && old[i - 1] -> i - 1
+                    x < w - 1 && old[i + 1] -> i + 1
+                    y > 0 && old[i - w] -> i - w
+                    y < h - 1 && old[i + w] -> i + w
+                    else -> continue
+                }
+                px[i] = px[from]; filled[i] = true
+            }
+        }
+        val rgb = ByteArray(w * h * 3)
+        for (i in px.indices) {
+            rgb[i * 3] = (px[i] shr 16).toByte(); rgb[i * 3 + 1] = (px[i] shr 8).toByte(); rgb[i * 3 + 2] = px[i].toByte()
+        }
+        fun packed(data: ByteArray) = java.io.ByteArrayInputStream(java.io.ByteArrayOutputStream().also { o ->
+            java.util.zip.DeflaterOutputStream(o).use { it.write(data) }
+        }.toByteArray())
+        val img = PDImageXObject(doc, packed(rgb), COSName.FLATE_DECODE, w, h, 8, PDDeviceRGB.INSTANCE)
+        if (alpha.any { it.toInt() != -1 })
+            img.cosObject.setItem(COSName.SMASK, PDImageXObject(doc, packed(alpha), COSName.FLATE_DECODE, w, h, 8, PDDeviceGray.INSTANCE))
+        return img
+    }
+
     /** Draws an overlay bitmap (covering the whole rendered page) on top of the page content. */
-    fun stamp(doc: PDDocument, page: PDPage, ov: Bitmap) {
+    fun stamp(doc: PDDocument, page: PDPage, ov: Bitmap, photo: Boolean = false) {
         val w = ov.width; val h = ov.height
         val px = IntArray(w * h)
         ov.getPixels(px, 0, w, 0, 0, w, h)
@@ -101,7 +142,7 @@ object PdfOps {
         if (r < 0) return
         r++; b++
         val sub = Bitmap.createBitmap(ov, l, t, r - l, b - t)
-        val img = LosslessFactory.createFromImage(doc, sub)
+        val img = if (photo) JPEGFactory.createFromImage(doc, sub, 0.9f) else lossless(doc, sub)
         val (wd, hd) = displaySize(page)
         val sx = wd / w; val sy = hd / h
         val m = displayToUser(page.cropBox, page.rotation)
@@ -133,7 +174,14 @@ object PdfOps {
             val all = (0 until doc.numberOfPages).map { doc.getPage(it) }
             for (ps in pages) {
                 val page = all[ps.origIndex]
-                overlayFor(ps)?.let { ov -> stamp(doc, page, ov); ov.recycle() }
+                overlayFor(ps)?.let { ov ->
+                    if (ps.flat) {
+                        page.setContents(com.tom_roush.pdfbox.pdmodel.common.PDStream(doc))
+                        page.resources = com.tom_roush.pdfbox.pdmodel.PDResources()
+                        page.annotations = emptyList()
+                    }
+                    stamp(doc, page, ov, ps.flat); ov.recycle()
+                }
                 ps.crop?.let { applyCrop(page, it) }
                 if (ps.rotation != 0) page.rotation = norm(page.rotation + ps.rotation)
             }

@@ -51,9 +51,9 @@ def stylesheet() -> str:
     QLabel#title {{ font-size: {round(14*s,1)}pt; font-weight: bold; }}
     QLabel#subtitle {{ color: {c['sub']}; }}
     QFrame#card {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 12px; }}
-    QPushButton#tile {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 12px;
+    QToolButton#tile {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 12px;
                         padding: {int(16*s)}px; text-align: center; font-weight: bold; }}
-    QPushButton#tile:hover {{ border: 1px solid {c['accent']}; background: {c['hover']}; }}
+    QToolButton#tile:hover {{ border: 1px solid {c['accent']}; background: {c['hover']}; }}
     QPushButton {{ background: {c['panel']}; border: 1px solid {c['border']}; border-radius: 7px; padding: {int(6*s)}px {int(12*s)}px; }}
     QPushButton:hover {{ background: {c['hover']}; border-color: {c['accent']}; }}
     QPushButton:checked {{ background: {c['accent']}; color: white; border-color: {c['accent']}; }}

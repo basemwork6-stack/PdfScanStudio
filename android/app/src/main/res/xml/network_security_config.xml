@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Old phones (Android 7) do not know the newer certificate authorities, so downloads failed there. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/web_roots" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

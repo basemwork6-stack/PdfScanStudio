@@ -1,7 +1,7 @@
 ; Inno Setup script — BSM Scanner installer (Arabic / English)
 #define AppName "BSM Scanner"
 #ifndef AppVersion
-  #define AppVersion "3.5.1"
+  #define AppVersion "3.6"
 #endif
 #define AppExe "BSMScanner.exe"
 
@@ -72,6 +72,13 @@ Root: HKA; Subkey: "Software\BSMScanner\Capabilities"; ValueType: string; ValueN
 Root: HKA; Subkey: "Software\BSMScanner\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "PDF editor, scanner and printer"
 Root: HKA; Subkey: "Software\BSMScanner\Capabilities\FileAssociations"; ValueType: string; ValueName: ".pdf"; ValueData: "BSMScanner.Document"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "BSMScanner"; ValueData: "Software\BSMScanner\Capabilities"; Flags: uninsdeletevalue
+; Word, Excel and PowerPoint files: listed under "Open with" only, never taken as the default
+Root: HKA; Subkey: "Software\Classes\BSMScanner.Office"; ValueType: string; ValueData: "Office Document"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\BSMScanner.Office\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\BSMScanner.Office\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.docx\OpenWithProgids"; ValueType: string; ValueName: "BSMScanner.Office"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xlsx\OpenWithProgids"; ValueType: string; ValueName: "BSMScanner.Office"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "BSMScanner.Office"; ValueData: ""; Flags: uninsdeletevalue
 ; default handler (takes effect where Windows allows it; Windows 10/11 ask the user to confirm)
 Root: HKA; Subkey: "Software\Classes\.pdf"; ValueType: string; ValueName: ""; ValueData: "BSMScanner.Document"; Tasks: assocpdf
 

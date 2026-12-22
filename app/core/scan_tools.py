@@ -245,6 +245,67 @@ def id_sheet(photo: np.ndarray, paper_w_mm: float, paper_h_mm: float, copies: in
 
 
 # ------------------------------------------------------------------ scans before OCR
+ID_PAPERS = {            # kind: (width of the paper in millimetres, how many sides go on one sheet)
+    "card": (85.6, 2),
+    "passport": (125.0, 1),
+    "certificate": (0, 1),   # as big as the sheet
+}
+
+
+def _cut_out(img: np.ndarray) -> np.ndarray:
+    """The card or booklet on the white glass of the scanner, without the empty part around it."""
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    flat = flatten_page(img)
+    if flat is not img:
+        return flat
+    h, w = img.shape[:2]
+    f = min(1.0, 900 / max(h, w))
+    small = cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    edge = np.concatenate([small[2], small[-3], small[:, 2], small[:, -3]])
+    marks = (np.abs(small.astype(np.int16) - np.median(edge, axis=0)).max(axis=2) > 18).astype(np.uint8)
+    marks = cv2.morphologyEx(marks, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))   # dust
+    marks = cv2.dilate(marks, np.ones((15, 15), np.uint8))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(marks)
+    if n < 2:
+        return img
+    x, y, bw, bh, _ = stats[1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))]
+    if bw * bh < 0.02 * marks.size or bw * bh > 0.9 * marks.size:
+        return img
+    x0, y0, x1, y1 = (x + 6) / f, (y + 6) / f, (x + bw - 6) / f, (y + bh - 6) / f
+    return img[max(0, int(y0)):int(y1), max(0, int(x0)):int(x1)]
+
+
+def id_page(images: list, kind: str, dpi: int = 300) -> np.ndarray:
+    """An A4 sheet with the sides of an ID card in their real size, a passport page, or a whole certificate."""
+    mm = dpi / 25.4
+    width, sides = ID_PAPERS[kind]
+    parts = [_cut_out(i) for i in images[:sides]]
+    sheet_w, sheet_h = round(210 * mm), round(297 * mm)
+    if width == 0:
+        p = parts[0]
+        if p.shape[1] > p.shape[0]:
+            sheet_w, sheet_h = sheet_h, sheet_w
+    sheet = np.full((sheet_h, sheet_w, 3), 255, np.uint8)
+    room = sheet_h // len(parts) if len(parts) > 1 else sheet_h
+    for i, p in enumerate(parts):
+        if width and p.shape[0] > p.shape[1]:
+            p = cv2.rotate(p, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        k = width * mm / p.shape[1] if width else min(sheet_w * 0.97 / p.shape[1], sheet_h * 0.97 / p.shape[0])
+        k = min(k, sheet_h * 0.45 / p.shape[0]) if width else k
+        w, h = max(1, round(p.shape[1] * k)), max(1, round(p.shape[0] * k))
+        p = cv2.resize(p, (w, h), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+        x, y = (sheet_w - w) // 2, i * room + (room - h) // 2
+        sheet[y:y + h, x:x + w] = p
+    return sheet
+
+
+def exam_paper(img: np.ndarray, pencil: bool = False) -> np.ndarray:
+    """An answered exam paper made empty again: straight, on clean white paper, without the coloured writing."""
+    from .ink import remove_handwriting
+    return magic_clean(remove_handwriting(flatten_page(img), pencil))
+
+
 def find_page(img: np.ndarray):
     """Corners of a sheet of paper photographed on a background, or None."""
     h, w = img.shape[:2]

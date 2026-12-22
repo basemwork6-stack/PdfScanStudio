@@ -32,10 +32,10 @@ object Ocr {
     private fun root(ctx: Context) = File(ctx.filesDir, "tesseract")
     private fun data(ctx: Context) = File(root(ctx), "tessdata").apply { mkdirs() }
 
-    fun ready(ctx: Context) = LANGS.all { File(data(ctx), "$it.traineddata").length() > 100_000 }
+    fun ready(ctx: Context, langs: List<String> = LANGS) = langs.all { File(data(ctx), "$it.traineddata").length() > 100_000 }
 
-    fun download(ctx: Context, progress: (Int) -> Unit) {
-        LANGS.forEachIndexed { i, l ->
+    fun download(ctx: Context, langs: List<String> = LANGS, progress: (Int) -> Unit) {
+        langs.forEachIndexed { i, l ->
             val dst = File(data(ctx), "$l.traineddata")
             if (dst.length() > 100_000) return@forEachIndexed
             val tmp = File(dst.path + ".part")
@@ -58,7 +58,7 @@ object Ocr {
                     while (true) {
                         val n = inp.read(buf); if (n < 0) break
                         out.write(buf, 0, n); done += n
-                        if (total > 0) progress(((i + done.toFloat() / total) * 100 / LANGS.size).toInt())
+                        if (total > 0) progress(((i + done.toFloat() / total) * 100 / langs.size).toInt())
                     }
                 }
             }
@@ -67,8 +67,8 @@ object Ocr {
     }
 
     /** Makes sure the language files exist (asking to download them), then calls [then]. */
-    fun ensure(act: BaseActivity, then: () -> Unit) {
-        if (ready(act)) { then(); return }
+    fun ensure(act: BaseActivity, langs: List<String> = LANGS, then: () -> Unit) {
+        if (ready(act, langs)) { then(); return }
         MaterialAlertDialogBuilder(act).setTitle(R.string.ocr_download_title)
             .setMessage(R.string.ocr_download_msg)
             .setPositiveButton(R.string.download) { _, _ ->
@@ -82,7 +82,7 @@ object Ocr {
                 act.lifecycleScope.launch {
                     try {
                         withContext(Dispatchers.IO) {
-                            download(act) { p -> act.runOnUiThread { bar.isIndeterminate = false; bar.progress = p } }
+                            download(act, langs) { p -> act.runOnUiThread { bar.isIndeterminate = false; bar.progress = p } }
                         }
                         d.dismiss(); then()
                     } catch (e: Throwable) {
@@ -98,7 +98,7 @@ object Ocr {
      * Words with their places on a page image, for converting scans. [k] turns image pixels into
      * page points. Call from a background thread.
      */
-    fun words(ctx: Context, src: Bitmap, k: Float, rulesPx: List<DocLayout.Rule> = emptyList()): List<DocLayout.Word> {
+    fun words(ctx: Context, src: Bitmap, k: Float, rulesPx: List<DocLayout.Rule> = emptyList(), langs: List<String> = LANGS): List<DocLayout.Word> {
         val w = src.width; val h = src.height
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
@@ -138,7 +138,7 @@ object Ocr {
         fun unscale(r: android.graphics.Rect) = android.graphics.Rect((r.left / up).toInt(), (r.top / up).toInt(), (r.right / up).toInt(), (r.bottom / up).toInt())
         val tess = TessBaseAPI()
         try {
-            if (!tess.init(root(ctx).absolutePath, LANGS.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY))
+            if (!tess.init(root(ctx).absolutePath, langs.joinToString("+"), TessBaseAPI.OEM_LSTM_ONLY))
                 throw RuntimeException("OCR init failed")
             // a table page: every cell is its own bit of text (the page-layout mode merges columns)
             tess.pageSegMode = if (table) TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT else TessBaseAPI.PageSegMode.PSM_AUTO

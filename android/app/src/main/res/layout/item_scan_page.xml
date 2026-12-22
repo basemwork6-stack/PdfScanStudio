@@ -56,7 +56,8 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/rotate"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:contentDescription="@string/rotate"
                 app:icon="@drawable/ic_rotate_right" />
@@ -64,7 +65,8 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/edit"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:contentDescription="@string/tool_crop"
                 app:icon="@drawable/ic_crop" />
@@ -72,15 +74,26 @@
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/enhance"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:contentDescription="@string/clarify_page"
                 app:icon="@drawable/ic_auto_fix_high" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/ink"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/tool_ink"
+                app:icon="@drawable/ic_no_ink" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/delete"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
+                android:layout_weight="1"
                 android:layout_height="wrap_content"
                 android:contentDescription="@string/delete"
                 app:icon="@drawable/ic_delete" />

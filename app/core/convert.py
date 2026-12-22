@@ -744,14 +744,16 @@ class LayoutDocx:
         x0, y0, x1, y1 = b.bbox
         w = x1 - x0
         slack = w * 0.25 + b.size * 1.5  # room for a slightly wider substitute font
+        # the slack stops at the page edges, so the text keeps its anchored side
         if b.align == "center":
-            fx = x0 - slack / 2
+            half = max(0.0, min(slack / 2, x0, pm.width - x1))
+            fx, fw = x0 - half, w + 2 * half
         elif b.rtl:
-            fx = x0 - slack
+            fx = max(0.0, x0 - slack)
+            fw = x1 - fx
         else:
-            fx = x0
-        fx = max(0.0, fx)
-        fw = min(pm.width - fx, w + slack)
+            fx = max(0.0, x0)
+            fw = min(pm.width - fx, w + slack)
         pitch = b.pitch
         line = max(pitch, b.size * 1.05)
         y = max(0.0, y0 - max(0.0, line - (b.lines[0].bbox[3] - b.lines[0].bbox[1])) / 2)
@@ -869,14 +871,16 @@ def _slide_xml(pm: PageModel, scale: float, ox: float, oy: float, has_bg: bool) 
         x0, y0, x1, y1 = b.bbox
         w = x1 - x0
         slack = w * 0.25 + b.size * 1.5
+        # the slack stops at the page edges, so the text keeps its anchored side
         if b.align == "center":
-            fx = x0 - slack / 2
+            half = max(0.0, min(slack / 2, x0, pm.width - x1))
+            fx, fw = x0 - half, w + 2 * half
         elif b.rtl:
-            fx = x0 - slack
+            fx = max(0.0, x0 - slack)
+            fw = x1 - fx
         else:
-            fx = x0
-        fx = max(0.0, fx)
-        fw = min(pm.width - fx, w + slack)
+            fx = max(0.0, x0)
+            fw = min(pm.width - fx, w + slack)
         pitch = max(b.pitch, b.size * 1.05)
         if b.align == "center":
             algn = "ctr"

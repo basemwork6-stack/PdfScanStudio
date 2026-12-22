@@ -75,7 +75,45 @@ object DocDetect {
         // already the whole photo: nothing to straighten
         val margin = min(w, h) * 0.03f
         if (q[0] < margin && q[1] < margin && q[2] > w - margin && q[5] > h - margin) return null
+        if (!hasEdges(lum, w, h, q)) return null
         return q
+    }
+
+    /**
+     * True when the brightness really jumps across every side of [q] that lies inside the photo.
+     * Uneven light on a page that fills the photo also splits it into a bright and a dark part,
+     * but there the brightness changes slowly.
+     */
+    private fun hasEdges(lum: IntArray, w: Int, h: Int, q: FloatArray): Boolean {
+        val unit = min(w, h) * 0.012f
+        val steps = 24
+        for (i in 0 until 4) {
+            val j = (i + 1) % 4
+            val ax = q[i * 2]; val ay = q[i * 2 + 1]
+            val dx = q[j * 2] - ax; val dy = q[j * 2 + 1] - ay
+            val len = hypot(dx, dy)
+            // corners go clockwise, so this points out of the page
+            val nx = dy / len; val ny = -dx / len
+            // the brightest of two points, so that a line of text is not taken for an edge
+            fun bright(x: Float, y: Float, side: Int): Int {
+                var m = -1
+                for (k in 1..2) {
+                    val px = (x + nx * unit * k * side).toInt(); val py = (y + ny * unit * k * side).toInt()
+                    if (px in 0 until w && py in 0 until h) m = max(m, lum[py * w + px])
+                }
+                return m
+            }
+            var seen = 0; var jumps = 0
+            for (s in 1 until steps) {
+                val x = ax + dx * s / steps; val y = ay + dy * s / steps
+                val inside = bright(x, y, -1); val outside = bright(x, y, 1)
+                if (inside < 0 || outside < 0) continue
+                seen++
+                if (inside - outside > 14) jumps++
+            }
+            if (seen >= steps / 3 && jumps < seen * 0.6f) return false
+        }
+        return true
     }
 
     /** Size of the straightened page for corners [q]. */

@@ -15,6 +15,15 @@ def main():
     from PySide6.QtWidgets import QApplication, QSplashScreen
     from PySide6.QtGui import QPixmap
 
+    # the Word/Excel/PowerPoint editor is shown by Windows' web view, whose cache must be in a writable folder
+    os.environ.setdefault("WEBVIEW2_USER_DATA_FOLDER",
+                          os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "BSMScanner", "webview"))
+    try:
+        from PySide6.QtWebView import QtWebView
+        QtWebView.initialize()   # must come before the application object
+    except Exception:
+        pass   # the editor then opens in the browser
+
     app = QApplication(sys.argv)
     app.setOrganizationName("BSMScanner")
     app.setApplicationName("BSMScanner")

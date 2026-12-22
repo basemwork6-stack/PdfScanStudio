@@ -14,12 +14,15 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "2.2." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
             else abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
+
+    // the Word/Excel/PowerPoint editor page, shared with the Windows program: assets/office
+    sourceSets["main"].assets.srcDir("../../shared")
 
     // One APK for all phones (64-bit and older 32-bit ARM). The emulator test build (-Pemu) is x86_64 only.
     signingConfigs {
@@ -54,7 +57,11 @@ android {
         // post-quantum key files of BouncyCastle (pulled in by PDFBox) are never used: -4 MB
         resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "org/bouncycastle/pqc/**") }
         // store native libraries compressed: a much smaller download (they are unpacked once on install)
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // old 32-bit phones translate with the Google Translate app instead: -6 MB
+            excludes += "lib/armeabi-v7a/libtranslate_jni.so"
+        }
     }
     lint {
         abortOnError = false; checkReleaseBuilds = false
@@ -78,6 +85,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     // v2: own camera with modes, QR codes, offline OCR (Arabic + English)

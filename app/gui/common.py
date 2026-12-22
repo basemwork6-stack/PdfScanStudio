@@ -10,10 +10,12 @@ from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal, QRectF
 from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (QAbstractItemView, QListWidget, QListWidgetItem, QMessageBox,
-                               QProgressDialog, QWidget)
+                               QProgressDialog, QSizePolicy, QToolButton, QWidget)
 
-from ..core.i18n import tr
+from ..core.i18n import is_rtl, tr
 from ..core.pdf_ops import IMAGE_EXTS, is_image
+from . import theme
+
 OFFICE_EXTS = {".docx", ".doc", ".docm", ".rtf", ".odt", ".xlsx", ".xls", ".xlsm", ".csv", ".ods",
                ".pptx", ".ppt", ".pptm", ".ppsx", ".pps", ".odp"}
 
@@ -225,6 +227,42 @@ class FileListWidget(QListWidget):
         else:
             super().dropEvent(e)
             self.changed.emit()
+
+
+# ---------------------------------------------------------------- tiles and file icons
+def tile_button(icon_name: str, text: str, color: str, slot) -> QToolButton:
+    """A big button with its text under the icon."""
+    b = QToolButton()
+    b.setObjectName("tile")
+    b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+    b.setIcon(theme.icon(icon_name, color=color))
+    b.setIconSize(QSize(44, 44))
+    if len(text) > 26:   # two lines, broken at the space nearest the middle
+        cut = min((i for i, c in enumerate(text) if c == " "), key=lambda i: abs(i - len(text) / 2), default=0)
+        lines = [text[:cut], text[cut + 1:]] if cut else [text]
+    else:
+        lines = [text]
+    # the marks keep "فتح ملف PDF" in its right order (Qt lays a button's text out left to right)
+    b.setText("\n".join(f"\u202b{t}\u202c" if is_rtl() else t for t in lines))
+    b.setMinimumHeight(130)
+    b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+    b.setCursor(Qt.PointingHandCursor)
+    b.clicked.connect(slot)
+    return b
+
+
+_FILE_ICONS = (({".pdf"}, "file-pdf-box", "#e53935"),
+               ({".docx", ".doc", ".docm", ".rtf", ".odt"}, "file-word-outline", "#2b579a"),
+               ({".xlsx", ".xls", ".xlsm", ".csv", ".ods"}, "file-excel-outline", "#217346"),
+               ({".pptx", ".ppt", ".pptm", ".ppsx", ".pps"}, "file-powerpoint-outline", "#c43e1c"))
+
+
+def file_icon(path: str) -> QIcon:
+    ext = os.path.splitext(path)[1].lower()
+    for exts, name, color in _FILE_ICONS:
+        if ext in exts:
+            return theme.icon("mdi6." + name, color=color)
+    return theme.icon("mdi6.file-image-outline", color="#1e88e5")
 
 
 # ---------------------------------------------------------------- printing
