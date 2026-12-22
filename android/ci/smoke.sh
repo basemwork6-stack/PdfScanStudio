@@ -135,9 +135,12 @@ shot camera_id
 tap_text "كتاب"; sleep 3
 shot camera_book
 adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "رمز QR"; sleep 5
-shot camera_qr
-adb shell input keyevent KEYCODE_BACK; sleep 2
+# the Android 9 emulator itself crashes ("Unknown format: 0x18") when its camera starts sending pictures to the app
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" != 28 ]; then
+  tap_text "رمز QR"; sleep 5
+  shot camera_qr
+  adb shell input keyevent KEYCODE_BACK; sleep 2
+fi
 tap_text "مسح ضوئي"; sleep 5
 tap_text "مستند"; sleep 3
 tap_text "التقاط"; sleep 6
