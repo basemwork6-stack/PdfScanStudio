@@ -665,7 +665,7 @@ class CameraActivity : BaseActivity() {
                     var b = decode(f) ?: return@withContext
                     val text = SimpleDateFormat("yyyy-MM-dd  HH:mm", Locale.US).format(Date(f.lastModified()))
                     // a sheet of paper is scanned first; other things stay a photo with its date
-                    try { ScanPage.corners(b)?.let { ScanPage.cut(b, it, paper = true) }?.let { b = ScanPage.clean(it, Prefs.scanLook) } }
+                    try { ScanPage.find(b).takeIf { it.corners != null }?.let { ScanPage.page(b, it) }?.let { b = ScanPage.clean(it, Prefs.scanLook) } }
                     catch (e: Throwable) { android.util.Log.e("BSM", "time scan", e) }
                     FileUtil.saveBitmap(PdfTools.timestamp(b, text), f, quality = 92)
                 }

@@ -83,7 +83,7 @@ class CropActivity : BaseActivity() {
         lifecycleScope.launch {
             val b = withContext(Dispatchers.IO) { if (corners) ScanPage.load(this@CropActivity, uri) else FileUtil.decodeImage(this@CropActivity, uri) }
             if (b == null) { finish(); return@launch }
-            val q = intent.getFloatArrayExtra(EXTRA_QUAD)?.takeIf { it.size == 8 } ?: if (corners) withContext(Dispatchers.Default) { ScanPage.corners(b) } else null
+            val q = intent.getFloatArrayExtra(EXTRA_QUAD)?.takeIf { it.size == 8 } ?: if (corners) withContext(Dispatchers.Default) { ScanPage.find(b).corners } else null
             view.shape = intent.getFloatExtra(EXTRA_RATIO, 0f)
             view.setImage(b)
             if (corners) view.setCorners(q)
@@ -295,7 +295,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     fun result(): Bitmap? {
         val b = bmp ?: return null
-        quad?.let { return if (shape > 0) ScanPage.cutCard(b, it, shape, 1984) else ScanPage.cut(b, it, paper = true) }
+        quad?.let { return if (shape > 0) ScanPage.cutCard(b, it, shape, 1984) else ScanPage.page(b, ScanPage.find(b, byHand = it)) }
         val l = crop.left.toInt().coerceIn(0, b.width - 1); val t = crop.top.toInt().coerceIn(0, b.height - 1)
         val r = crop.right.toInt().coerceIn(l + 1, b.width); val bo = crop.bottom.toInt().coerceIn(t + 1, b.height)
         return Bitmap.createBitmap(b, l, t, r - l, bo - t)

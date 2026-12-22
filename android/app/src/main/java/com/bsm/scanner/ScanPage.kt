@@ -51,9 +51,81 @@ object ScanPage {
         return out
     }
 
-    /** The page alone, straight, with the light and colours of the photo. Recycles [b] when it is not the result. */
-    fun flat(b: Bitmap): Bitmap {
-        val page = corners(b)?.let { cut(b, it, paper = true) }
+    /** A page found on a photo: its [corners] there, and when it is bent the [mesh] on a copy [scale] times as large as the photo. */
+    class Found(val corners: FloatArray?, val mesh: Unwarp.Mesh?, val scale: Float)
+    /** The last page that was looked for: its photo is shown first and then worked on in full size. */
+    private var last: Pair<String, Found>? = null
+
+    /**
+     * Looks for the page on [b], by its corners and by the curves of its edges, rows and lines. [byHand]: corners the
+     * user has put on it. The result is kept under the name [key], for a copy of the photo in any size.
+     */
+    @Synchronized fun find(b: Bitmap, byHand: FloatArray? = null, key: String? = null): Found {
+        val size = max(b.width, b.height).toFloat()
+        last?.let { (k, f) -> if (key != null && k == key) return Found(f.corners?.let { c -> FloatArray(8) { c[it] * size } }, f.mesh, f.scale / size) }
+        val q = byHand ?: corners(b)
+        var mesh: Unwarp.Mesh? = null
+        val k = minOf(1f, 1600f / size)
+        val w = max(1, (b.width * k).toInt()); val h = max(1, (b.height * k).toInt())
+        try {
+            val sm = scaled(b, w, h)
+            val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h)
+            if (sm !== b) sm.recycle()
+            // a flat sheet is cut out by its corners alone
+            mesh = Unwarp.find(px, w, h, q?.let { c -> FloatArray(8) { c[it] * k } }, byHand != null)?.takeIf { it.bend > (if (q != null) 0.004f else 0.006f) || (q == null && it.edges) }
+        } catch (e: Throwable) { android.util.Log.e("BSM", "unwarp", e) }
+        val f = Found(q ?: mesh?.takeIf { it.edges }?.let { m ->
+            val n = 2 * m.nx; val e = m.at.size
+            val c = floatArrayOf(m.at[0], m.at[1], m.at[n - 2], m.at[n - 1], m.at[e - 2], m.at[e - 1], m.at[e - n], m.at[e - n + 1])
+            FloatArray(8) { (c[it] / k).coerceIn(0f, (if (it % 2 == 0) b.width else b.height) - 1f) }
+        }, mesh, k)
+        if (key != null) last = key to Found(f.corners?.let { c -> FloatArray(8) { c[it] / size } }, mesh, k * size)
+        return f
+    }
+
+    /** The page [f] of the photo [b], flat and straight, or null when there is none. [paper]: nearly A4 becomes exactly A4. */
+    fun page(b: Bitmap, f: Found, paper: Boolean = true): Bitmap? {
+        val m = f.mesh ?: return f.corners?.let { cut(b, it, paper) }
+        // as large as its longest row on the photo
+        var long = 0f
+        for (j in 0 until m.ny) {
+            var l = 0f
+            for (i in 0 until m.nx - 1) { val a = 2 * (j * m.nx + i); l += kotlin.math.hypot(m.at[a + 2] - m.at[a], m.at[a + 3] - m.at[a + 1]) }
+            long = max(long, l / f.scale)
+        }
+        val (pw, ph) = (long.roundToInt() to (long * m.ratio).roundToInt()).let { (w, h) -> if (paper && m.edges) PaperScan.paperSize(w, h) else w to h }
+        if (pw < 200 || ph < 200) return null
+        val k = minOf(1f, PAGE / max(pw, ph).toFloat())
+        val ow = (pw * k).roundToInt(); val oh = (ph * k).roundToInt()
+        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        val rows = 32
+        val done = IntArray(ow * rows); val line = IntArray(ow)
+        var part = IntArray(0)
+        var y = 0
+        while (y < oh) {
+            // only the strip of the photo that these rows come from
+            val n = minOf(rows, oh - y)
+            val from = ((y.toFloat() / oh) * (m.ny - 1)).toInt(); val to = minOf(m.ny - 1, (((y + n).toFloat() / oh) * (m.ny - 1)).toInt() + 1)
+            var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
+            for (i in from * m.nx until (to + 1) * m.nx) { val v = m.at[2 * i + 1] / f.scale; lo = minOf(lo, v); hi = max(hi, v) }
+            val top = (lo.toInt() - 3).coerceIn(0, b.height - 1); val end = (hi.toInt() + 4).coerceIn(top + 1, b.height)
+            val w = b.width
+            if (part.size < w * (end - top)) part = IntArray(w * (end - top))
+            b.getPixels(part, 0, w, 0, top, w, end - top)
+            val strip = part
+            for (r in 0 until n) {
+                Unwarp.row(m, 1 / f.scale, { u, v -> strip[(v - top) * w + u] }, w, b.height, ow, oh, y + r, line)
+                line.copyInto(done, r * ow)
+            }
+            out.setPixels(done, 0, ow, 0, y, ow, n)
+            y += n
+        }
+        return out
+    }
+
+    /** The page alone, flat and straight, with the light and colours of the photo. Recycles [b] when it is not the result. */
+    fun flat(b: Bitmap, key: String? = null): Bitmap {
+        val page = page(b, find(b, key = key))
         if (page != null) { b.recycle(); return page }
         // the paper fills the photo: only the rows of text can tell how it is turned
         val s = 1000f / max(b.width, b.height)
