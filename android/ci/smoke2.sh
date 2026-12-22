@@ -76,4 +76,15 @@ for i in $(seq 12); do sleep 5; tap_text "تنزيل" && break; done
 shot translate_download
 for i in $(seq 24); do sleep 5; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell grep -c "الأصل" /sdcard/ui.xml | grep -q "^[1-9]" && break; done
 shot translate_done
+# format conversion: the photographed page as PDF, then as Word (the reading files are there by now)
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera convert --ei option 1 --es bsm_test_image /data/local/tmp/english.png; sleep 12
+shot convert_mode
+tap_text "✓ 1"; sleep 8
+shot convert_pdf
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera word --es bsm_test_image /data/local/tmp/english.png; sleep 12
+tap_text "✓ 1"
+for i in $(seq 24); do sleep 5; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb shell grep -c "docx" /sdcard/ui.xml | grep -q "^[1-9]" && break; done
+shot convert_word
+tap_text "فتح"; sleep 12
+shot convert_word_open
 finish

@@ -537,4 +537,9 @@
     <string name="id_bank">بطاقة بنك</string>
     <string name="id_passport">جواز السفر</string>
     <string name="id_certificate">شهادة</string>
+    <string name="cam_convert">تحويل الصيغ</string>
+    <string name="cam_hint_convert_pdf">صوّر الصفحات ثم اضغط ✓ لتحصل على ملف PDF</string>
+    <string name="convert_word">تحويل إلى Word</string>
+    <string name="convert_pdf">تحويل إلى PDF</string>
+    <string name="convert_table">صورة إلى جدول</string>
 </resources>

@@ -76,11 +76,13 @@ class CameraActivity : BaseActivity() {
         const val DOC = "doc"; const val BATCH = "batch"; const val ID = "id"; const val BOOK = "book"
         const val TIME = "time"; const val OCR = "ocr"; const val TRANSLATE = "translate"; const val QR = "qr"
         const val PHOTO = "photo"; const val BOARD = "board"; const val WORD = "word"; const val EXCEL = "excel"; const val NOTES = "notes"
-        const val EXAM = "exam"; const val PPT = "ppt"
+        const val EXAM = "exam"; const val PPT = "ppt"; const val CONVERT = "convert"
         const val EXTRA_OPTION = "option"
 
         /** What the exam mode does with a photo. */
         const val EXAM_KEEP = 0; const val EXAM_INK = 1; const val EXAM_PENCIL = 2; const val EXAM_MISTAKES = 3
+        /** What the convert mode makes. [WORD] and [EXCEL] open it with that choice. */
+        const val TO_WORD = 0; const val TO_PDF = 1; const val TO_TABLE = 2
         const val ID_PASSPORT = 4; const val ID_CERTIFICATE = 5
 
         /** Personal photo sizes in millimetres (width, height). */
@@ -105,6 +107,7 @@ class CameraActivity : BaseActivity() {
     )
     private var idKind = 0
     private var examOption = EXAM_INK
+    private var convertOption = TO_PDF
 
     /** Photographed questions go to the notebook (its own mode, or "collect mistakes" of the exam mode). */
     private val toNotebook get() = mode == NOTES || (mode == EXAM && examOption == EXAM_MISTAKES)
@@ -118,8 +121,7 @@ class CameraActivity : BaseActivity() {
         Mode(PHOTO, R.string.cam_photo, R.string.cam_hint_photo),
         Mode(BOARD, R.string.cam_board, R.string.cam_hint_board),
         Mode(PPT, R.string.cam_ppt, R.string.cam_hint_ppt),
-        Mode(WORD, R.string.cam_word, R.string.cam_hint_word),
-        Mode(EXCEL, R.string.cam_excel, R.string.cam_hint_excel),
+        Mode(CONVERT, R.string.cam_convert, R.string.cam_hint_convert_pdf),
         Mode(TIME, R.string.cam_time, R.string.cam_hint_time),
         Mode(OCR, R.string.cam_ocr, R.string.cam_hint_ocr),
         Mode(TRANSLATE, R.string.cam_translate, R.string.cam_hint_translate),
@@ -210,9 +212,12 @@ class CameraActivity : BaseActivity() {
         bookAuto = Prefs.sp.getBoolean("book_auto", false)
         returnMode = intent.getBooleanExtra(EXTRA_RETURN, false)
         modes = if (returnMode) allModes.filter { it.key == DOC || it.key == BATCH } else allModes
-        mode = intent.getStringExtra(EXTRA_MODE)?.takeIf { m -> modes.any { it.key == m } } ?: if (returnMode) BATCH else DOC
+        val asked = intent.getStringExtra(EXTRA_MODE)
+        val target = when (asked) { WORD -> TO_WORD; EXCEL -> TO_TABLE; else -> intent.getIntExtra(EXTRA_OPTION, -1) }
+        mode = (if (asked == WORD || asked == EXCEL) CONVERT else asked)?.takeIf { m -> modes.any { it.key == m } } ?: if (returnMode) BATCH else DOC
         val option = intent.getIntExtra(EXTRA_OPTION, -1)
         examOption = if (mode == EXAM && option in EXAM_KEEP..EXAM_MISTAKES) option else Prefs.sp.getInt("exam_option", EXAM_INK).coerceIn(EXAM_KEEP, EXAM_MISTAKES)
+        convertOption = if (mode == CONVERT && target in TO_WORD..TO_TABLE) target else Prefs.sp.getInt("convert_option", TO_PDF).coerceIn(TO_WORD, TO_TABLE)
         idKind = if (mode == ID && option in idKinds.indices) option else 0
         buildUi()
         selectMode(mode)
@@ -429,6 +434,20 @@ class CameraActivity : BaseActivity() {
                     else -> R.string.cam_hint_exam
                 })
             }
+            CONVERT -> {
+                listOf(R.string.convert_word, R.string.convert_pdf, R.string.convert_table).forEachIndexed { i, label ->
+                    chip(getString(label), i == convertOption) {
+                        convertOption = i
+                        Prefs.sp.edit().putInt("convert_option", i).apply()
+                        buildOptions()
+                    }
+                }
+                hint.setText(when (convertOption) {
+                    TO_WORD -> R.string.cam_hint_word
+                    TO_TABLE -> R.string.cam_hint_excel
+                    else -> R.string.cam_hint_convert_pdf
+                })
+            }
             ID -> {
                 idKinds.forEachIndexed { i, k -> chip(getString(k.label), i == idKind) { idKind = i; idFront = null; buildOptions(); updateDone() } }
                 val k = idKinds[idKind]
@@ -629,7 +648,7 @@ class CameraActivity : BaseActivity() {
                 shots += f
                 taken()
             }
-            PPT -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; taken() }
+            PPT, CONVERT -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; taken() }
             ID -> {
                 if (idKinds[idKind].ratio == 0f) {
                     withContext(Dispatchers.IO) {
@@ -657,7 +676,6 @@ class CameraActivity : BaseActivity() {
                 f.delete()
                 if (mode == TRANSLATE) Translate.picture(this, b) else runOcr(b)
             }
-            WORD, EXCEL -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             BOARD -> {
                 withContext(Dispatchers.IO) {
                     val b0 = decode(f) ?: return@withContext
@@ -769,6 +787,13 @@ class CameraActivity : BaseActivity() {
                     }
                     out
                 }
+                if (kind == "pdf") {
+                    val uri = withContext(Dispatchers.IO) { FileUtil.saveToPublic(this@CameraActivity, pdf, pdf.name, "application/pdf").also { pdf.delete() } }
+                    dlg.dismiss()
+                    Prefs.addRecent(uri.toString())
+                    DocTools.savedDialog(this@CameraActivity, uri, FileUtil.displayName(this@CameraActivity, uri).ifBlank { pdf.name }, "application/pdf")
+                    return@launch
+                }
                 dlg.dismiss()
                 // photos convert best as an editable document (a photo background would look blurred)
                 DocTools.convertPdf(this@CameraActivity, pdf, pdf.name, kind, exact = kind == "pptx")
@@ -851,7 +876,11 @@ class CameraActivity : BaseActivity() {
             if (notebook.exists()) startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_URI, Uri.fromFile(notebook)))
             return
         }
-        val kind = when (mode) { WORD -> "docx"; EXCEL -> "xlsx"; PPT -> "pptx"; else -> null }
+        val kind = when (mode) {
+            CONVERT -> when (convertOption) { TO_WORD -> "docx"; TO_TABLE -> "xlsx"; else -> "pdf" }
+            PPT -> "pptx"
+            else -> null
+        }
         if (kind != null && shots.isNotEmpty() && !returnMode) { convertShots(kind); return }
         if (mode == ID && idFront != null && shots.isEmpty()) {
             val front = idFront!!

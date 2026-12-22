@@ -577,4 +577,9 @@
     <string name="id_bank">Bank card</string>
     <string name="id_passport">Passport</string>
     <string name="id_certificate">Certificate</string>
+    <string name="cam_convert">Convert</string>
+    <string name="cam_hint_convert_pdf">Take the pages, then tap ✓ to get a PDF file</string>
+    <string name="convert_word">To Word</string>
+    <string name="convert_pdf">To PDF</string>
+    <string name="convert_table">Picture to table</string>
 </resources>
