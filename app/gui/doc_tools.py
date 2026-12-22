@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFileDia
 from ..core import office, settings
 from ..core.i18n import is_rtl, tr
 from . import theme
-from .common import PDF_FILTER, run_with_progress
+from .common import PDF_FILTER, run_with_progress, tile_button
 
 OFFICE_FILTER = tr("مستندات Word وExcel وPowerPoint (*.docx *.doc *.docm *.rtf *.odt *.xlsx *.xls *.xlsm *.csv *.ods *.pptx *.ppt *.pptm *.ppsx *.pps)")
 
@@ -463,12 +463,7 @@ class ToolsPage(QWidget):
             ("mdi6.text-box-search-outline", "تلخيص ملف PDF", "#8e24aa", self._summary),
         ]
         for i, (icon_name, text, color, slot) in enumerate(tiles):
-            b = QPushButton(theme.icon(icon_name, color=color), "\n" + tr(text))
-            b.setObjectName("tile")
-            b.setIconSize(QSize(44, 44))
-            b.setMinimumHeight(120)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(slot)
+            b = tile_button(icon_name, tr(text), color, slot)
             grid.addWidget(b, i // 3, i % 3)
         note = QLabel(tr("التحويل من PDF يحافظ على شكل الصفحة كما هو (الجداول والصور والألوان) مع نص قابل للتعديل، "
                          "والصفحات الممسوحة تُقرأ بخاصية التعرف على النص في ويندوز. إذا كان Microsoft Office مثبتاً "

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QLineEdit, 
 
 from ..core import settings, winintegration
 from ..core.i18n import is_rtl, language, tr
+from .common import file_icon, tile_button
 from . import theme
 from .devices_page import DevicesPage
 from .editor_tab import EditorTab
@@ -19,7 +20,7 @@ from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
 
-VERSION = "3.5.1"
+VERSION = "3.6"
 
 # suggestions and more programs: the developer's contacts
 CONTACT_WHATSAPP = "774728689"          # as Basem wrote it
@@ -86,19 +87,15 @@ class HomePage(QWidget):
         tiles = [
             ("mdi6.folder-open-outline", "فتح ملف PDF", "#1e88e5", win.editor.open_dialog_and_show),
             ("mdi6.scanner", "مسح ضوئي", "#43a047", lambda: win.go("scan")),
+            ("mdi6.microsoft-office", "تحرير Word وExcel وPowerPoint", "#d84315", lambda: win.go("office")),
             ("mdi6.file-image-plus-outline", "تحويل الصور إلى PDF", "#fb8c00", lambda: win.go("merge")),
             ("mdi6.image-auto-adjust", "تحسين الجودة والوضوح", "#8e24aa", lambda: win.go("enhance")),
             ("mdi6.auto-fix", "إزالة الأشياء بالذكاء الاصطناعي", "#e53935", win.start_ai_erase),
             ("mdi6.printer-outline", "طباعة ملف", "#546e7a", win.quick_print),
         ]
         for i, (icon_name, text, color, slot) in enumerate(tiles):
-            b = QPushButton(theme.icon(icon_name, color=color), "\n" + tr(text))
-            b.setObjectName("tile")
-            b.setIconSize(QSize(44, 44))
-            b.setMinimumHeight(120)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(slot)
-            grid.addWidget(b, i // 3, i % 3)
+            b = tile_button(icon_name, tr(text), color, slot)
+            grid.addWidget(b, i // 4, i % 4)
 
         recent_box = QGroupBox(tr("الملفات الأخيرة"))
         rl = QVBoxLayout(recent_box)
@@ -139,8 +136,7 @@ class HomePage(QWidget):
         self.recent.clear()
         for p in settings.get("recent_files"):
             if os.path.isfile(p):
-                icon = theme.icon("mdi6.file-pdf-box" if p.lower().endswith(".pdf") else "mdi6.file-image-outline",
-                                  color="#e53935" if p.lower().endswith(".pdf") else "#1e88e5")
+                icon = file_icon(p)
                 it = QListWidgetItem(icon, f"{os.path.basename(p)}    —    {os.path.dirname(p)}")
                 it.setData(Qt.UserRole, p)
                 self.recent.addItem(it)
@@ -296,6 +292,7 @@ class MainWindow(QMainWindow):
     PAGES = [
         ("home", "الرئيسية", "mdi6.home-outline"),
         ("editor", "محرر PDF", "mdi6.file-document-edit-outline"),
+        ("office", "محرر Office", "mdi6.microsoft-office"),
         ("merge", "تحويل ودمج", "mdi6.file-multiple-outline"),
         ("tools", "أدوات المستندات", "mdi6.toolbox-outline"),
         ("scan", "المسح الضوئي", "mdi6.scanner"),
@@ -324,10 +321,15 @@ class MainWindow(QMainWindow):
         self.tools.open_pdf.connect(self.open_in_editor)
         self.tools.go_merge.connect(lambda: self.go("merge"))
         self.tools.delete_pages_in.connect(self._delete_pages_in)
+        from .office_page import OfficePage
+        self.office = OfficePage()
+        self.office.open_pdf.connect(self.open_in_editor)
+        self.office.status.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
+        self.editor.office_opener = self.open_office
         self.home = HomePage(self)
         self.settings_page = SettingsPage(self)
         self.pages = {"home": self.home, "editor": self.editor, "merge": self.merge, "scan": self.scan,
-                      "enhance": self.enh, "devices": self.devices, "tools": self.tools,
+                      "enhance": self.enh, "devices": self.devices, "tools": self.tools, "office": self.office,
                       "settings": self.settings_page}
 
         self.stack = QStackedWidget()
@@ -452,7 +454,15 @@ class MainWindow(QMainWindow):
         self.go("editor")
         self.editor.open_dialog()
 
+    def open_office(self, path):
+        """Word, Excel and PowerPoint files open in their own editor."""
+        self.go("office")
+        self.office.open_path(path)
+
     def open_in_editor(self, path):
+        from ..core import office_host
+        if office_host.can_edit(path):
+            return self.open_office(path)
         if self.editor.maybe_save():
             self.go("editor")
             self.editor.open_file(path)
@@ -657,7 +667,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, tr("حول البرنامج"), self.about_html())
 
     def closeEvent(self, e):
-        if self.editor.maybe_save():
+        if self.editor.maybe_save() and self.office.maybe_save():
             e.accept()
         else:
             e.ignore()

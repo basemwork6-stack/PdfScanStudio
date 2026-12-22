@@ -703,6 +703,7 @@ class EditorTab(QWidget):
         super().__init__()
         self.setObjectName("page")
         self.doc: fitz.Document | None = None
+        self.office_opener = None   # set by the main window: Word, Excel and PowerPoint open in their own editor
         self.path: str | None = None
         self.source_image: str | None = None
         self.page_no = 0
@@ -1258,6 +1259,9 @@ class EditorTab(QWidget):
     def open_file(self, path):
         from .common import OFFICE_EXTS
         if os.path.splitext(path)[1].lower() in OFFICE_EXTS:
+            from ..core.office_host import can_edit
+            if self.office_opener is not None and can_edit(path):
+                return self.office_opener(path)
             return self._open_office(path)
         try:
             # read into memory so the same file can be overwritten when saving
