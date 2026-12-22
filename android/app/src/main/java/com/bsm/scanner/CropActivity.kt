@@ -39,7 +39,12 @@ class CropActivity : BaseActivity() {
         const val EXTRA_PNG = "png"
         /** Four free corners: the page between them is made straight (a photographed sheet of paper). */
         const val EXTRA_CORNERS = "corners"
+        /** With [EXTRA_CORNERS]: where the corners are at first (8 numbers), and the shape (width / height) of the result. */
+        const val EXTRA_QUAD = "quad"
+        const val EXTRA_RATIO = "ratio"
         const val RESULT_PATH = "path"
+        /** The corners that were chosen, when the picture was not turned. */
+        const val RESULT_QUAD = "quad"
     }
 
     private lateinit var view: CropView
@@ -78,7 +83,8 @@ class CropActivity : BaseActivity() {
         lifecycleScope.launch {
             val b = withContext(Dispatchers.IO) { if (corners) ScanPage.load(this@CropActivity, uri) else FileUtil.decodeImage(this@CropActivity, uri) }
             if (b == null) { finish(); return@launch }
-            val q = if (corners) withContext(Dispatchers.Default) { ScanPage.corners(b) } else null
+            val q = intent.getFloatArrayExtra(EXTRA_QUAD)?.takeIf { it.size == 8 } ?: if (corners) withContext(Dispatchers.Default) { ScanPage.corners(b) } else null
+            view.shape = intent.getFloatExtra(EXTRA_RATIO, 0f)
             view.setImage(b)
             if (corners) view.setCorners(q)
             if (rot != 0) view.rotate(rot)
@@ -95,7 +101,7 @@ class CropActivity : BaseActivity() {
                 else FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.jpg"), quality = 95)
             }
             if (f == null) return@launch
-            setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_PATH, f.path))
+            setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_PATH, f.path).putExtra(RESULT_QUAD, view.chosen()))
             finish()
         }
     }
@@ -115,6 +121,10 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     /** Corners of the page, clockwise from the top left, or null for a plain rectangle. */
     private var quad: FloatArray? = null
     private var held = -1
+    private var turned = false
+    /** Width / height of the card between the corners, 0 for a sheet of paper. */
+    var shape = 0f
+    fun chosen(): FloatArray? = if (turned) null else quad
     val ready get() = bmp != null
     private var last = FloatArray(2)
 
@@ -134,6 +144,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     fun rotate(deg: Int) {
         val b = bmp ?: return
+        turned = true
         val mm = Matrix().apply { postRotate(deg.toFloat()) }
         val nb = Bitmap.createBitmap(b, 0, 0, b.width, b.height, mm, true)
         bmp = nb
@@ -284,7 +295,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     fun result(): Bitmap? {
         val b = bmp ?: return null
-        quad?.let { return ScanPage.cut(b, it, paper = true) }
+        quad?.let { return if (shape > 0) ScanPage.cutCard(b, it, shape, 1984) else ScanPage.cut(b, it, paper = true) }
         val l = crop.left.toInt().coerceIn(0, b.width - 1); val t = crop.top.toInt().coerceIn(0, b.height - 1)
         val r = crop.right.toInt().coerceIn(l + 1, b.width); val bo = crop.bottom.toInt().coerceIn(t + 1, b.height)
         return Bitmap.createBitmap(b, l, t, r - l, bo - t)

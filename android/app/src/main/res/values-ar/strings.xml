@@ -561,4 +561,8 @@
     <string name="rename_scan">اسم الملف</string>
     <string name="previous_page">الصفحة السابقة</string>
     <string name="next_page">الصفحة التالية</string>
+    <string name="card_corners">حدود البطاقة غير واضحة. ضع الزوايا على أطرافها.</string>
+    <string name="card_which_side">تعديل حدود أي وجه؟</string>
+    <string name="card_front">الوجه الأمامي</string>
+    <string name="card_back">الوجه الخلفي</string>
 </resources>

@@ -46,37 +46,6 @@ object PaperScan {
         failed.firstNotNullOfOrNull { it }?.let { throw it }
     }
 
-    /**
-     * A card (identity, bank, licence, passport page): the same even light, but its tinted ground, pattern and
-     * portrait stay as they are printed, because they are not white paper.
-     */
-    fun card(px: IntArray, w: Int, h: Int) {
-        if (w < 32 || h < 32) return
-        val t = light(px, w, h) ?: return
-        // the ground of the card in good light: its lightest channel nearly white
-        val mean = FloatArray(3) { c -> t.rgb[c].average().toFloat() }
-        val top = max(mean[0], max(mean[1], mean[2]))
-        if (top < 1f) return
-        val goal = FloatArray(3) { mean[it] / top * 246f }
-        val row = Array(3) { FloatArray(w) }
-        for (y in 0 until h) {
-            lightRow(t, y, w, row)
-            for (x in 0 until w) {
-                val i = y * w + x; val p = px[i]
-                val r = ((p shr 16) and 255) * row[0][x] * goal[0]
-                val g = ((p shr 8) and 255) * row[1][x] * goal[1]
-                val b = (p and 255) * row[2][x] * goal[2]
-                val l = (r * 77 + g * 150 + b * 29) / 256
-                // darker letters, slightly fuller colours
-                val e = l / 255f; val k = if (e < 1f) l * (1 - 0.28f * (1 - e) * (1 - e) * 1.6f) else l
-                px[i] = (255 shl 24) or
-                    ((k + (r - l) * 1.12f).toInt().coerceIn(0, 255) shl 16) or
-                    ((k + (g - l) * 1.12f).toInt().coerceIn(0, 255) shl 8) or
-                    (k + (b - l) * 1.12f).toInt().coerceIn(0, 255)
-            }
-        }
-    }
-
     // ---------------------------------------------------------------- the light on the paper
     private fun light(px: IntArray, w: Int, h: Int): Light? {
         val cell = max(4, max(w, h) / 220)
