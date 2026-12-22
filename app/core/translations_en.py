@@ -590,7 +590,6 @@ EN = {
     'عرض جديد': 'New presentation',
     'يبقى كل ما لم تعدله في الملف كما هو. الرسوم البيانية تُحفظ دون تغيير ولا تُعدل هنا، والصيغ القديمة doc وxls وppt تُفتح للقراءة فقط بعد تحويلها إلى PDF.': 'Everything you do not change stays exactly as it was. Charts are kept as they are and cannot be edited here. The old doc, xls and ppt formats open for reading only, converted to PDF.',
     'تعذر فتح الملف. قد يكون تالفاً أو محمياً بكلمة مرور.': 'The file could not be opened. It may be damaged or protected with a password.',
-    'جارٍ فتح الملف...': 'Opening the file...',
     'فُتح المحرر في متصفح الإنترنت لأن مكوّن العرض WebView2 غير متوفر على هذا الجهاز. عدّل الملف واحفظه هناك، وأبقِ البرنامج مفتوحاً.': 'The editor was opened in your browser because the WebView2 component is missing on this computer. Edit and save the file there, and keep this program open.',
     'حفظ الملف': 'Save file',
     'تعذر الحفظ: الملف مفتوح في برنامج آخر أو للقراءة فقط': 'Could not save: the file is open in another program or is read-only',

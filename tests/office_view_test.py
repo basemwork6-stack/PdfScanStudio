@@ -14,7 +14,7 @@ try:
     QtWebView.initialize()
 except ImportError:
     pass
-from PySide6.QtCore import QCoreApplication, QEventLoop
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop
 from PySide6.QtWidgets import QApplication
 
 app = QApplication(sys.argv)
@@ -63,6 +63,13 @@ for kind in ("docx", "xlsx", "pptx"):
     if shots:
         wait(lambda: False, 1.5)
         page.screen().grabWindow(page.winId()).save(os.path.join(shots, kind + ".png"))
+        if kind == "xlsx":   # the view must follow the window when it moves inside it
+            page.layout().setContentsMargins(160, 60, 0, 0)
+            wait(lambda: False, 1.5)
+            page.screen().grabWindow(page.winId()).save(os.path.join(shots, "moved.png"))
+            page.layout().setContentsMargins(0, 0, 0, 0)
     page.dirty = False
+    page.close_doc()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 print("OK")
 os._exit(0)

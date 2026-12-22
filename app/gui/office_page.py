@@ -138,7 +138,7 @@ class OfficePage(QWidget):
         if cls is None:
             self._external()
         else:
-            self.note.setText(tr("جارٍ فتح الملف..."))
+            self.note.hide()
             self.view = cls()
             self.view.setUrl(QUrl(self.url))
             self.box = QWidget.createWindowContainer(self.view, self.host)
@@ -162,6 +162,7 @@ class OfficePage(QWidget):
 
     def _remove_view(self):
         if self.view is not None:
+            self.box.hide()
             self.host_lay.removeWidget(self.box)
             self.box.deleteLater()   # owns the view
             self.view = self.box = None
@@ -172,7 +173,6 @@ class OfficePage(QWidget):
             self.server.stop()
         self.server = self.doc = None
         self.dirty = self.ready = False
-        self.note.show()
 
     def close_doc(self):
         if self.maybe_save():
@@ -199,8 +199,6 @@ class OfficePage(QWidget):
 
     def _do_ready(self, call):
         self.ready = True
-        if self.view is not None:
-            self.note.hide()
         call.reply(ok=True)
 
     def _do_failed(self, call):
