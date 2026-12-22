@@ -191,13 +191,28 @@ object PdfTools {
 
     // ---------------------------------------------------------------- camera helpers
     /** Puts the two sides of an ID card on one A4 page (150 dpi). */
-    fun idCardPage(front: Bitmap, back: Bitmap?): Bitmap {
+    /** A certificate or another full-page paper on an A4 sheet, upright or lying like the paper itself. */
+    fun fullPage(b: Bitmap): Bitmap {
+        val wide = b.width > b.height
+        val pw = if (wide) 2339 else 1654; val ph = if (wide) 1654 else 2339
+        val page = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+        val k = minOf(pw * 0.97f / b.width, ph * 0.97f / b.height)
+        val w = b.width * k; val h = b.height * k
+        Canvas(page).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(b, null, android.graphics.RectF((pw - w) / 2, (ph - h) / 2, (pw + w) / 2, (ph + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        }
+        return page
+    }
+
+    /** One or two sides of a card on an A4 sheet; [part] = width of the card as a part of the sheet. */
+    fun idCardPage(front: Bitmap, back: Bitmap?, part: Float = 0.62f): Bitmap {
         val pw = 1240; val ph = 1754
         val page = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
         val c = Canvas(page)
         c.drawColor(Color.WHITE)
         val p = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-        val cardW = pw * 0.62f
+        val cardW = pw * part
         fun put(b: Bitmap, top: Float) {
             val h = cardW * b.height / b.width
             val l = (pw - cardW) / 2

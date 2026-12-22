@@ -81,7 +81,8 @@ object PageText {
     }
 
     /** Reads a scanned page with OCR. Call from a background thread. */
-    fun ofPicture(ctx: Context, page: Bitmap): List<Piece> = pieces(Ocr.words(ctx, page, 1f), 1f)
+    fun ofPicture(ctx: Context, page: Bitmap, langs: List<String>? = null): List<Piece> =
+        pieces(if (langs == null) Ocr.words(ctx, page, 1f) else Ocr.words(ctx, page, 1f, langs = langs), 1f)
 
     private fun pieces(words: List<DocLayout.Word>, k: Float): List<Piece> {
         val out = ArrayList<Piece>()

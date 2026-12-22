@@ -141,7 +141,9 @@ jobs:
       matrix:
         # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
         # the old Google APIs images do not boot on this emulator, the plain ones do
-        include:
+        # two scripts for every phone, side by side
+        script: [smoke.sh, smoke2.sh]
+        phone:
           # emulator 37 hangs on the Android 7 image; an older emulator build is used there
           - { api: 24, target: default, emu: '7425822', profile: Nexus 5 }
           - { api: 28, target: google_apis, emu: '', profile: pixel_6 }
@@ -166,15 +168,15 @@ jobs:
       - name: Run app on emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api }}
+          api-level: ${{ matrix.phone.api }}
           ram-size: 4096M
           cores: 4
           disk-size: 4096M
           arch: x86_64
-          target: ${{ matrix.target }}
-          profile: ${{ matrix.profile }}
-          emulator-build: ${{ matrix.emu }}
+          target: ${{ matrix.phone.target }}
+          profile: ${{ matrix.phone.profile }}
+          emulator-build: ${{ matrix.phone.emu }}
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           working-directory: android/ci
-          script: bash smoke.sh
+          script: bash ${{ matrix.script }}

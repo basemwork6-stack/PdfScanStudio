@@ -49,6 +49,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         const val ACTION_DELETE_PAGES = "delete_pages"
         const val ACTION_SIGN = "sign"
         const val ACTION_AI = "ai"
+        const val ACTION_EDIT_TEXT = "edit_text"
+        const val ACTION_MOSAIC = "mosaic"
+        const val ACTION_STAMP = "stamp"
+        const val ACTION_INK = "ink"
         const val ACTION_REORDER = "reorder"
     }
 
@@ -273,6 +277,10 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             ACTION_DELETE_PAGES -> deletePages()
             ACTION_SIGN -> startSignature()
             ACTION_AI -> { setTool(PageView.Tool.AI); toast(R.string.ai_hint_short) }
+            ACTION_EDIT_TEXT -> setTool(PageView.Tool.EDIT_TEXT)
+            ACTION_MOSAIC -> { setTool(PageView.Tool.MOSAIC); toast(R.string.mosaic_hint) }
+            ACTION_STAMP -> startStamp()
+            ACTION_INK -> Ink.ask(this) { pencil -> removeInk(pencil) }
             ACTION_REORDER -> { thumbs.visibility = View.VISIBLE; Toast.makeText(this, R.string.reorder_hint, Toast.LENGTH_LONG).show() }
         }
     }
@@ -1303,6 +1311,15 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     private fun showLines() {
         if (cur < 0 || pages[cur].origIndex != linesOf) return
         pv.lineBoxes = lines.filter { !covered(it) }.map { it.box }
+        // where the first line is on the screen, for the emulator test
+        pv.lineBoxes.firstOrNull()?.let { r ->
+            pv.post {
+                val loc = IntArray(2)
+                pv.getLocationOnScreen(loc)
+                val a = pv.toView(r.centerX(), r.centerY())
+                android.util.Log.i("BSMTEST", "line ${(loc[0] + a[0]).toInt()} ${(loc[1] + a[1]).toInt()}")
+            }
+        }
     }
 
     /** True when an edit already covers this line, so the original is no longer seen. */

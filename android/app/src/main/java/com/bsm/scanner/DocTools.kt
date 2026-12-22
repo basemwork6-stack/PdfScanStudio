@@ -60,7 +60,7 @@ object DocTools {
         if (Ocr.ready(act)) { then(); return }
         act.lifecycleScope.launch {
             val scan = withContext(Dispatchers.IO) { PdfConvert.needsOcr(pdf) }
-            if (scan) Ocr.ensure(act, then) else then()
+            if (scan) Ocr.ensure(act, then = then) else then()
         }
     }
 
@@ -293,7 +293,7 @@ object DocTools {
     }
 
     /** Recognised text: editable, with copy, share, translate and save as Word. */
-    fun textResult(act: BaseActivity, text: String) {
+    fun textResult(act: BaseActivity, text: String, translated: Boolean = false) {
         val et = android.widget.EditText(act).apply {
             setText(text)
             setTextIsSelectable(true)
@@ -313,7 +313,7 @@ object DocTools {
         }
         row.addView(btn(R.drawable.ic_content_copy, R.string.copy) { copyText(act, et.text.toString()) })
         row.addView(btn(R.drawable.ic_share, R.string.share) { shareText(act, et.text.toString()) })
-        row.addView(btn(R.drawable.ic_translate, R.string.cam_translate) { translate(act, et.text.toString()) })
+        row.addView(btn(R.drawable.ic_translate, R.string.cam_translate) { Translate.text(act, et.text.toString()) })
         row.addView(btn(R.drawable.ic_description, R.string.save_word) {
             val t = et.text.toString()
             act.lifecycleScope.launch {
@@ -334,14 +334,15 @@ object DocTools {
             orientation = LinearLayout.VERTICAL
             addView(box, LinearLayout.LayoutParams(-1, (act.resources.displayMetrics.heightPixels * 0.5f).toInt()))
             addView(row)
+            if (translated) addView(TextView(act).apply { setText(R.string.translated_by); textSize = 12f; gravity = Gravity.CENTER })
         }
-        val d = MaterialAlertDialogBuilder(act).setTitle(R.string.extracted_text).setView(root)
+        val d = MaterialAlertDialogBuilder(act).setTitle(if (translated) R.string.translate_result else R.string.extracted_text).setView(root)
             .setPositiveButton(R.string.close, null).show()
         d.window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
     /** Sends [text] to the phone's translator (Google Translate if installed), else to any app that can take text. */
-    fun translate(act: BaseActivity, text: String) {
+    fun googleTranslate(act: BaseActivity, text: String) {
         val gt = "com.google.android.apps.translate"
         val tries = listOf(
             Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").putExtra(Intent.EXTRA_PROCESS_TEXT, text).setPackage(gt),

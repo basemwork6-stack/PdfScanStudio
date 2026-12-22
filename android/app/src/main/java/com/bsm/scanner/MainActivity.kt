@@ -486,9 +486,13 @@ class MainActivity : BaseActivity() {
             R.string.sec_scan to listOf(
                 T(R.drawable.ic_document_scanner, R.string.cam_doc, R.color.t_red) { CameraActivity.open(this, CameraActivity.DOC) },
                 T(R.drawable.ic_burst_mode, R.string.cam_batch, R.color.t_orange) { CameraActivity.open(this, CameraActivity.BATCH) },
+                T(R.drawable.ic_exam, R.string.cam_exam, R.color.t_purple) { CameraActivity.open(this, CameraActivity.EXAM) },
                 T(R.drawable.ic_badge, R.string.cam_id, R.color.t_blue) { CameraActivity.open(this, CameraActivity.ID) },
+                T(R.drawable.ic_passport, R.string.id_passport, R.color.t_teal) { CameraActivity.open(this, CameraActivity.ID, CameraActivity.ID_PASSPORT) },
+                T(R.drawable.ic_certificate, R.string.id_certificate, R.color.t_green) { CameraActivity.open(this, CameraActivity.ID, CameraActivity.ID_CERTIFICATE) },
                 T(R.drawable.ic_person, R.string.cam_photo, R.color.t_red) { CameraActivity.open(this, CameraActivity.PHOTO) },
                 T(R.drawable.ic_slideshow, R.string.cam_board, R.color.t_teal) { CameraActivity.open(this, CameraActivity.BOARD) },
+                T(R.drawable.ic_ppt, R.string.cam_ppt, R.color.t_orange) { CameraActivity.open(this, CameraActivity.PPT) },
                 T(R.drawable.ic_description, R.string.cam_word, R.color.t_blue) { CameraActivity.open(this, CameraActivity.WORD) },
                 T(R.drawable.ic_table_view, R.string.cam_excel, R.color.t_green) { CameraActivity.open(this, CameraActivity.EXCEL) },
                 T(R.drawable.ic_collections, R.string.cam_notes, R.color.t_orange) { CameraActivity.open(this, CameraActivity.NOTES) },
@@ -522,6 +526,10 @@ class MainActivity : BaseActivity() {
             ),
             R.string.sec_edit to listOf(
                 T(R.drawable.ic_edit_document, R.string.t_edit_pdf, R.color.t_red) { pick(arrayOf("application/pdf")) { openEditor(it) } },
+                T(R.drawable.ic_edit_text, R.string.tool_edit_text, R.color.t_orange) { editorAction(EditorActivity.ACTION_EDIT_TEXT) },
+                T(R.drawable.ic_no_ink, R.string.tool_ink, R.color.t_purple) { editorAction(EditorActivity.ACTION_INK) },
+                T(R.drawable.ic_mosaic, R.string.tool_mosaic, R.color.t_teal) { editorAction(EditorActivity.ACTION_MOSAIC) },
+                T(R.drawable.ic_stamp, R.string.tool_stamp, R.color.t_red) { editorAction(EditorActivity.ACTION_STAMP) },
                 T(R.drawable.ic_draw, R.string.tool_signature, R.color.t_blue) { editorAction(EditorActivity.ACTION_SIGN) },
                 T(R.drawable.ic_branding_watermark, R.string.t_watermark, R.color.t_purple) { pickPdf { f, n -> watermark(f, n) } },
                 T(R.drawable.ic_auto_fix_high, R.string.t_smart_erase, R.color.t_teal) {

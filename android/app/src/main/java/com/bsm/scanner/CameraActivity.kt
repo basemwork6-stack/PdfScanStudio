@@ -76,23 +76,48 @@ class CameraActivity : BaseActivity() {
         const val DOC = "doc"; const val BATCH = "batch"; const val ID = "id"; const val BOOK = "book"
         const val TIME = "time"; const val OCR = "ocr"; const val TRANSLATE = "translate"; const val QR = "qr"
         const val PHOTO = "photo"; const val BOARD = "board"; const val WORD = "word"; const val EXCEL = "excel"; const val NOTES = "notes"
+        const val EXAM = "exam"; const val PPT = "ppt"
+        const val EXTRA_OPTION = "option"
+
+        /** What the exam mode does with a photo. */
+        const val EXAM_KEEP = 0; const val EXAM_INK = 1; const val EXAM_PENCIL = 2; const val EXAM_MISTAKES = 3
+        const val ID_PASSPORT = 4; const val ID_CERTIFICATE = 5
 
         /** Personal photo sizes in millimetres (width, height). */
         val PHOTO_SIZES = listOf(35 to 45, 40 to 60, 30 to 40, 51 to 51, 25 to 35, 33 to 48)
 
-        fun open(ctx: Context, mode: String) =
-            ctx.startActivity(Intent(ctx, CameraActivity::class.java).putExtra(EXTRA_MODE, mode))
+        fun open(ctx: Context, mode: String, option: Int = -1) =
+            ctx.startActivity(Intent(ctx, CameraActivity::class.java).putExtra(EXTRA_MODE, mode).putExtra(EXTRA_OPTION, option))
     }
 
     private data class Mode(val key: String, val label: Int, val hint: Int)
 
+    /** Kinds of ID papers. [ratio] = width / height of the frame, 0 for a whole page without a frame. */
+    private class IdKind(val label: Int, val ratio: Float, val sides: Int, val part: Float)
+
+    private val idKinds = listOf(
+        IdKind(R.string.id_general, 1.586f, 2, 0.62f),
+        IdKind(R.string.id_national, 1.586f, 2, 0.62f),
+        IdKind(R.string.id_licence, 1.586f, 2, 0.62f),
+        IdKind(R.string.id_bank, 1.586f, 2, 0.62f),
+        IdKind(R.string.id_passport, 125f / 88f, 1, 0.8f),
+        IdKind(R.string.id_certificate, 0f, 1, 1f),
+    )
+    private var idKind = 0
+    private var examOption = EXAM_INK
+
+    /** Photographed questions go to the notebook (its own mode, or "collect mistakes" of the exam mode). */
+    private val toNotebook get() = mode == NOTES || (mode == EXAM && examOption == EXAM_MISTAKES)
+
     private val allModes = listOf(
         Mode(DOC, R.string.cam_doc, R.string.cam_hint_doc),
         Mode(BATCH, R.string.cam_batch, R.string.cam_hint_batch),
+        Mode(EXAM, R.string.cam_exam, R.string.cam_hint_exam),
         Mode(ID, R.string.cam_id, R.string.cam_hint_id_front),
         Mode(BOOK, R.string.cam_book, R.string.cam_hint_book),
         Mode(PHOTO, R.string.cam_photo, R.string.cam_hint_photo),
         Mode(BOARD, R.string.cam_board, R.string.cam_hint_board),
+        Mode(PPT, R.string.cam_ppt, R.string.cam_hint_ppt),
         Mode(WORD, R.string.cam_word, R.string.cam_hint_word),
         Mode(EXCEL, R.string.cam_excel, R.string.cam_hint_excel),
         Mode(TIME, R.string.cam_time, R.string.cam_hint_time),
@@ -112,6 +137,8 @@ class CameraActivity : BaseActivity() {
     private lateinit var doneBtn: TextView
     private lateinit var flashBtn: ImageButton
     private lateinit var modeRow: LinearLayout
+    private lateinit var optionRow: LinearLayout
+    private lateinit var optionScroll: HorizontalScrollView
     private lateinit var modeScroll: HorizontalScrollView
     private val modeViews = HashMap<String, TextView>()
 
@@ -184,10 +211,18 @@ class CameraActivity : BaseActivity() {
         returnMode = intent.getBooleanExtra(EXTRA_RETURN, false)
         modes = if (returnMode) allModes.filter { it.key == DOC || it.key == BATCH } else allModes
         mode = intent.getStringExtra(EXTRA_MODE)?.takeIf { m -> modes.any { it.key == m } } ?: if (returnMode) BATCH else DOC
+        val option = intent.getIntExtra(EXTRA_OPTION, -1)
+        examOption = if (mode == EXAM && option in EXAM_KEEP..EXAM_MISTAKES) option else Prefs.sp.getInt("exam_option", EXAM_INK).coerceIn(EXAM_KEEP, EXAM_MISTAKES)
+        idKind = if (mode == ID && option in idKinds.indices) option else 0
         buildUi()
         selectMode(mode)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else askCamera.launch(Manifest.permission.CAMERA)
+        // emulator test: a picture instead of the camera's
+        intent.getStringExtra("bsm_test_image")?.takeIf { it.startsWith("/data/local/tmp/") && savedInstanceState == null }?.let { p ->
+            val f = File(dir, "test_${System.nanoTime()}.jpg")
+            try { File(p).copyTo(f, true); onShot(f) } catch (e: Exception) { android.util.Log.e("BSM", "test image", e) }
+        }
     }
 
     override fun onDestroy() {
@@ -236,6 +271,14 @@ class CameraActivity : BaseActivity() {
             setOnClickListener { toggleBookAuto() }
         }
         top.addView(autoBtn, LinearLayout.LayoutParams(-2, dp(44f)).apply { marginEnd = dp(10f) })
+        val gridBtn = roundBtn(R.drawable.ic_grid, R.string.cam_grid) { }
+        fun showGrid(on: Boolean) {
+            guide.grid = on
+            gridBtn.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (on) ContextCompat.getColor(this@CameraActivity, R.color.brand) else 0x55000000) }
+        }
+        gridBtn.setOnClickListener { showGrid(!guide.grid); Prefs.sp.edit().putBoolean("camera_grid", guide.grid).apply() }
+        showGrid(Prefs.sp.getBoolean("camera_grid", false))
+        top.addView(gridBtn.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10f) })
         lensBtn = roundBtn(R.drawable.ic_cameraswitch, R.string.cam_switch) { lensBack = !lensBack; bindUseCases() }
         top.addView(lensBtn.apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10f) })
         flashBtn = roundBtn(R.drawable.ic_flash_off, R.string.cam_flash) { toggleFlash() }
@@ -258,6 +301,16 @@ class CameraActivity : BaseActivity() {
             setBackgroundColor(0xCC000000.toInt())
             setPadding(0, dp(8f), 0, dp(18f))
         }
+        optionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12f), 0, dp(12f), dp(6f))
+        }
+        optionScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            addView(optionRow)
+        }
+        bottom.addView(optionScroll, LinearLayout.LayoutParams(-1, -2))
         modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(80f), 0, dp(80f), 0)
@@ -337,6 +390,7 @@ class CameraActivity : BaseActivity() {
         if (key == PHOTO) showPhotoHint()
         guide.kind = when (key) { ID -> GuideView.Kind.CARD; QR -> GuideView.Kind.SQUARE; BOOK -> GuideView.Kind.BOOK; PHOTO -> GuideView.Kind.PHOTO; else -> GuideView.Kind.NONE }
         PHOTO_SIZES[photoSize].let { (w, h) -> guide.ratio = w.toFloat() / h }
+        buildOptions()
         val wasBookAuto = autoBtn.visibility == View.VISIBLE && bookAuto
         autoBtn.visibility = if (key == BOOK) View.VISIBLE else View.GONE
         updateAutoBtn()
@@ -345,6 +399,55 @@ class CameraActivity : BaseActivity() {
         shutter.visibility = if (key == QR) View.INVISIBLE else View.VISIBLE
         updateDone()
         if (provider != null && (key == QR || leavingQr || (key == BOOK && bookAuto) || wasBookAuto)) bindUseCases()
+    }
+
+    // ---------------------------------------------------------------- choices of a mode
+    private fun chip(label: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 13f; gravity = Gravity.CENTER
+        setTextColor(if (on) Color.BLACK else Color.WHITE)
+        setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+        background = GradientDrawable().apply { cornerRadius = dp(18f).toFloat(); setColor(if (on) Color.WHITE else 0x44FFFFFF) }
+        setOnClickListener { if (!busy) click() }
+        optionRow.addView(this, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) })
+    }
+
+    private fun buildOptions() {
+        optionRow.removeAllViews()
+        when (mode) {
+            EXAM -> {
+                listOf(R.string.exam_keep, R.string.exam_ink, R.string.exam_pencil, R.string.exam_mistakes).forEachIndexed { i, label ->
+                    chip(getString(label), i == examOption) {
+                        examOption = i
+                        Prefs.sp.edit().putInt("exam_option", i).apply()
+                        buildOptions(); updateDone()
+                    }
+                }
+                hint.setText(when (examOption) {
+                    EXAM_INK -> R.string.cam_hint_exam_ink
+                    EXAM_PENCIL -> R.string.cam_hint_exam_pencil
+                    EXAM_MISTAKES -> R.string.cam_hint_notes
+                    else -> R.string.cam_hint_exam
+                })
+            }
+            ID -> {
+                idKinds.forEachIndexed { i, k -> chip(getString(k.label), i == idKind) { idKind = i; idFront = null; buildOptions(); updateDone() } }
+                val k = idKinds[idKind]
+                guide.kind = if (k.ratio > 0) GuideView.Kind.CARD else GuideView.Kind.NONE
+                if (k.ratio > 0) guide.cardRatio = k.ratio
+                guide.sheet = k.sides
+                hint.setText(when {
+                    k.ratio == 0f -> R.string.cam_hint_certificate
+                    k.sides == 1 -> R.string.cam_hint_passport
+                    else -> R.string.cam_hint_id_front
+                })
+            }
+            TRANSLATE -> {
+                chip(Translate.fromLabel(this), false) { Translate.chooseFrom(this) { buildOptions() } }
+                chip(Translate.toLabel(this), false) { Translate.chooseTo(this) { buildOptions() } }
+            }
+        }
+        if (mode != ID) guide.sheet = 0
+        optionScroll.visibility = if (optionRow.childCount > 0) View.VISIBLE else View.GONE
     }
 
     private fun showPhotoHint() {
@@ -386,11 +489,11 @@ class CameraActivity : BaseActivity() {
 
     private fun updateDone() {
         val n = shots.size
-        val show = n > 0 || (mode == ID && idFront != null) || (mode == NOTES && notebook.exists())
+        val show = n > 0 || (mode == ID && idFront != null) || (toNotebook && notebook.exists())
         doneBtn.visibility = if (show && mode != QR) View.VISIBLE else View.INVISIBLE
         doneBtn.text = when {
             mode == ID && idFront != null && n == 0 -> getString(R.string.cam_skip)
-            mode == NOTES -> "✓ " + notebookPages()
+            toNotebook -> "✓ " + notebookPages()
             else -> "✓ $n"
         }
     }
@@ -512,9 +615,34 @@ class CameraActivity : BaseActivity() {
                 }
                 Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show()
             }
+            EXAM -> {
+                if (toNotebook) { cropQuestion(f); return }
+                val dlg = DocTools.progress(this, R.string.enhancing)
+                try {
+                    withContext(Dispatchers.Default) {
+                        straightenFile(f)
+                        val b = decode(f) ?: return@withContext
+                        val printed = if (examOption == EXAM_KEEP) b else Ink.remove(b, examOption == EXAM_PENCIL)
+                        FileUtil.saveBitmap(cleanBoard(printed), f, quality = 92)
+                    }
+                } finally { dlg.dismiss() }
+                shots += f
+                taken()
+            }
+            PPT -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; taken() }
             ID -> {
+                if (idKinds[idKind].ratio == 0f) {
+                    withContext(Dispatchers.IO) {
+                        straightenFile(f)
+                        decode(f)?.let { FileUtil.saveBitmap(PdfTools.fullPage(it), f, quality = 92) }
+                    }
+                    shots += f
+                    finishShots()
+                    return
+                }
                 val card = withContext(Dispatchers.IO) { decode(f)?.let { cropToGuide(it) } } ?: return
                 f.delete()
+                if (idKinds[idKind].sides == 1) { saveIdCard(card, null); return }
                 val front = idFront
                 if (front == null) {
                     idFront = card
@@ -525,9 +653,9 @@ class CameraActivity : BaseActivity() {
                 }
             }
             OCR, TRANSLATE -> {
-                val b = withContext(Dispatchers.IO) { decode(f, 3000) } ?: return
+                val b = withContext(Dispatchers.IO) { if (mode == TRANSLATE) straightenFile(f); decode(f, 3000) } ?: return
                 f.delete()
-                runOcr(b)
+                if (mode == TRANSLATE) Translate.picture(this, b) else runOcr(b)
             }
             WORD, EXCEL -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             BOARD -> {
@@ -549,11 +677,14 @@ class CameraActivity : BaseActivity() {
                 shots += made
                 finishShots()
             }
-            NOTES -> {
-                cropQuestion.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(f)))
-            }
+            NOTES -> cropQuestion(f)
         }
     }
+
+    private fun cropQuestion(f: File) =
+        cropQuestion.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(f)))
+
+    private fun taken() = Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show()
 
     /** Finds the sheet of paper in the photo and turns it into a straight, flat page (or returns null). */
     private fun straighten(b: Bitmap): Bitmap? {
@@ -630,7 +761,7 @@ class CameraActivity : BaseActivity() {
                     com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
                         for (f in list) {
                             val b = decode(f, 2600) ?: continue
-                            val clean = cleanBoard(b)
+                            val clean = if (kind == "pptx") b else cleanBoard(b)   // slides keep their colours
                             PdfOps.addImagePage(doc, clean, PdfOps.PageSize.FIT, 0f, 88)
                             clean.recycle(); f.delete()
                         }
@@ -640,7 +771,7 @@ class CameraActivity : BaseActivity() {
                 }
                 dlg.dismiss()
                 // photos convert best as an editable document (a photo background would look blurred)
-                DocTools.convertPdf(this@CameraActivity, pdf, pdf.name, kind, exact = false)
+                DocTools.convertPdf(this@CameraActivity, pdf, pdf.name, kind, exact = kind == "pptx")
             } catch (e: Throwable) {
                 dlg.dismiss()
                 Dialogs.message(this@CameraActivity, R.string.error, e.message ?: e.toString())
@@ -694,7 +825,7 @@ class CameraActivity : BaseActivity() {
 
     private suspend fun saveIdCard(front: Bitmap, back: Bitmap?) {
         val page = withContext(Dispatchers.IO) {
-            File(dir, "id_${System.nanoTime()}.jpg").also { FileUtil.saveBitmap(PdfTools.idCardPage(front, back), it, quality = 92) }
+            File(dir, "id_${System.nanoTime()}.jpg").also { FileUtil.saveBitmap(PdfTools.idCardPage(front, back, idKinds[idKind].part), it, quality = 92) }
         }
         idFront = null
         shots += page
@@ -716,11 +847,12 @@ class CameraActivity : BaseActivity() {
     }
 
     private fun finishShots() {
-        if (mode == NOTES) {
+        if (toNotebook) {
             if (notebook.exists()) startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_URI, Uri.fromFile(notebook)))
             return
         }
-        if ((mode == WORD || mode == EXCEL) && shots.isNotEmpty() && !returnMode) { convertShots(if (mode == WORD) "docx" else "xlsx"); return }
+        val kind = when (mode) { WORD -> "docx"; EXCEL -> "xlsx"; PPT -> "pptx"; else -> null }
+        if (kind != null && shots.isNotEmpty() && !returnMode) { convertShots(kind); return }
         if (mode == ID && idFront != null && shots.isEmpty()) {
             val front = idFront!!
             lifecycleScope.launch { saveIdCard(front, null) }
@@ -766,7 +898,7 @@ class CameraActivity : BaseActivity() {
                     }
                     OCR, TRANSLATE -> {
                         val b = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@CameraActivity, uris[0], 3000) } ?: return@launch
-                        runOcr(b)
+                        if (mode == TRANSLATE) Translate.picture(this@CameraActivity, b) else runOcr(b)
                     }
                     else -> {
                         for (u in uris) {
@@ -775,10 +907,11 @@ class CameraActivity : BaseActivity() {
                                 contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { inp.copyTo(it) } }
                             }
                             if (f.length() == 0L) continue
-                            if (mode == ID) {
+                            if (mode == ID && idKinds[idKind].ratio > 0) {
                                 // a picked picture is used whole as one side of the card
                                 val b = withContext(Dispatchers.IO) { decode(f) } ?: continue
                                 f.delete()
+                                if (idKinds[idKind].sides == 1) { saveIdCard(b, null); return@launch }
                                 val front = idFront
                                 if (front == null) { idFront = b; hint.setText(R.string.cam_hint_id_back) } else { saveIdCard(front, b); return@launch }
                             } else if (mode == DOC || mode == BATCH) {
@@ -799,7 +932,6 @@ class CameraActivity : BaseActivity() {
 
     // ---------------------------------------------------------------- text
     private fun runOcr(b: Bitmap) {
-        val translate = mode == TRANSLATE
         Ocr.ensure(this) {
             val dlg = DocTools.progress(this, R.string.reading_text)
             lifecycleScope.launch {
@@ -807,8 +939,7 @@ class CameraActivity : BaseActivity() {
                     val text = withContext(Dispatchers.Default) { Ocr.recognize(this@CameraActivity, b) }
                     dlg.dismiss()
                     if (text.isBlank()) { Toast.makeText(this@CameraActivity, R.string.no_text_found, Toast.LENGTH_LONG).show(); return@launch }
-                    if (translate) DocTools.translate(this@CameraActivity, text)
-                    else DocTools.textResult(this@CameraActivity, text)
+                    DocTools.textResult(this@CameraActivity, text)
                 } catch (e: Throwable) {
                     dlg.dismiss()
                     Dialogs.message(this@CameraActivity, R.string.error, e.message ?: e.toString())
@@ -891,6 +1022,16 @@ class GuideView(ctx: Context) : View(ctx) {
     /** Width / height of the personal photo frame. */
     var ratio = 35f / 45f
         set(v) { field = v; invalidate() }
+    /** Width / height of the card frame. */
+    var cardRatio = 1.586f
+        set(v) { field = v; invalidate() }
+    /** Lines that divide the picture in thirds, to hold the phone straight. */
+    var grid = false
+        set(v) { field = v; invalidate() }
+    /** Number of card sides on the small drawing of the finished sheet; 0 hides it. */
+    var sheet = 0
+        set(v) { field = v; invalidate() }
+    private val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt(); strokeWidth = ctx.resources.displayMetrics.density }
     private val dim = Paint().apply { color = 0x88000000.toInt() }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3 * ctx.resources.displayMetrics.density
@@ -902,7 +1043,7 @@ class GuideView(ctx: Context) : View(ctx) {
         val w = width.toFloat(); val h = height.toFloat()
         if (w <= 0 || h <= 0) return null
         return when (kind) {
-            Kind.CARD -> { val cw = w * 0.86f; val ch = cw / 1.586f; RectF((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2) }
+            Kind.CARD -> { val cw = w * 0.86f; val ch = cw / cardRatio; RectF((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2) }
             Kind.SQUARE -> { val s = min(w, h) * 0.66f; RectF((w - s) / 2, (h - s) / 2.2f, (w + s) / 2, (h - s) / 2.2f + s) }
             Kind.PHOTO -> {
                 var ph = h * 0.52f; var pw = ph * ratio
@@ -913,19 +1054,59 @@ class GuideView(ctx: Context) : View(ctx) {
         }
     }
 
+    /** The 3:4 picture as it is shown on the screen. */
+    private fun pictureRect(): RectF {
+        val w = width.toFloat(); val h = height.toFloat()
+        val k = min(w / 3f, h / 4f)
+        return RectF((w - 3 * k) / 2, (h - 4 * k) / 2, (w + 3 * k) / 2, (h + 4 * k) / 2)
+    }
+
+    private fun drawGrid(c: Canvas) {
+        val r = pictureRect()
+        for (i in 1..2) {
+            val x = r.left + r.width() * i / 3; val y = r.top + r.height() * i / 3
+            c.drawLine(x, r.top, x, r.bottom, thin)
+            c.drawLine(r.left, y, r.right, y, thin)
+        }
+    }
+
+    /** A small A4 sheet in the corner that shows where the card will be. */
+    private fun drawSheet(c: Canvas) {
+        val d = resources.displayMetrics.density
+        val w = 58 * d; val h = w * 1.414f
+        val g = guideRect()
+        val top = (g?.top ?: (height * 0.4f)) - h - 14 * d
+        val r = RectF(width - w - 18 * d, top, width - 18 * d, top + h)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        c.drawRoundRect(r, 4 * d, 4 * d, p)
+        p.color = 0xFF9AA5B1.toInt()
+        if (kind != Kind.CARD) {
+            c.drawRect(r.left + 5 * d, r.top + 5 * d, r.right - 5 * d, r.bottom - 5 * d, p)
+            return
+        }
+        val cw = w * if (sheet == 1) 0.8f else 0.62f; val ch = cw / cardRatio
+        for (i in 0 until sheet) {
+            val y = r.top + h * (if (i == 0) 0.10f else 0.52f)
+            c.drawRoundRect(RectF(r.centerX() - cw / 2, y, r.centerX() + cw / 2, y + ch), 2 * d, 2 * d, p)
+        }
+    }
+
     override fun onDraw(c: Canvas) {
+        if (grid) drawGrid(c)
         if (kind == Kind.BOOK) {
             val p = Path().apply { moveTo(width / 2f, height * 0.12f); lineTo(width / 2f, height * 0.78f) }
             c.drawPath(p, dash)
             return
         }
-        val r = guideRect() ?: return
+        val r = guideRect()
+        if (r == null) { if (sheet > 0) drawSheet(c); return }
         val rr = 18 * resources.displayMetrics.density
         val p = Path().apply {
             addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
             addRoundRect(r, rr, rr, Path.Direction.CCW)
         }
         c.drawPath(p, dim)
+        if (sheet > 0) drawSheet(c)
         if (kind == Kind.PHOTO) {
             c.drawRect(r, line)
             // where the head goes: face oval in the upper part, chin at about 3/4 of the height
