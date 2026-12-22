@@ -63,19 +63,18 @@ def paint(v, c):
     v.runJavaScript(f"document.body.style.background='rgb({c})'", lambda *_: None); wait(0.8)
 
 
-def resize(st, v, box):
-    s = box.size(); box.resize(s.width(), s.height() - 3); wait(0.2); box.resize(s)
-def viewhide(st, v, box):
-    v.hide(); wait(0.1); v.show()
-def boxhide(st, v, box):
-    box.hide(); wait(0.1); box.show()
-def native(st, v, box):
-    P = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
-    u.EnumChildWindows(int(v.winId()), P(lambda c, _: (u.ShowWindow(c, 0), u.ShowWindow(c, 5), True)[2]), 0)
 def nothing(st, v, box): pass
+def syncresize(st, v, box):
+    s = box.size(); box.resize(s.width(), s.height() - 1); box.resize(s)
+def blank(st, v, box):
+    v.setUrl(QUrl("about:blank")); wait(0.3); v.setUrl(QUrl(B + "9,9,9")); wait(1)
+def margins(st, v, box):
+    st.parentWidget().layout().setContentsMargins(200, 100, 0, 0)
+def tophide(st, v, box):
+    t = st.window(); t.hide(); wait(1); t.show()
 
 
-for f in (nothing, resize, viewhide, boxhide, native):
+for f in (nothing, syncresize, blank, margins, tophide):
     top, st, v, box = mk()
     a = colour(top); paint(v, "0,255,0"); b = colour(top)
     if f is nothing: print("\n".join(tree(top.winId())))
