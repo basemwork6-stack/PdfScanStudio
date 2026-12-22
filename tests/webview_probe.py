@@ -46,12 +46,16 @@ def mk():
     st.setCurrentIndex(1); top.show()
     v = office_page.web_view_class()()
     box = QWidget.createWindowContainer(v, host); hl.addWidget(box)
-    v.setUrl(QUrl(B + "255,0,0")); box.show(); wait(4)
+    v.setUrl(QUrl(B + "255,0,0")); box.show()
+    t = time.time()
+    while time.time() - t < 20 and colour(top)[1] > 100: wait(0.3)
+    print("red after", round(time.time() - t, 1), colour(top)); top.raise_()
     return top, st, v, box
 
 
 def colour(top):
-    i = top.screen().grabWindow(top.winId()).toImage(); c = i.pixelColor(i.width() // 2, i.height() // 2)
+    i = top.screen().grabWindow(0).toImage(); k = i.devicePixelRatio(); g = top.geometry()
+    c = i.pixelColor(int((g.x() + 450) * k), int((g.y() + 300) * k))
     return c.red(), c.green(), c.blue()
 
 
