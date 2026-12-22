@@ -65,9 +65,13 @@ class CropActivity : BaseActivity() {
             setPadding(Dialogs.dp(context, 12f), Dialogs.dp(context, 8f), Dialogs.dp(context, 12f), Dialogs.dp(context, 8f))
         }
         fun btn(text: Int, icon: Int, style: Int, click: () -> Unit) = MaterialButton(this, null, style).apply {
-            setText(text); setIconResource(icon); isAllCaps = false
+            setIconResource(icon); isAllCaps = false; maxLines = 1
+            contentDescription = getString(text)
             setOnClickListener { click() }
-            bar.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = Dialogs.dp(context, 6f) })
+            // turning is told by its picture alone: words next to it break when the phone shows large letters
+            if (style == com.google.android.material.R.attr.materialButtonStyle) setText(text)
+            else { iconPadding = 0; iconSize = Dialogs.dp(context, 26f); Compat.tooltip(this, getString(text)) }
+            bar.addView(this, LinearLayout.LayoutParams(0, -1, if (this.text.isEmpty()) 1f else 2f).apply { marginEnd = Dialogs.dp(context, 6f) })
         }
         val tonal = com.google.android.material.R.attr.materialButtonOutlinedStyle
         btn(R.string.rotate_left, R.drawable.ic_rotate_left, tonal) { view.rotate(-90) }
@@ -83,10 +87,11 @@ class CropActivity : BaseActivity() {
         lifecycleScope.launch {
             val b = withContext(Dispatchers.IO) { if (corners) ScanPage.load(this@CropActivity, uri) else FileUtil.decodeImage(this@CropActivity, uri) }
             if (b == null) { finish(); return@launch }
-            val q = intent.getFloatArrayExtra(EXTRA_QUAD)?.takeIf { it.size == 8 } ?: if (corners) withContext(Dispatchers.Default) { ScanPage.find(b).corners } else null
+            val q = intent.getFloatArrayExtra(EXTRA_QUAD)?.takeIf { it.size == 8 }
+            val found = if (corners && q == null) withContext(Dispatchers.Default) { ScanPage.find(b) } else null
             view.shape = intent.getFloatExtra(EXTRA_RATIO, 0f)
             view.setImage(b)
-            if (corners) view.setCorners(q)
+            if (corners) view.setCorners(q ?: found?.corners, found?.sides)
             if (rot != 0) view.rotate(rot)
         }
     }
@@ -120,6 +125,8 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private var grab = 0
     /** Corners of the page, clockwise from the top left, or null for a plain rectangle. */
     private var quad: FloatArray? = null
+    /** The edges of the page between the corners, which bend with the paper: points x, y of the top, right, bottom and left side. */
+    private var sides: List<FloatArray> = emptyList()
     private var held = -1
     private var turned = false
     /** Width / height of the card between the corners, 0 for a sheet of paper. */
@@ -134,11 +141,12 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         fit(); invalidate()
     }
 
-    /** Free corners from now on, starting at [q] or at the corners of the picture. */
-    fun setCorners(q: FloatArray?) {
+    /** Free corners from now on, starting at [q] or at the corners of the picture; [along]: the edges between them, straight when null. */
+    fun setCorners(q: FloatArray?, along: List<FloatArray>? = null) {
         val b = bmp ?: return
         val w = b.width.toFloat(); val h = b.height.toFloat()
         quad = q?.let { c -> FloatArray(8) { c[it].coerceIn(0f, if (it % 2 == 0) w else h) } } ?: floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        sides = along?.takeIf { q != null && shape == 0f } ?: ScanPage.straight(quad!!)
         invalidate()
     }
 
@@ -159,6 +167,8 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                 t[j * 2 + 1] = if (deg > 0) x else b.width - x
             }
             quad = t
+            val s = sides.map { l -> FloatArray(l.size) { if (deg > 0) (if (it % 2 == 0) b.height - l[it + 1] else l[it - 1]) else (if (it % 2 == 0) l[it + 1] else b.width - l[it - 1]) } }
+            sides = List(4) { s[(it + (if (deg > 0) 3 else 1)) % 4] }
         }
         fit(); invalidate()
     }
@@ -181,11 +191,11 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         c.drawBitmap(b, 0f, 0f, bp)
         val w = b.width.toFloat(); val h = b.height.toFloat()
         quad?.let { q ->
-            c.drawPath(Path().apply { fillType = Path.FillType.EVEN_ODD; addRect(0f, 0f, w, h, Path.Direction.CW); addPath(outline(q)) }, shade)
+            c.drawPath(Path().apply { fillType = Path.FillType.EVEN_ODD; addRect(0f, 0f, w, h, Path.Direction.CW); addPath(outline(sides)) }, shade)
             c.restore()
             val s = q.copyOf(); m.mapPoints(s)
-            c.drawPath(outline(s), frame)
-            for (i in 0 until 8) { val (x, y) = handleAt(s, i); c.drawCircle(x, y, (if (i < 4) 10 else 7) * d, handle) }
+            c.drawPath(outline(sides).apply { transform(m) }, frame)
+            for (i in 0 until 8) { val (x, y) = handleAt(q, i).let { (x, y) -> floatArrayOf(x, y).also(m::mapPoints) }; c.drawCircle(x, y, (if (i < 4) 10 else 7) * d, handle) }
             if (held in 0..3) loupe(c, b, q[held * 2], q[held * 2 + 1], s[held * 2])
             return
         }
@@ -201,15 +211,27 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             c.drawCircle(p.first, p.second, 8 * d, handle)
     }
 
-    private fun outline(q: FloatArray) = Path().apply {
-        moveTo(q[0], q[1]); for (i in 1 until 4) lineTo(q[i * 2], q[i * 2 + 1]); close()
+    private fun outline(s: List<FloatArray>) = Path().apply {
+        moveTo(s[0][0], s[0][1]); for (l in s) for (i in 2 until l.size step 2) lineTo(l[i], l[i + 1]); close()
+    }
+
+    /** The edge [s] between two new corners: turned and stretched, bent as before. */
+    private fun moved(s: FloatArray, ax: Float, ay: Float, bx: Float, by: Float, w: Float, h: Float): FloatArray {
+        val n = s.size; val ux = s[n - 2] - s[0]; val uy = s[n - 1] - s[1]; val k = ux * ux + uy * uy
+        if (n <= 4 || k == 0f) return floatArrayOf(ax, ay, bx, by)
+        val vx = bx - ax; val vy = by - ay
+        val c = (vx * ux + vy * uy) / k; val d = (vy * ux - vx * uy) / k
+        return FloatArray(n) {
+            val x = s[it and 1.inv()] - s[0]; val y = s[it or 1] - s[1]
+            if (it % 2 == 0) (ax + c * x - d * y).coerceIn(0f, w) else (ay + d * x + c * y).coerceIn(0f, h)
+        }
     }
 
     /** Handles 0 to 3 are the corners, 4 to 7 the middles of the sides that follow them. */
     private fun handleAt(q: FloatArray, i: Int): Pair<Float, Float> {
         if (i < 4) return q[i * 2] to q[i * 2 + 1]
-        val a = i - 4; val b = (a + 1) % 4
-        return (q[a * 2] + q[b * 2]) / 2 to (q[a * 2 + 1] + q[b * 2 + 1]) / 2
+        val s = sides[i - 4]; val n = s.size / 2
+        return if (n > 2) s[n / 2 * 2] to s[n / 2 * 2 + 1] else (s[0] + s[2]) / 2 to (s[1] + s[3]) / 2
     }
 
     /** The corner under the finger, enlarged at the top of the screen, on the side away from the finger. */
@@ -242,7 +264,15 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
                     n[i * 2] = (n[i * 2] + p[0] - last[0]).coerceIn(0f, b.width.toFloat())
                     n[i * 2 + 1] = (n[i * 2 + 1] + p[1] - last[1]).coerceIn(0f, b.height.toFloat())
                 }
-                if (convex(n, b.width / 20f)) quad = n
+                if (convex(n, b.width / 20f)) {
+                    // only the edges at a corner that moved
+                    sides = sides.mapIndexed { i, s ->
+                        val e = (i + 1) % 4 * 2
+                        if (n[i * 2] == q[i * 2] && n[i * 2 + 1] == q[i * 2 + 1] && n[e] == q[e] && n[e + 1] == q[e + 1]) s
+                        else moved(s, n[i * 2], n[i * 2 + 1], n[e], n[e + 1], b.width.toFloat(), b.height.toFloat())
+                    }
+                    quad = n
+                }
                 last = p
             }
             else -> held = -1
@@ -295,7 +325,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     fun result(): Bitmap? {
         val b = bmp ?: return null
-        quad?.let { return if (shape > 0) ScanPage.cutCard(b, it, shape, 1984) else ScanPage.page(b, ScanPage.find(b, byHand = it)) }
+        quad?.let { return if (shape > 0) ScanPage.cutCard(b, it, shape, 1984) else ScanPage.page(b, ScanPage.find(b, byHand = sides)) }
         val l = crop.left.toInt().coerceIn(0, b.width - 1); val t = crop.top.toInt().coerceIn(0, b.height - 1)
         val r = crop.right.toInt().coerceIn(l + 1, b.width); val bo = crop.bottom.toInt().coerceIn(t + 1, b.height)
         return Bitmap.createBitmap(b, l, t, r - l, bo - t)

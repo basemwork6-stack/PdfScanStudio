@@ -51,35 +51,49 @@ object ScanPage {
         return out
     }
 
-    /** A page found on a photo: its [corners] there, and when it is bent the [mesh] on a copy [scale] times as large as the photo. */
-    class Found(val corners: FloatArray?, val mesh: Unwarp.Mesh?, val scale: Float)
+    /**
+     * A page found on a photo: its [corners] there, its outline as four [sides] (top, right, bottom, left, clockwise,
+     * points x, y from one corner to the next), and when it is bent the [mesh] on a copy [scale] times as large as the photo.
+     */
+    class Found(val corners: FloatArray?, val sides: List<FloatArray>?, val mesh: Unwarp.Mesh?, val scale: Float) {
+        internal fun times(k: Float) = Found(corners?.let { c -> FloatArray(8) { c[it] * k } }, sides?.map { s -> FloatArray(s.size) { s[it] * k } }, mesh, scale / k)
+    }
+    /** The four sides between the corners [q], without a bend. */
+    fun straight(q: FloatArray) = List(4) { val b = (it + 1) % 4; floatArrayOf(q[2 * it], q[2 * it + 1], q[2 * b], q[2 * b + 1]) }
+
     /** The last page that was looked for: its photo is shown first and then worked on in full size. */
     private var last: Pair<String, Found>? = null
 
     /**
-     * Looks for the page on [b], by its corners and by the curves of its edges, rows and lines. [byHand]: corners the
-     * user has put on it. The result is kept under the name [key], for a copy of the photo in any size.
+     * Looks for the page on [b], by the curves of its edges, rows and lines. [byHand]: the outline the user has put
+     * on it, as [Found.sides]. The result is kept under the name [key], for a copy of the photo in any size.
      */
-    @Synchronized fun find(b: Bitmap, byHand: FloatArray? = null, key: String? = null): Found {
+    @Synchronized fun find(b: Bitmap, byHand: List<FloatArray>? = null, key: String? = null): Found {
         val size = max(b.width, b.height).toFloat()
-        last?.let { (k, f) -> if (key != null && k == key) return Found(f.corners?.let { c -> FloatArray(8) { c[it] * size } }, f.mesh, f.scale / size) }
-        val q = byHand ?: corners(b)
-        var mesh: Unwarp.Mesh? = null
+        last?.let { (name, f) -> if (key != null && name == key) return f.times(size) }
+        var mesh: Unwarp.Mesh? = null; var sheet: Unwarp.Sheet? = null
+        var sides = byHand; var q = byHand?.let { s -> FloatArray(8) { s[it / 2][it % 2] } }
         val k = minOf(1f, 1600f / size)
         val w = max(1, (b.width * k).toInt()); val h = max(1, (b.height * k).toInt())
         try {
             val sm = scaled(b, w, h)
             val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h)
             if (sm !== b) sm.recycle()
+            sheet = Unwarp.outline(px, w, h)
+            if (byHand == null) {
+                // what follows the edges knows the sheet better than four straight lines do
+                sides = sheet?.frame?.map { s -> FloatArray(s.size) { (s[it] / k).coerceIn(0f, (if (it % 2 == 0) b.width else b.height).toFloat()) } }
+                q = sides?.let { s -> FloatArray(8) { s[it / 2][it % 2] } } ?: corners(b)
+                if (sides == null) sides = q?.let(::straight)
+            } else if (sheet?.frame?.withIndex()?.all { (i, s) -> kotlin.math.hypot(s[0] / k - byHand[i][0], s[1] / k - byHand[i][1]) < 0.007f * size } != true) {
+                // it was moved: the page is what the user has drawn
+                sheet = if (byHand.all { it.size > 4 }) Unwarp.sheet(byHand.map { s -> FloatArray(s.size) { s[it] * k } }, w, h) else null
+            }
             // a flat sheet is cut out by its corners alone
-            mesh = Unwarp.find(px, w, h, q?.let { c -> FloatArray(8) { c[it] * k } }, byHand != null)?.takeIf { it.bend > (if (q != null) 0.004f else 0.006f) || (q == null && it.edges) }
+            mesh = Unwarp.find(px, w, h, q?.let { c -> FloatArray(8) { c[it] * k } }, sheet)?.takeIf { it.bend > (if (q != null) 0.004f else 0.006f) || sheet?.open == true }
         } catch (e: Throwable) { android.util.Log.e("BSM", "unwarp", e) }
-        val f = Found(q ?: mesh?.takeIf { it.edges }?.let { m ->
-            val n = 2 * m.nx; val e = m.at.size
-            val c = floatArrayOf(m.at[0], m.at[1], m.at[n - 2], m.at[n - 1], m.at[e - 2], m.at[e - 1], m.at[e - n], m.at[e - n + 1])
-            FloatArray(8) { (c[it] / k).coerceIn(0f, (if (it % 2 == 0) b.width else b.height) - 1f) }
-        }, mesh, k)
-        if (key != null) last = key to Found(f.corners?.let { c -> FloatArray(8) { c[it] / size } }, mesh, k * size)
+        val f = Found(q, sides, mesh, k)
+        if (key != null) last = key to f.times(1 / size)
         return f
     }
 
@@ -99,6 +113,7 @@ object ScanPage {
         val ow = (pw * k).roundToInt(); val oh = (ph * k).roundToInt()
         val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
         val rows = 32
+        m.paper.fill(-1f); m.blank = 0; m.top = -1
         val done = IntArray(ow * rows); val line = IntArray(ow)
         var part = IntArray(0)
         var y = 0
@@ -120,6 +135,7 @@ object ScanPage {
             out.setPixels(done, 0, ow, 0, y, ow, n)
             y += n
         }
+        if (m.blank > 0) Canvas(out).drawRect(0f, 0f, ow.toFloat(), m.blank.toFloat(), Paint().apply { color = m.top })
         return out
     }
 

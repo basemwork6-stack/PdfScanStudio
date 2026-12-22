@@ -70,6 +70,8 @@ import kotlin.math.min
 class CameraActivity : BaseActivity() {
 
     companion object {
+        /** Points on each side of the outline that follows the paper. */
+        private const val SIDE = 16
         const val EXTRA_MODE = "mode"
         const val EXTRA_RETURN = "return"
         /** With [EXTRA_RETURN]: goes back after the first photo. */
@@ -849,9 +851,9 @@ class CameraActivity : BaseActivity() {
         private var missed = 0
         fun reset() { shown = null; other = null; missed = 0 }
 
-        /** [q]: corners seen in the newest frame (0..1), or null. Returns the corners to draw. */
+        /** [q]: points of the outline seen in the newest frame (0..1), always as many, or null. Returns those to draw. */
         fun next(q: FloatArray?): FloatArray? {
-            val old = shown
+            val old = shown?.takeIf { q == null || it.size == q.size }
             if (q == null) {
                 if (++missed > 3) reset()
                 return shown
@@ -859,10 +861,10 @@ class CameraActivity : BaseActivity() {
             missed = 0
             fun far(a: FloatArray) = q.indices.maxOf { kotlin.math.abs(q[it] - a[it]) }
             if (old == null) shown = q
-            else if (far(old) < 0.12f) { shown = FloatArray(8) { old[it] + (q[it] - old[it]) * 0.6f }; other = null }
+            else if (far(old) < 0.12f) { shown = FloatArray(q.size) { old[it] + (q[it] - old[it]) * 0.6f }; other = null }
             else {
                 // a jump counts only when the next frame agrees
-                val o = other
+                val o = other?.takeIf { it.size == q.size }
                 if (o != null && far(o) < 0.12f) { shown = q; other = null } else other = q
             }
             return shown
@@ -905,9 +907,21 @@ class CameraActivity : BaseActivity() {
     }
 
     private fun showSheet(lum: IntArray, w: Int, h: Int) {
-        val q = DocDetect.quad(lum, w, h)
-        if (q != null) for (i in 0 until 4) { q[2 * i] /= w; q[2 * i + 1] /= h }
+        // along the bent edges when they are seen; otherwise four straight sides
+        val px = IntArray(w * h) { lum[it] * 0x10101 }
+        val sides = Unwarp.outline(px, w, h, quick = true)?.frame ?: DocDetect.quad(lum, w, h)?.let(ScanPage::straight)
+        val q = sides?.let { evenly(it, w, h) }
         runOnUiThread { if (watching == Watch.SHEET && !busy) guide.sheetLine = sheet.next(q?.takeIf { guide.accepts(it) }) }
+    }
+
+    /** The outline [sides] on a picture of [w] x [h] as [SIDE] points for each side, as parts (0..1) of the picture. */
+    private fun evenly(sides: List<FloatArray>, w: Int, h: Int): FloatArray {
+        val out = FloatArray(8 * SIDE)
+        for ((n, s) in sides.withIndex()) for (i in 0 until SIDE) {
+            val a = i * (s.size / 2 - 1f) / SIDE; val j = 2 * a.toInt(); val p = a - a.toInt(); val o = 2 * (n * SIDE + i)
+            out[o] = (s[j] + (s[j + 2] - s[j]) * p) / w; out[o + 1] = (s[j + 1] + (s[j + 3] - s[j + 1]) * p) / h
+        }
+        return out
     }
 
     /** Emulator test: the outline on a picture shown in place of the preview. */
@@ -1010,7 +1024,7 @@ class CameraActivity : BaseActivity() {
             // a copy the size of the screen is enough for the show
             val k = min(1f, 1600f / kotlin.math.max(photo.width, photo.height))
             val small = Bitmap.createScaledBitmap(photo, (photo.width * k).toInt(), (photo.height * k).toInt(), true)
-            stage.show(small, quad?.let { q -> FloatArray(8) { q[it] * k } }, getString(R.string.scan_working))
+            stage.show(small, ScanPage.Found(quad?.let { q -> FloatArray(8) { q[it] * k } }, null, null, 1f), getString(R.string.scan_working))
             val clean = withContext(Dispatchers.Default) {
                 FileUtil.saveBitmap(flat, out, quality = 96)
                 ScanPage.cleanCard(flat, Prefs.scanLook)
@@ -1236,7 +1250,7 @@ class GuideView(ctx: Context) : View(ctx) {
     /** Number of card sides on the small drawing of the finished sheet; 0 hides it. */
     var sheet = 0
         set(v) { field = v; invalidate() }
-    /** Corners of the paper seen by the camera, as parts (0..1) of the picture; null when there is none. */
+    /** The outline of the paper seen by the camera, points x, y as parts (0..1) of the picture; null when there is none. */
     var sheetLine: FloatArray? = null
         set(v) { if (field == null && v == null) return; field = v; invalidate() }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1289,7 +1303,7 @@ class GuideView(ctx: Context) : View(ctx) {
     fun accepts(q: FloatArray): Boolean {
         val g = guideRect() ?: return true
         val p = pictureRect()
-        val xs = (0 until 4).map { p.left + q[2 * it] * p.width() }; val ys = (0 until 4).map { p.top + q[2 * it + 1] * p.height() }
+        val xs = (0 until q.size / 2).map { p.left + q[2 * it] * p.width() }; val ys = (0 until q.size / 2).map { p.top + q[2 * it + 1] * p.height() }
         val r = RectF(xs.min(), ys.min(), xs.max(), ys.max())
         val m = g.width() * 0.14f
         return r.left > g.left - m && r.right < g.right + m && r.top > g.top - m && r.bottom < g.bottom + m && r.width() * r.height() > 0.3f * g.width() * g.height()
@@ -1306,7 +1320,7 @@ class GuideView(ctx: Context) : View(ctx) {
         val q = sheetLine ?: return
         val r = pictureRect()
         val p = Path()
-        for (i in 0 until 4) {
+        for (i in 0 until q.size / 2) {
             val x = r.left + q[2 * i] * r.width(); val y = r.top + q[2 * i + 1] * r.height()
             if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
         }
