@@ -610,8 +610,9 @@ class CameraActivity : BaseActivity() {
 
     private suspend fun handlePhoto(f: File) {
         when (mode) {
-            DOC -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; if (!returnMode) finishShots() else updateDone() }
-            BATCH -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
+            // the review screen (or the editor) turns these photos into scanned pages
+            DOC -> { shots += f; if (!returnMode) finishShots() else updateDone() }
+            BATCH -> { shots += f; Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show() }
             TIME -> {
                 withContext(Dispatchers.IO) {
                     val b = decode(f) ?: return@withContext
@@ -648,7 +649,8 @@ class CameraActivity : BaseActivity() {
                 shots += f
                 taken()
             }
-            PPT, CONVERT -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; taken() }
+            PPT -> { withContext(Dispatchers.IO) { straightenFile(f) }; shots += f; taken() }
+            CONVERT -> { shots += f; taken() }
             ID -> {
                 if (idKinds[idKind].ratio == 0f) {
                     withContext(Dispatchers.IO) {
@@ -705,22 +707,7 @@ class CameraActivity : BaseActivity() {
     private fun taken() = Toast.makeText(this, getString(R.string.cam_taken, shots.size), Toast.LENGTH_SHORT).show()
 
     /** Finds the sheet of paper in the photo and turns it into a straight, flat page (or returns null). */
-    private fun straighten(b: Bitmap): Bitmap? {
-        val s = 400f / maxOf(b.width, b.height)
-        val sm = Bitmap.createScaledBitmap(b, maxOf(1, (b.width * s).toInt()), maxOf(1, (b.height * s).toInt()), true)
-        val w = sm.width; val h = sm.height
-        val px = IntArray(w * h); sm.getPixels(px, 0, w, 0, 0, w, h); sm.recycle()
-        for (i in px.indices) { val c = px[i]; px[i] = (((c shr 16) and 255) * 77 + ((c shr 8) and 255) * 150 + (c and 255) * 29) shr 8 }
-        val q = DocDetect.quad(px, w, h) ?: return null
-        for (i in q.indices) q[i] /= s
-        val (ow, oh) = DocDetect.outSize(q)
-        if (ow < 200 || oh < 200) return null
-        val m = android.graphics.Matrix()
-        if (!m.setPolyToPoly(q, 0, floatArrayOf(0f, 0f, ow.toFloat(), 0f, ow.toFloat(), oh.toFloat(), 0f, oh.toFloat()), 0, 4)) return null
-        val out = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
-        Canvas(out).apply { drawColor(Color.WHITE); drawBitmap(b, m, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)) }
-        return out
-    }
+    private fun straighten(b: Bitmap): Bitmap? = ScanPage.corners(b)?.let { ScanPage.cut(b, it, paper = false) }
 
     /** Document photo: straightened page when the paper's edges are clear. */
     private fun straightenFile(f: File) {
@@ -779,8 +766,11 @@ class CameraActivity : BaseActivity() {
                     val out = File(dir, "Scan_${FileUtil.stamp()}.pdf")
                     com.tom_roush.pdfbox.pdmodel.PDDocument().use { doc ->
                         for (f in list) {
-                            val b = decode(f, 2600) ?: continue
-                            val clean = if (kind == "pptx") b else cleanBoard(b)   // slides keep their colours
+                            val clean = when (kind) {
+                                "pdf" -> ScanPage.scan(this@CameraActivity, Uri.fromFile(f), PaperScan.COLOR)
+                                "pptx" -> decode(f, 2600)   // slides keep their colours
+                                else -> { straightenFile(f); decode(f, 2600)?.let { cleanBoard(it) } }
+                            } ?: continue
                             PdfOps.addImagePage(doc, clean, PdfOps.PageSize.FIT, 0f, 88)
                             clean.recycle(); f.delete()
                         }
@@ -894,7 +884,9 @@ class CameraActivity : BaseActivity() {
         if (returnMode) {
             setResult(RESULT_OK, Intent().putStringArrayListExtra(RESULT_PATHS, paths))
         } else {
-            startActivity(Intent(this, ScanReviewActivity::class.java).putStringArrayListExtra(ScanReviewActivity.EXTRA_IMAGES, paths))
+            startActivity(Intent(this, ScanReviewActivity::class.java).putStringArrayListExtra(ScanReviewActivity.EXTRA_IMAGES, paths)
+                // cards, portraits, boards and photos with a date are finished pictures
+                .putExtra(ScanReviewActivity.EXTRA_KEEP, mode != DOC && mode != BATCH && mode != BOOK))
         }
         finish()
     }

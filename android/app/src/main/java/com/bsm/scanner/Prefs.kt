@@ -28,6 +28,10 @@ object Prefs {
     val scanGallery: Boolean get() = sp.getBoolean("scan_gallery", true)
     /** "full", "filter", "base" */
     val scanMode: String get() = sp.getString("scan_mode", "full") ?: "full"
+    /** Look of scanned pages: colour, grey, black and white, or the photo itself (see ScanPage). */
+    var scanLook: Int
+        get() = sp.getInt("scan_look", PaperScan.COLOR).coerceIn(ScanPage.ORIGINAL, PaperScan.BW)
+        set(v) = sp.edit().putInt("scan_look", v).apply()
     val scanOpenAfter: Boolean get() = sp.getBoolean("scan_open_after", true)
 
     // text tool

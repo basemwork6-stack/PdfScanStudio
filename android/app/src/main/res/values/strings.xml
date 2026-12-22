@@ -175,7 +175,7 @@
     <string name="view_all">View all</string>
     <string name="all_tools">All tools</string>
     <string name="q_scan">Scan</string>
-    <string name="import_images">Import images</string>
+    <string name="import_images">Scan from gallery</string>
     <string name="import_files">Import files</string>
     <string name="more">More</string>
     <string name="clear_recent_q">Clear the recent files list? The files themselves are not deleted.</string>
@@ -583,4 +583,14 @@
     <string name="convert_pdf">To PDF</string>
     <string name="convert_table">Picture to table</string>
     <string name="storage_needed">The file cannot be saved because the storage permission is off. Allow it in the phone\'s settings: Apps > BSM Scanner > Permissions.</string>
+    <string name="look_color">Colour scan</string>
+    <string name="look_gray">Grey scan</string>
+    <string name="look_bw">Black and white</string>
+    <string name="look_original">Original photo</string>
+    <string name="page_look">Look of the page</string>
+    <string name="scan_working">Scanning the page…</string>
+    <string name="scan_working_n">Scanning page %1$d of %2$d…</string>
+    <string name="scan_from_camera">Camera</string>
+    <string name="crop_corners">Edges of the page</string>
+    <string name="cannot_open_image">The picture could not be opened.</string>
 </resources>

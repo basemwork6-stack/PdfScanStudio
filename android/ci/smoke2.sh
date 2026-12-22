@@ -56,7 +56,23 @@ shot tools_saved
 adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 1
 # camera modes, with a picture in place of the camera's
 adb shell pm grant $PKG android.permission.CAMERA
-for f in exam.jpg english.png; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
+for f in exam.jpg english.png paper_photo.jpg; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
+# a photographed sheet under a shadow becomes a scanned page; other looks, the corners, the saved file
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera doc --es bsm_test_image /data/local/tmp/paper_photo.jpg; sleep 30
+shot scan_color
+tap_text "أبيض وأسود"; sleep 15
+shot scan_bw
+tap_text "الصورة الأصلية"; sleep 8
+shot scan_original
+tap_text "قص"; sleep 8
+shot scan_corners
+adb shell input swipe $((W*85/100)) $((H*25/100)) $((W*70/100)) $((H*32/100)) 900; sleep 1
+shot scan_corners_moved
+tap_text "تطبيق"; sleep 10
+shot scan_cut_by_hand
+tap_text "مسح ملوّن"; sleep 15
+shot scan_color_again
+adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4; sleep 6
 shot camera_passport
 tap_text "خطوط الشبكة"; sleep 1

@@ -20,6 +20,7 @@ DEFAULTS = {
     "scan/doc_dpi": 300,
     "scan/doc_mode": "gray",
     "scan/doc_enhance": True,
+    "scan/photo_scan": True,
     "scan/photo_dpi": 600,
     "scan/photo_mode": "color",
     "scan/photo_format": "jpg",

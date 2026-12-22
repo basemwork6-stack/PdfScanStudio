@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 
 /** Crop + rotate one image. Returns the path of the result (JPEG) in RESULT_PATH. */
@@ -35,17 +37,20 @@ class CropActivity : BaseActivity() {
         const val EXTRA_ROTATION = "rotation"
         /** Keep transparency (signatures): the result is a PNG instead of a JPEG. */
         const val EXTRA_PNG = "png"
+        /** Four free corners: the page between them is made straight (a photographed sheet of paper). */
+        const val EXTRA_CORNERS = "corners"
         const val RESULT_PATH = "path"
     }
 
     private lateinit var view: CropView
+    private val corners get() = intent.getBooleanExtra(EXTRA_CORNERS, false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val tb = MaterialToolbar(this)
         root.addView(tb, LinearLayout.LayoutParams(-1, Dialogs.dp(this, 56f)))
-        setupToolbar(tb, getString(R.string.crop_image))
+        setupToolbar(tb, getString(if (corners) R.string.crop_corners else R.string.crop_image))
         view = CropView(this)
         val area = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         area.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -71,21 +76,25 @@ class CropActivity : BaseActivity() {
         val rot = intent.getIntExtra(EXTRA_ROTATION, 0)
         if (uri == null) { finish(); return }
         lifecycleScope.launch {
-            val b = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@CropActivity, uri) }
+            val b = withContext(Dispatchers.IO) { if (corners) ScanPage.load(this@CropActivity, uri) else FileUtil.decodeImage(this@CropActivity, uri) }
             if (b == null) { finish(); return@launch }
+            val q = if (corners) withContext(Dispatchers.Default) { ScanPage.corners(b) } else null
             view.setImage(b)
+            if (corners) view.setCorners(q)
             if (rot != 0) view.rotate(rot)
         }
     }
 
     private fun finishCrop() {
-        val out = view.result() ?: return
+        if (!view.ready) return
         lifecycleScope.launch {
             val f = withContext(Dispatchers.IO) {
+                val out = view.result() ?: return@withContext null
                 if (intent.getBooleanExtra(EXTRA_PNG, false))
                     FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.png"), png = true)
                 else FileUtil.saveBitmap(out, File(cacheDir, "crop_${System.nanoTime()}.jpg"), quality = 95)
             }
+            if (f == null) return@launch
             setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_PATH, f.path))
             finish()
         }
@@ -100,9 +109,13 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
     private val d = resources.displayMetrics.density
     private val shade = Paint().apply { color = 0xAA000000.toInt() }
     private val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 2 * resources.displayMetrics.density }
-    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC8202A.toInt() }
+    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFC8202A.toInt(); strokeWidth = 2 * resources.displayMetrics.density }
     private val bp = Paint(Paint.FILTER_BITMAP_FLAG)
     private var grab = 0
+    /** Corners of the page, clockwise from the top left, or null for a plain rectangle. */
+    private var quad: FloatArray? = null
+    private var held = -1
+    val ready get() = bmp != null
     private var last = FloatArray(2)
 
     fun setImage(b: Bitmap) {
@@ -111,12 +124,31 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         fit(); invalidate()
     }
 
+    /** Free corners from now on, starting at [q] or at the corners of the picture. */
+    fun setCorners(q: FloatArray?) {
+        val b = bmp ?: return
+        val w = b.width.toFloat(); val h = b.height.toFloat()
+        quad = q?.let { c -> FloatArray(8) { c[it].coerceIn(0f, if (it % 2 == 0) w else h) } } ?: floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        invalidate()
+    }
+
     fun rotate(deg: Int) {
         val b = bmp ?: return
         val mm = Matrix().apply { postRotate(deg.toFloat()) }
         val nb = Bitmap.createBitmap(b, 0, 0, b.width, b.height, mm, true)
         bmp = nb
         crop.set(0f, 0f, nb.width.toFloat(), nb.height.toFloat())
+        quad?.let { q ->
+            // the corners turn with the picture, and the first one is again the top left
+            val t = FloatArray(8)
+            for (i in 0 until 4) {
+                val x = q[i * 2]; val y = q[i * 2 + 1]
+                val j = (i + (if (deg > 0) 1 else 3)) % 4
+                t[j * 2] = if (deg > 0) b.height - y else y
+                t[j * 2 + 1] = if (deg > 0) x else b.width - x
+            }
+            quad = t
+        }
         fit(); invalidate()
     }
 
@@ -137,6 +169,15 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
         c.save(); c.concat(m)
         c.drawBitmap(b, 0f, 0f, bp)
         val w = b.width.toFloat(); val h = b.height.toFloat()
+        quad?.let { q ->
+            c.drawPath(Path().apply { fillType = Path.FillType.EVEN_ODD; addRect(0f, 0f, w, h, Path.Direction.CW); addPath(outline(q)) }, shade)
+            c.restore()
+            val s = q.copyOf(); m.mapPoints(s)
+            c.drawPath(outline(s), frame)
+            for (i in 0 until 8) { val (x, y) = handleAt(s, i); c.drawCircle(x, y, (if (i < 4) 10 else 7) * d, handle) }
+            if (held in 0..3) loupe(c, b, q[held * 2], q[held * 2 + 1], s[held * 2])
+            return
+        }
         c.drawRect(0f, 0f, w, crop.top, shade)
         c.drawRect(0f, crop.bottom, w, h, shade)
         c.drawRect(0f, crop.top, crop.left, crop.bottom, shade)
@@ -149,10 +190,68 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
             c.drawCircle(p.first, p.second, 8 * d, handle)
     }
 
+    private fun outline(q: FloatArray) = Path().apply {
+        moveTo(q[0], q[1]); for (i in 1 until 4) lineTo(q[i * 2], q[i * 2 + 1]); close()
+    }
+
+    /** Handles 0 to 3 are the corners, 4 to 7 the middles of the sides that follow them. */
+    private fun handleAt(q: FloatArray, i: Int): Pair<Float, Float> {
+        if (i < 4) return q[i * 2] to q[i * 2 + 1]
+        val a = i - 4; val b = (a + 1) % 4
+        return (q[a * 2] + q[b * 2]) / 2 to (q[a * 2 + 1] + q[b * 2 + 1]) / 2
+    }
+
+    /** The corner under the finger, enlarged at the top of the screen, on the side away from the finger. */
+    private fun loupe(c: Canvas, b: Bitmap, x: Float, y: Float, screenX: Float) {
+        val r = 56 * d
+        val cx = if (screenX > width / 2f) r + 12 * d else width - r - 12 * d; val cy = r + 12 * d
+        val zoom = 2.5f * FloatArray(9).also { m.getValues(it) }[Matrix.MSCALE_X]
+        c.save()
+        c.clipPath(Path().apply { addCircle(cx, cy, r, Path.Direction.CW) })
+        c.drawColor(Color.BLACK)
+        c.translate(cx - x * zoom, cy - y * zoom); c.scale(zoom, zoom)
+        c.drawBitmap(b, 0f, 0f, bp)
+        c.restore()
+        c.drawCircle(cx, cy, r, frame)
+        c.drawLine(cx - 10 * d, cy, cx + 10 * d, cy, handle); c.drawLine(cx, cy - 10 * d, cx, cy + 10 * d, handle)
+    }
+
+    private fun touchCorners(q: FloatArray, b: Bitmap, action: Int, p: FloatArray): Boolean {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                val s = FloatArray(9).also { m.getValues(it) }[Matrix.MSCALE_X]
+                held = (0 until 8).minByOrNull { val (x, y) = handleAt(q, it); hypot(x - p[0], y - p[1]) + (if (it < 4) 0f else 8 * d / s) } ?: -1
+                val (x, y) = handleAt(q, held)
+                if (hypot(x - p[0], y - p[1]) > 44 * d / s) held = -1
+                last = p
+            }
+            MotionEvent.ACTION_MOVE -> if (held >= 0) {
+                val n = q.copyOf()
+                for (i in if (held < 4) listOf(held) else listOf(held - 4, (held - 3) % 4)) {
+                    n[i * 2] = (n[i * 2] + p[0] - last[0]).coerceIn(0f, b.width.toFloat())
+                    n[i * 2 + 1] = (n[i * 2 + 1] + p[1] - last[1]).coerceIn(0f, b.height.toFloat())
+                }
+                if (convex(n, b.width / 20f)) quad = n
+                last = p
+            }
+            else -> held = -1
+        }
+        invalidate()
+        return true
+    }
+
+    /** The corners still go around the page, no closer to each other than [least]. */
+    private fun convex(q: FloatArray, least: Float): Boolean = (0 until 4).all { i ->
+        val a = i * 2; val b = (i + 1) % 4 * 2; val c = (i + 2) % 4 * 2
+        val ux = q[b] - q[a]; val uy = q[b + 1] - q[a + 1]; val vx = q[c] - q[b]; val vy = q[c + 1] - q[b + 1]
+        hypot(ux, uy) > least && ux * vy - uy * vx > 0.1f * hypot(ux, uy) * hypot(vx, vy)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val b = bmp ?: return false
         val p = floatArrayOf(e.x, e.y); inv.mapPoints(p)
+        quad?.let { return touchCorners(it, b, e.actionMasked, p) }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 val s = FloatArray(9).also { m.getValues(it) }[Matrix.MSCALE_X]
@@ -185,6 +284,7 @@ class CropView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = nu
 
     fun result(): Bitmap? {
         val b = bmp ?: return null
+        quad?.let { return ScanPage.cut(b, it, paper = true) }
         val l = crop.left.toInt().coerceIn(0, b.width - 1); val t = crop.top.toInt().coerceIn(0, b.height - 1)
         val r = crop.right.toInt().coerceIn(l + 1, b.width); val bo = crop.bottom.toInt().coerceIn(t + 1, b.height)
         return Bitmap.createBitmap(b, l, t, r - l, bo - t)

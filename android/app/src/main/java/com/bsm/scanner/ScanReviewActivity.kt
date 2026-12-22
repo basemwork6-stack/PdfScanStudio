@@ -39,13 +39,15 @@ import java.io.File
 
 /**
  * Scanned pages shown large: preview, reorder (long-press and drag), rotate, crop, clarify, delete,
- * scan more, then save everything as ONE PDF, as images, or print.
+ * look of the paper (scanner colours, grey, black and white, the photo itself), scan more, then save everything as ONE PDF, as images, or print.
  */
 class ScanReviewActivity : BaseActivity() {
     companion object {
         const val EXTRA_START_SCAN = "start_scan"
         const val EXTRA_AS_DOCUMENT = "as_document"
         const val EXTRA_IMAGES = "images"
+        /** The pictures are finished: shown as they are until another look is chosen. */
+        const val EXTRA_KEEP = "keep"
     }
 
     private val pages = ArrayList<File>()
@@ -53,6 +55,7 @@ class ScanReviewActivity : BaseActivity() {
     private lateinit var saveBtn: MaterialButton
     private lateinit var selectAllBtn: MaterialButton
     private lateinit var grid: RecyclerView
+    private lateinit var looks: com.google.android.material.chip.ChipGroup
     private lateinit var empty: View
     private val adapter = Adapter()
     private var columns = 2
@@ -68,7 +71,7 @@ class ScanReviewActivity : BaseActivity() {
         if (r.resultCode == Activity.RESULT_OK) {
             val res = GmsDocumentScanningResult.fromActivityResultIntent(r.data)
             val uris = res?.pages?.map { it.imageUri } ?: emptyList()
-            addPages(uris)
+            addPages(uris, if (asDocument) Prefs.scanLook else ScanPage.ORIGINAL, cut = false)
         } else if (pages.isEmpty()) finish()
     }
 
@@ -78,13 +81,19 @@ class ScanReviewActivity : BaseActivity() {
         else if (pages.isEmpty()) finish()
     }
 
+    private val pickGallery = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { addPages(it) }
+
     private val editLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val path = r.data?.getStringExtra(CropActivity.RESULT_PATH) ?: return@registerForActivityResult
         val i = editIndex
         if (i in pages.indices) {
-            File(path).copyTo(pages[i], overwrite = true)
-            File(path).delete()
-            touched(i)
+            val f = pages[i]
+            work(listOf(f)) {
+                File(path).copyTo(flatOf(f), overwrite = true)
+                File(path).delete()
+                val s = stateOf(f); s.own = true; s.save(f)
+                render(f, s)
+            }
         }
     }
 
@@ -102,13 +111,26 @@ class ScanReviewActivity : BaseActivity() {
 
         saveBtn = findViewById(R.id.savePdf)
         selectAllBtn = findViewById(R.id.selectAll)
+        looks = findViewById(R.id.looks)
         saveBtn.setOnClickListener { chooseSave() }
         selectAllBtn.setOnClickListener {
             if (selected.size == pages.size) selected.clear() else { selected.clear(); selected.addAll(pages) }
             adapter.notifyDataSetChanged(); update()
         }
         findViewById<View>(R.id.print).setOnClickListener { printAll() }
-        findViewById<View>(R.id.scanMore).setOnClickListener { scan() }
+        findViewById<View>(R.id.scanMore).setOnClickListener {
+            MaterialAlertDialogBuilder(this).setTitle(R.string.scan_more)
+                .setItems(arrayOf(getString(R.string.scan_from_camera), getString(R.string.cam_gallery))) { _, w ->
+                    if (w == 0) scan() else try { pickGallery.launch("image/*") } catch (_: Exception) {}
+                }.show()
+        }
+        val keep = intent.getBooleanExtra(EXTRA_KEEP, false) || !asDocument
+        looks.check(LOOKS.first { it.look == if (keep) ScanPage.ORIGINAL else Prefs.scanLook }.chip)
+        for (l in LOOKS) findViewById<View>(l.chip).setOnClickListener {
+            looks.check(l.chip)
+            Prefs.scanLook = l.look
+            setLook(targets(), l.look)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -122,11 +144,13 @@ class ScanReviewActivity : BaseActivity() {
         })
 
         if (savedInstanceState == null) {
-            dir.listFiles()?.forEach { it.delete() }
+            dir.listFiles()?.forEach { it.deleteRecursively() }
             if (intent.getBooleanExtra(EXTRA_START_SCAN, false)) scan()
-            intent.getStringArrayListExtra(EXTRA_IMAGES)?.let { l -> addPages(l.map { Uri.fromFile(File(it)) }) }
+            intent.getStringArrayListExtra(EXTRA_IMAGES)?.let { l ->
+                addPages(l.map { Uri.fromFile(File(it)) }, if (keep) ScanPage.ORIGINAL else Prefs.scanLook, cut = !keep)
+            }
         } else {
-            dir.listFiles()?.sortedBy { it.name }?.let { pages.addAll(it) }
+            dir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }?.let { pages.addAll(it) }
         }
         update()
     }
@@ -171,23 +195,109 @@ class ScanReviewActivity : BaseActivity() {
         ownCamera.launch(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_RETURN, true))
     }
 
-    private fun addPages(uris: List<Uri>) {
+    /** [cut]: look for the sheet of paper in the picture (not for pages that are cut out already). */
+    private fun addPages(uris: List<Uri>, look: Int = Prefs.scanLook, cut: Boolean = true) {
         if (uris.isEmpty()) return
+        val dlg = if (look == ScanPage.ORIGINAL) null else DocTools.progress(this, R.string.scan_working)
+        val label = dlg?.findViewById<TextView>(android.R.id.message)
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                for (u in uris) {
+            try {
+                uris.forEachIndexed { n, u ->
+                    if (uris.size > 1) label?.text = getString(R.string.scan_working_n, n + 1, uris.size)
                     val f = File(dir, "p_${System.nanoTime()}.jpg")
-                    try {
-                        contentResolver.openInputStream(u)?.use { inp -> f.outputStream().use { inp.copyTo(it) } }
-                        if (f.length() > 0) pages += f
-                    } catch (_: Exception) {}
+                    val ok = withContext(Dispatchers.Default) {
+                        try {
+                            val raw = photoOf(f)
+                            contentResolver.openInputStream(u)?.use { inp -> raw.outputStream().use { inp.copyTo(it) } }
+                            val s = State(look, cut)
+                            s.save(f)
+                            if (raw.length() > 0) {
+                                // a photo that cannot be cleaned is still a page
+                                try { render(f, s) } catch (e: Throwable) {
+                                    android.util.Log.e("BSM", "scan look", e)
+                                    s.look = ScanPage.ORIGINAL; s.save(f); raw.copyTo(f, overwrite = true)
+                                }
+                            }
+                        } catch (e: Exception) { android.util.Log.e("BSM", "add page", e) }
+                        f.length() > 0
+                    }
+                    if (ok) pages += f
+                    adapter.notifyDataSetChanged()
                 }
-            }
+            } finally { dlg?.dismiss() }
             saved = false
             adapter.notifyDataSetChanged()
             update()
-            grid.scrollToPosition(pages.size - 1)
+            if (pages.isNotEmpty()) grid.scrollToPosition(pages.size - 1)
         }
+    }
+
+    // ---------------------------------------------------------------- photo -> flat page -> look
+    private class Look(val look: Int, val chip: Int, val label: Int)
+    private val LOOKS = listOf(
+        Look(PaperScan.COLOR, R.id.lookColor, R.string.look_color), Look(PaperScan.GRAY, R.id.lookGray, R.string.look_gray),
+        Look(PaperScan.BW, R.id.lookBw, R.string.look_bw), Look(ScanPage.ORIGINAL, R.id.lookOriginal, R.string.look_original),
+    )
+
+    /**
+     * What a page was made from, kept next to it so that it survives a restart of the screen.
+     * [own]: the flat page was changed by hand (corners, handwriting), so it also stands for the photo.
+     */
+    private class State(var look: Int, var cut: Boolean, var own: Boolean = false) {
+        fun save(page: File) = file(page).writeText("$look $cut $own")
+        companion object {
+            private fun file(page: File) = File(page.parentFile, "state").apply { mkdirs() }.let { File(it, page.name) }
+            fun of(page: File): State = try {
+                file(page).readText().split(" ").let { State(it[0].toInt(), it[1].toBoolean(), it[2].toBoolean()) }
+            } catch (_: Exception) { State(ScanPage.ORIGINAL, false) }
+        }
+    }
+    private fun stateOf(page: File) = State.of(page)
+
+    /** The picture as it came from the camera or the gallery. */
+    private fun photoOf(page: File) = File(File(dir, "photo").apply { mkdirs() }, page.name)
+    /** The page cut out of it and made straight, before its light is evened. */
+    private fun flatOf(page: File) = File(File(dir, "flat").apply { mkdirs() }, page.name)
+
+    /** Makes the page [f] again from its photo or flat page. */
+    private fun render(f: File, s: State) {
+        if (s.look == ScanPage.ORIGINAL) { (if (s.own) flatOf(f) else photoOf(f)).copyTo(f, overwrite = true); return }
+        val out = ScanPage.clean(flatPage(f, s) ?: throw java.io.IOException(getString(R.string.cannot_open_image)), s.look)
+        FileUtil.saveBitmap(out, f, quality = 92)
+        out.recycle()
+    }
+
+    private fun flatPage(f: File, s: State): Bitmap? {
+        val flat = flatOf(f)
+        if (flat.length() > 0) return ScanPage.load(this, Uri.fromFile(flat))
+        val photo = ScanPage.load(this, Uri.fromFile(photoOf(f))) ?: return null
+        val b = if (s.cut) ScanPage.flat(photo) else photo
+        FileUtil.saveBitmap(b, flat, quality = 95)
+        return b
+    }
+
+    /** Runs [job] for every page of [list] in the background, then shows the new pages. */
+    private fun work(list: List<File>, job: (File) -> Unit) {
+        if (list.isEmpty()) return
+        val dlg = DocTools.progress(this, R.string.scan_working)
+        val label = dlg.findViewById<TextView>(android.R.id.message)
+        lifecycleScope.launch {
+            try {
+                list.forEachIndexed { n, f ->
+                    if (list.size > 1) label?.text = getString(R.string.scan_working_n, n + 1, list.size)
+                    withContext(Dispatchers.Default) { job(f) }
+                    pages.indexOf(f).takeIf { it >= 0 }?.let { touched(it) }
+                }
+            } catch (e: Throwable) {
+                Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
+            } finally { dlg.dismiss() }
+        }
+    }
+
+    private fun setLook(list: List<File>, look: Int) = work(list.filter { stateOf(it).look != look }) { f ->
+        val s = stateOf(f); s.look = look
+        render(f, s)
+        s.save(f)
     }
 
     // ---------------------------------------------------------------- page actions
@@ -197,35 +307,25 @@ class ScanReviewActivity : BaseActivity() {
         adapter.notifyItemChanged(i)
     }
 
-    private fun rotate(i: Int) {
-        val f = pages[i]
-        lifecycleScope.launch {
-            withContext(Dispatchers.IO) {
-                val b = BitmapFactory.decodeFile(f.path) ?: return@withContext
-                val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(90f) }, true)
-                FileUtil.saveBitmap(r, f, quality = 95)
-                b.recycle(); r.recycle()
-            }
-            touched(i)
+    private fun rotate(i: Int) = work(listOf(pages[i])) { f ->
+        for (x in listOf(photoOf(f), flatOf(f), f)) {
+            if (x.length() == 0L) continue
+            val b = ScanPage.load(this, Uri.fromFile(x)) ?: continue
+            val r = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(90f) }, true)
+            FileUtil.saveBitmap(r, x, quality = 95)
+            b.recycle(); r.recycle()
         }
     }
 
-    private fun clarify(i: Int) {
+    /** Look of one page only. */
+    private fun chooseLook(i: Int) {
         val f = pages[i]
-        val dlg = MaterialAlertDialogBuilder(this).setMessage(R.string.enhancing).setCancelable(false).show()
-        lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.Default) {
-                    val b = BitmapFactory.decodeFile(f.path) ?: return@withContext
-                    val r = Enhance.process(b, Enhance.Options(scale = 1, sharpen = 1, autoContrast = true, document = true))
-                    FileUtil.saveBitmap(r, f, quality = 95)
-                    b.recycle(); r.recycle()
-                }
-                touched(i)
-            } catch (e: Throwable) {
-                Dialogs.message(this@ScanReviewActivity, R.string.error, e.message ?: e.toString())
-            } finally { dlg.dismiss() }
-        }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.page_look)
+            .setSingleChoiceItems(LOOKS.map { getString(it.label) }.toTypedArray(), LOOKS.indexOfFirst { it.look == stateOf(f).look }) { d, w ->
+                d.dismiss()
+                setLook(listOf(f), LOOKS[w].look)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
     }
 
     private fun removeInk(i: Int) = Ink.ask(this) { pencil ->
@@ -234,12 +334,17 @@ class ScanReviewActivity : BaseActivity() {
         lifecycleScope.launch {
             try {
                 val changed = withContext(Dispatchers.Default) {
-                    val b = BitmapFactory.decodeFile(f.path) ?: return@withContext false
+                    val s = stateOf(f)
+                    // from the page under its present look: the photo itself, or the flat page
+                    val b = (if (s.look == ScanPage.ORIGINAL) ScanPage.load(this@ScanReviewActivity, Uri.fromFile(f)) else flatPage(f, s))
+                        ?: return@withContext false
                     val patch = Ink.patch(b, pencil) ?: return@withContext false
                     val r = b.copy(Bitmap.Config.ARGB_8888, true); b.recycle()
                     android.graphics.Canvas(r).drawBitmap(patch, 0f, 0f, null)
-                    FileUtil.saveBitmap(r, f, quality = 95)
+                    FileUtil.saveBitmap(r, flatOf(f), quality = 95)
                     patch.recycle(); r.recycle()
+                    s.own = true; s.save(f)
+                    render(f, s)
                     true
                 }
                 if (changed) touched(i) else Toast.makeText(this@ScanReviewActivity, R.string.ink_none, Toast.LENGTH_LONG).show()
@@ -252,7 +357,7 @@ class ScanReviewActivity : BaseActivity() {
     private fun delete(i: Int) {
         MaterialAlertDialogBuilder(this).setMessage(getString(R.string.delete_page_q, i + 1))
             .setPositiveButton(R.string.delete) { _, _ ->
-                pages.removeAt(i).delete()
+                pages.removeAt(i).let { it.delete(); photoOf(it).delete(); flatOf(it).delete() }
                 adapter.notifyDataSetChanged(); update()
             }
             .setNegativeButton(R.string.cancel, null).show()
@@ -260,7 +365,8 @@ class ScanReviewActivity : BaseActivity() {
 
     private fun edit(i: Int) {
         editIndex = i
-        editLauncher.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(pages[i])))
+        editLauncher.launch(Intent(this, CropActivity::class.java).putExtra(CropActivity.EXTRA_URI, Uri.fromFile(photoOf(pages[i])))
+            .putExtra(CropActivity.EXTRA_CORNERS, true))
     }
 
     /** Full-screen zoomable preview of one page. */
@@ -495,7 +601,7 @@ class ScanReviewActivity : BaseActivity() {
             val h = VH(v)
             v.findViewById<View>(R.id.rotate).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { rotate(it) } }
             v.findViewById<View>(R.id.edit).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { edit(it) } }
-            v.findViewById<View>(R.id.enhance).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { clarify(it) } }
+            v.findViewById<View>(R.id.enhance).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { chooseLook(it) } }
             v.findViewById<View>(R.id.ink).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { removeInk(it) } }
             v.findViewById<View>(R.id.delete).setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { delete(it) } }
             h.img.setOnClickListener { h.bindingAdapterPosition.takeIf { it >= 0 }?.let { preview(it) } }
