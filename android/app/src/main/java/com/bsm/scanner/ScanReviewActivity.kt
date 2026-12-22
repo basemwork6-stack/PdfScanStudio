@@ -498,10 +498,11 @@ class ScanReviewActivity : BaseActivity() {
     /** What the user sees while a page is made, on a small copy of the photo [raw]; the scanner goes on until [busy] is false. */
     private suspend fun play(stage: ScanAnimView, raw: File, look: Int, cut: Boolean, label: String, quick: Boolean, busy: () -> Boolean) {
         val small = withContext(Dispatchers.IO) { FileUtil.decodeImage(this@ScanReviewActivity, Uri.fromFile(raw), 1400) } ?: return
-        val q = if (cut) withContext(Dispatchers.Default) { ScanPage.corners(small) } else null
+        val found = if (cut) withContext(Dispatchers.Default) { ScanPage.find(small, key = keyOf(raw)) } else null
+        val q = found?.corners
         stage.show(small, q, label)
         val flat = withContext(Dispatchers.Default) {
-            if (!cut) small else if (q != null) ScanPage.cut(small, q, paper = true) ?: small else ScanPage.flat(small.copy(Bitmap.Config.ARGB_8888, true))
+            if (!cut) small else ScanPage.flat(small.copy(Bitmap.Config.ARGB_8888, true), keyOf(raw))
         }
         val clean = lifecycleScope.async(Dispatchers.Default) { ScanPage.sample(flat, look) }
         if (q != null) kotlinx.coroutines.delay(if (quick) 120L else 300L)
@@ -544,6 +545,8 @@ class ScanReviewActivity : BaseActivity() {
 
     /** The picture as it came from the camera or the gallery. */
     private fun photoOf(page: File) = File(File(dir, "photo").apply { mkdirs() }, page.name)
+    /** Names a photo as it is now: turning it makes it another one. */
+    private fun keyOf(photo: File) = "${photo.path} ${photo.lastModified()} ${photo.length()}"
     /** The page cut out of it and made straight, before its light is evened. */
     private fun flatOf(page: File) = File(File(dir, "flat").apply { mkdirs() }, page.name)
 
@@ -560,7 +563,7 @@ class ScanReviewActivity : BaseActivity() {
         val flat = flatOf(f)
         if (flat.length() > 0) return ScanPage.load(this, Uri.fromFile(flat))
         val photo = ScanPage.load(this, Uri.fromFile(photoOf(f))) ?: return null
-        val b = if (s.cut) ScanPage.flat(photo) else photo
+        val b = if (s.cut) ScanPage.flat(photo, keyOf(photoOf(f))) else photo
         FileUtil.saveBitmap(b, flat, quality = 95)
         return b
     }

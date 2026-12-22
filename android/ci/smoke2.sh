@@ -89,6 +89,19 @@ tap_text "حفظ"; sleep 3
 shot scan_save
 adb shell input keyevent KEYCODE_BACK; sleep 1
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
+# a bent sheet becomes flat, also when its corners are put by hand
+adb push bent_photo.jpg /data/local/tmp/bent_photo.jpg; adb shell chmod 644 /data/local/tmp/bent_photo.jpg
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera doc --es bsm_test_image /data/local/tmp/bent_photo.jpg; sleep 35
+shot bent_flat
+tap_text "المقارنة"; sleep 3
+shot bent_compare
+tap_text "المقارنة"; sleep 2
+tap_text "قص"; sleep 10
+shot bent_corners
+tap_text "تطبيق"; sleep 20
+shot bent_by_hand
+adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
+adb logcat -d | grep -E "BSM +:.*(unwarp|scan)" | tail -5
 # a card that lies askew, with a finger on it: cut out, evenly lit and sharp, on one sheet; corners by hand
 for f in card_photo.jpg passport_photo.jpg; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
 adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --es bsm_test_image /data/local/tmp/card_photo.jpg; sleep 15
