@@ -301,6 +301,12 @@ class MainActivity : BaseActivity() {
         g.addView(tile(R.drawable.ic_apps, R.string.all_tools, R.color.t_red) { nav.selectedItemId = TAB_TOOLS })
         col.addView(card(g.apply { setPadding(dp(6f), dp(10f), dp(6f), dp(6f)) }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12f) })
 
+        // Word, Excel, PowerPoint
+        col.addView(title(R.string.sec_office))
+        val o = grid()
+        for (t in officeTiles()) o.addView(t)
+        col.addView(card(o.apply { setPadding(dp(6f), dp(10f), dp(6f), dp(6f)) }))
+
         col.addView(title(R.string.recent_files, R.string.view_all) { nav.selectedItemId = TAB_FILES })
         homeRecent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(homeRecent)
@@ -321,6 +327,15 @@ class MainActivity : BaseActivity() {
         })
         return sv
     }
+
+    private fun officeTiles() = listOf(
+        tile(R.drawable.ic_file_open, R.string.office_open, R.color.t_red) { pickOffice() },
+        tile(R.drawable.ic_word, R.string.office_new_word, R.color.t_blue) { OfficeEditActivity.create(this, "docx") },
+        tile(R.drawable.ic_excel, R.string.office_new_excel, R.color.t_green) { OfficeEditActivity.create(this, "xlsx") },
+        tile(R.drawable.ic_ppt, R.string.office_new_ppt, R.color.t_orange) { OfficeEditActivity.create(this, "pptx") },
+    )
+
+    private fun pickOffice() = pick(arrayOf(Office.MIME_DOCX, Office.MIME_XLSX, Office.MIME_PPTX)) { OfficeEditActivity.open(this, it) }
 
     private fun emptyState(): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
@@ -408,8 +423,9 @@ class MainActivity : BaseActivity() {
         }
         val lower = name.lowercase()
         val (icon, tint) = when {
-            lower.endsWith(".docx") -> R.drawable.ic_description to 0xFF2B579A.toInt()
-            lower.endsWith(".xlsx") -> R.drawable.ic_table_view to 0xFF217346.toInt()
+            lower.endsWith(".docx") -> R.drawable.ic_word to 0xFF2B579A.toInt()
+            lower.endsWith(".xlsx") -> R.drawable.ic_excel to 0xFF217346.toInt()
+            lower.endsWith(".pptx") -> R.drawable.ic_ppt to 0xFFC43E1C.toInt()
             else -> R.drawable.ic_picture_as_pdf to color(R.color.brand)
         }
         row.addView(FrameLayout(this).apply {
@@ -494,9 +510,15 @@ class MainActivity : BaseActivity() {
                 T(R.drawable.ic_image, R.string.t_to_images, R.color.t_purple) { pickPdf { f, n -> toImages(f, n) } },
                 T(R.drawable.ic_view_day, R.string.t_long_image, R.color.t_teal) { pickPdf { f, n -> longImage(f, n) } },
                 T(R.drawable.ic_picture_as_pdf, R.string.t_office_to_pdf, R.color.t_red) {
-                    pick(arrayOf(Office.MIME_DOCX, Office.MIME_XLSX, Office.MIME_PPTX, "application/msword", "application/vnd.ms-excel")) { openEditor(it) }
+                    pick(arrayOf(Office.MIME_DOCX, Office.MIME_XLSX, Office.MIME_PPTX, "application/msword", "application/vnd.ms-excel")) { openEditor(it, asPdf = true) }
                 },
                 T(R.drawable.ic_collections, R.string.t_images_to_pdf, R.color.t_blue) { startActivity(Intent(this, MergeActivity::class.java)) },
+            ),
+            R.string.sec_office to listOf(
+                T(R.drawable.ic_file_open, R.string.office_open, R.color.t_red) { pickOffice() },
+                T(R.drawable.ic_word, R.string.office_new_word, R.color.t_blue) { OfficeEditActivity.create(this, "docx") },
+                T(R.drawable.ic_excel, R.string.office_new_excel, R.color.t_green) { OfficeEditActivity.create(this, "xlsx") },
+                T(R.drawable.ic_ppt, R.string.office_new_ppt, R.color.t_orange) { OfficeEditActivity.create(this, "pptx") },
             ),
             R.string.sec_edit to listOf(
                 T(R.drawable.ic_edit_document, R.string.t_edit_pdf, R.color.t_red) { pick(arrayOf("application/pdf")) { openEditor(it) } },
@@ -651,7 +673,8 @@ class MainActivity : BaseActivity() {
     }
 
     // ---------------------------------------------------------------- actions
-    private fun openEditor(uri: Uri, action: String? = null) {
+    private fun openEditor(uri: Uri, action: String? = null, asPdf: Boolean = false) {
+        if (action == null && !asPdf && OfficeEditActivity.canEdit(Office.kindOf(this, uri))) return OfficeEditActivity.open(this, uri)
         startActivity(Intent(this, EditorActivity::class.java).apply {
             putExtra(EditorActivity.EXTRA_URI, uri)
             if (action != null) putExtra(EditorActivity.EXTRA_ACTION, action)
@@ -660,7 +683,8 @@ class MainActivity : BaseActivity() {
     }
 
     private fun openAnyFile() = pick(Office.OPEN_MIMES) { uri ->
-        if (Office.kindOf(this, uri) == Office.Kind.PDF) {
+        val kind = Office.kindOf(this, uri)
+        if (kind == Office.Kind.PDF || OfficeEditActivity.canEdit(kind)) {
             try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
             catch (_: Exception) {
                 try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
@@ -886,7 +910,7 @@ class MainActivity : BaseActivity() {
 
     private fun routeFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        val pdfs = uris.filter { FileUtil.mime(this, it) == "application/pdf" }
+        val pdfs = uris.filter { FileUtil.mime(this, it) == "application/pdf" || OfficeEditActivity.canEdit(Office.kindOf(this, it)) }
         if (uris.size == 1 && pdfs.size == 1) {
             openEditor(pdfs[0]); return
         }
@@ -902,7 +926,7 @@ class MainActivity : BaseActivity() {
             when (e.action) {
                 DragEvent.ACTION_DRAG_STARTED -> {
                     val d = e.clipDescription
-                    d != null && (d.hasMimeType("application/pdf") || d.hasMimeType("image/*") || d.hasMimeType("*/*"))
+                    d != null && (d.hasMimeType("application/pdf") || d.hasMimeType("application/vnd.openxmlformats-officedocument.*") || d.hasMimeType("image/*") || d.hasMimeType("*/*"))
                 }
                 DragEvent.ACTION_DRAG_ENTERED -> { dropHint.setBackgroundResource(R.drawable.drop_bg_active); true }
                 DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> { dropHint.setBackgroundResource(R.drawable.drop_bg); true }
@@ -938,7 +962,10 @@ class MainActivity : BaseActivity() {
                         ph.printBitmap(FileUtil.displayName(this@MainActivity, uri), bmp)
                     }
                 } else {
-                    val f = withContext(Dispatchers.IO) { FileUtil.copyToCache(this@MainActivity, uri, "print.pdf") }
+                    val f = withContext(Dispatchers.IO) {
+                        if (OfficeEditActivity.canEdit(Office.kindOf(this@MainActivity, uri))) Office.toPdf(this@MainActivity, uri)
+                        else FileUtil.copyToCache(this@MainActivity, uri, "print.pdf")
+                    }
                     PdfOps.print(this@MainActivity, f, FileUtil.displayName(this@MainActivity, uri))
                 }
             } catch (e: Throwable) {

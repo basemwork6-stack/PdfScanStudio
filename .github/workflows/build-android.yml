@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "shared/**"
       - ".github/workflows/build-android.yml"
   workflow_dispatch:
 permissions:
@@ -10,6 +11,9 @@ permissions:
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
+env:
+  # builds of other branches are for the emulator tests only: they never replace the public download
+  REL: ${{ github.ref == 'refs/heads/main' && 'android-latest' || 'android-test' }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -87,10 +91,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view android-latest >/dev/null 2>&1 || gh release create android-latest --target "$GITHUB_SHA" --title "BSM scanner for Android" --notes "Android APK"
-          gh release edit android-latest --title "BSM scanner – Android (build $GITHUB_RUN_NUMBER)" --notes "حمّل BSM-scanner.apk (يعمل على الهواتف الحديثة والقديمة). اسمح بالتثبيت من مصادر غير معروفة عند الطلب. المبرمج: باسم الحمادي"
-          gh release upload android-latest out/BSM-scanner.apk out/BSM-scanner-x86_64.apk --clobber
-          gh release delete-asset android-latest BSM-scanner-old-phones.apk -y || true
+          pre=$([ "$REL" = android-test ] && echo --prerelease || true)
+          gh release view $REL >/dev/null 2>&1 || gh release create $REL $pre --target "$GITHUB_SHA" --title "BSM scanner for Android" --notes "Android APK"
+          if [ "$REL" = android-test ]; then
+            gh release edit $REL --prerelease --title "Android test build $GITHUB_RUN_NUMBER" --notes "Automatic test build, not for use."
+          else
+            gh release edit $REL --title "BSM scanner – Android (build $GITHUB_RUN_NUMBER)" --notes "حمّل BSM-scanner.apk (يعمل على الهواتف الحديثة والقديمة). اسمح بالتثبيت من مصادر غير معروفة عند الطلب. المبرمج: باسم الحمادي"
+          fi
+          gh release upload $REL out/BSM-scanner.apk out/BSM-scanner-x86_64.apk --clobber
 
   conv-test:
     needs: build
@@ -101,7 +109,7 @@ jobs:
       - name: Get the emulator APK from the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download android-latest -p BSM-scanner-x86_64.apk -D android/ci --clobber
+        run: gh release download $REL -p BSM-scanner-x86_64.apk -D android/ci --clobber
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -145,7 +153,7 @@ jobs:
       - name: Get the emulator APK from the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download android-latest -p BSM-scanner-x86_64.apk -D android/ci --clobber
+        run: gh release download $REL -p BSM-scanner-x86_64.apk -D android/ci --clobber
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/node_modules /opt/hostedtoolcache/CodeQL || true
       - name: Install Pillow

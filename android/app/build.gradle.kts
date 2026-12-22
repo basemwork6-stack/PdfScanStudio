@@ -14,12 +14,15 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "2.1." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "2.2." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk {
             if (project.hasProperty("emu")) abiFilters += listOf("x86_64")
             else abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
+
+    // the Word/Excel/PowerPoint editor page, shared with the Windows program: assets/office
+    sourceSets["main"].assets.srcDir("../../shared")
 
     // One APK for all phones (64-bit and older 32-bit ARM). The emulator test build (-Pemu) is x86_64 only.
     signingConfigs {

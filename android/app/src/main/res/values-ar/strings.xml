@@ -462,4 +462,18 @@
     <string name="tool_image">صورة</string>
     <string name="image_place_hint">اسحب الصورة لتحريكها، واسحب الدوائر في الأطراف لتغيير حجمها، وقصّها إن أردت، ثم اضغط تثبيت</string>
     <string name="image_open_failed">تعذر فتح الصورة</string>
+    <string name="sec_office">تحرير Word وExcel وPowerPoint</string>
+    <string name="office_open">فتح وتحرير ملف</string>
+    <string name="office_new_word">مستند Word جديد</string>
+    <string name="office_new_excel">جدول Excel جديد</string>
+    <string name="office_new_ppt">عرض PowerPoint جديد</string>
+    <string name="new_word_name">مستند جديد</string>
+    <string name="new_excel_name">جدول جديد</string>
+    <string name="new_ppt_name">عرض جديد</string>
+    <string name="office_cannot_edit">تعذر فتح الملف للتحرير. قد يكون تالفاً أو محمياً بكلمة مرور.</string>
+    <string name="office_read_only">فتح للقراءة</string>
+    <string name="office_too_big">الملف أكبر من ذاكرة الهاتف المتاحة</string>
+    <string name="office_saved_copy">الملف الأصلي للقراءة فقط، فحُفظت نسخة باسم %1$s في %2$s</string>
+    <string name="office_save_where">سيُحفظ في: %1$s</string>
+    <string name="save_as_name">اسم الملف</string>
 </resources>

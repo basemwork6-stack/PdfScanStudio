@@ -11,3 +11,5 @@
 # Tesseract / Leptonica JNI (OCR)
 -keep class com.googlecode.tesseract.android.** { *; }
 -keep class com.googlecode.leptonica.android.** { *; }
+# Word/Excel/PowerPoint editor: called from the page
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

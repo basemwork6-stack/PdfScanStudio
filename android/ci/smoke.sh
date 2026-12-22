@@ -212,16 +212,37 @@ tap_text "التقاط"; sleep 6
 shot camera_review
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "تجاهل"; sleep 2
-# Word / Excel -> PDF, PDF -> Word / Excel, summary, delete pages
-for f in sample.docx sample.xlsx; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
-adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.docx -t application/vnd.openxmlformats-officedocument.wordprocessingml.document -n $PKG/.EditorActivity; sleep 8
-shot docx_pdf
+# Word, Excel, PowerPoint: open in the editor, type, save
+for f in sample.docx sample.xlsx sample.pptx; do adb push $f /data/local/tmp/$f; adb shell chmod 666 /data/local/tmp/$f; done
+O=application/vnd.openxmlformats-officedocument
+office() {
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/$1 -t $O.$2 -n $PKG/.OfficeEditActivity
+  for i in $(seq 30); do sleep 1; adb logcat -d -s BSMTEST:I | grep -q "office ready" && break; done
+  adb logcat -d -s BSMTEST:I | grep "office ready" || echo "OFFICE NOT READY $1"
+  sleep 1
+}
+office sample.docx wordprocessingml.document
+shot office_docx
+adb shell input tap $((W/2)) $((H*2/5)); sleep 2
+adb shell input text "Hello"; sleep 2
+shot office_docx_typed
+adb shell input keyevent KEYCODE_BACK; sleep 1   # the keyboard
 adb shell input keyevent KEYCODE_BACK; sleep 2
+shot office_unsaved
+tap_text "حفظ"; sleep 4
+shot office_docx_saved
+adb pull /data/local/tmp/sample.docx /tmp/edited.docx && unzip -p /tmp/edited.docx word/document.xml | grep -o "Hello" | head -1 | sed 's/^/IN THE FILE: /'
+adb shell ls "/sdcard/Download/BSM*Scanner/"
+office sample.xlsx spreadsheetml.sheet
+shot office_xlsx
+adb shell input tap $((W/2)) $((H/2)); sleep 1; adb shell input text "77"; adb shell input keyevent KEYCODE_ENTER; sleep 2
+shot office_xlsx_typed
+adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "تجاهل"; sleep 2
-adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.xlsx -t application/vnd.openxmlformats-officedocument.spreadsheetml.sheet -n $PKG/.EditorActivity; sleep 8
-shot xlsx_pdf
+office sample.pptx presentationml.presentation
+shot office_pptx
 adb shell input keyevent KEYCODE_BACK; sleep 2
-tap_text "تجاهل"; sleep 2
 adb shell am start -a android.intent.action.VIEW -d file:///data/local/tmp/sample.pdf -t application/pdf -n $PKG/.EditorActivity; sleep 6
 tap_text "إضافة صفحات"; sleep 2
 shot add_menu

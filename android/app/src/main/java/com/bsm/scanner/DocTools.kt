@@ -95,7 +95,9 @@ object DocTools {
         }
     }
 
+    /** Opens a saved file: Word, Excel and PowerPoint in our own editor, anything else in the phone's app for it. */
     fun openExternal(ctx: Context, uri: Uri, mime: String) {
+        if (mime == Office.MIME_DOCX || mime == Office.MIME_XLSX || mime == Office.MIME_PPTX) return OfficeEditActivity.open(ctx, uri)
         try {
             ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         } catch (_: ActivityNotFoundException) {

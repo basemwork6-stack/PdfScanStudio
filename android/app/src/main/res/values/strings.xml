@@ -502,4 +502,18 @@
     <string name="tool_image">Image</string>
     <string name="image_place_hint">Drag the picture to move it, drag the round handles to resize it, crop it if needed, then press Place</string>
     <string name="image_open_failed">Could not open the image</string>
+    <string name="sec_office">Word, Excel and PowerPoint</string>
+    <string name="office_open">Open and edit</string>
+    <string name="office_new_word">New Word document</string>
+    <string name="office_new_excel">New Excel workbook</string>
+    <string name="office_new_ppt">New PowerPoint</string>
+    <string name="new_word_name">New document</string>
+    <string name="new_excel_name">New workbook</string>
+    <string name="new_ppt_name">New presentation</string>
+    <string name="office_cannot_edit">This file can\'t be opened for editing. It may be damaged or protected with a password.</string>
+    <string name="office_read_only">Open to read</string>
+    <string name="office_too_big">The file is too big for the memory of this phone</string>
+    <string name="office_saved_copy">The original is read-only, so a copy was saved as %1$s in %2$s</string>
+    <string name="office_save_where">It will be saved in: %1$s</string>
+    <string name="save_as_name">File name</string>
 </resources>
