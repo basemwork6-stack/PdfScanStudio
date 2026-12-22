@@ -955,7 +955,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
         fun applyColor(c: Int, item: TextItem?) {
             if (item != null) styleText(item) { it.color = c } else Prefs.defaultTextColor = c
             (sw.background as GradientDrawable).setColor(c)
-            if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
+            if (pv.tool == PageView.Tool.TEXT || pv.tool == PageView.Tool.EDIT_TEXT) buildOptions(pv.tool)
         }
         sw.setOnClickListener {
             val item = textTarget()
@@ -1075,7 +1075,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
             val imm = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
             imm.showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
         }
-        if (pv.tool == PageView.Tool.TEXT) buildOptions(PageView.Tool.TEXT)
+        if (pv.tool == PageView.Tool.TEXT || pv.tool == PageView.Tool.EDIT_TEXT) buildOptions(pv.tool)
     }
 
     /** Copies the style of the inline item onto the on-page editor. */
@@ -1184,6 +1184,7 @@ class EditorActivity : BaseActivity(), PageView.Listener {
     /** Switch to the eyedropper; [then] gets the colour tapped on the page. */
     private fun pickTextColor(then: (Int) -> Unit) {
         textColorPick = then
+        replacing = null   // a new colour is a change: the line is not put back
         setTool(PageView.Tool.PICK)
         toast(R.string.tap_to_pick_text)
     }

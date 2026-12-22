@@ -51,24 +51,24 @@ shot stamp_dialog
 tap_text "موافق"; sleep 2
 shot stamp_place
 tap_text "تثبيت"; sleep 2
-tap_text "حفظ"; sleep 6
+tap_text "حفظ"; sleep 4; tap_text "SAVE"; sleep 6
 shot tools_saved
 adb shell input keyevent KEYCODE_BACK; sleep 1; adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 1
 # camera modes, with a picture in place of the camera's
 adb shell pm grant $PKG android.permission.CAMERA
 for f in exam.jpg english.png; do adb push $f /data/local/tmp/$f; adb shell chmod 644 /data/local/tmp/$f; done
-adb shell am start -n $PKG/.CameraActivity --es mode id --ei option 4; sleep 6
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera id --ei option 4; sleep 6
 shot camera_passport
 tap_text "خطوط الشبكة"; tap_text "شهادة"; sleep 1
 shot camera_certificate
 tap_text "ورقة امتحان"; sleep 2
 shot camera_exam
 adb shell input keyevent KEYCODE_BACK; sleep 2
-adb shell am start -n $PKG/.CameraActivity --es mode exam --ei option 2 --es bsm_test_image /data/local/tmp/exam.jpg; sleep 25
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera exam --ei option 2 --es bsm_test_image /data/local/tmp/exam.jpg; sleep 25
 tap_text "✓ 1"; sleep 5
 shot exam_clean
 adb shell input keyevent KEYCODE_BACK; sleep 2; tap_text "تجاهل"; sleep 2
-adb shell am start -n $PKG/.CameraActivity --es mode translate --es bsm_test_image /data/local/tmp/english.png; sleep 8
+adb shell am start -S -n $PKG/.MainActivity --es bsm_camera translate --es bsm_test_image /data/local/tmp/english.png; sleep 8
 shot translate_start
 tap_text "تنزيل"
 for i in $(seq 12); do sleep 5; tap_text "تنزيل" && break; done

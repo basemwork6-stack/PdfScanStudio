@@ -101,6 +101,12 @@ class MainActivity : BaseActivity() {
         intent.getStringExtra("bsm_selftest")?.takeIf { it.startsWith("/data/local/tmp/") }?.let { d ->
             Thread { SelfTest.run(applicationContext, java.io.File(d)) }.start()
         }
+        // emulator test: a camera mode with a picture in place of the camera's (the camera screen is not open to other apps)
+        intent.getStringExtra("bsm_camera")?.takeIf { savedInstanceState == null }?.let { mode ->
+            startActivity(Intent(this, CameraActivity::class.java).putExtra(CameraActivity.EXTRA_MODE, mode)
+                .putExtra(CameraActivity.EXTRA_OPTION, intent.getIntExtra("option", -1))
+                .putExtra("bsm_test_image", intent.getStringExtra("bsm_test_image")))
+        }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (nav.selectedItemId != TAB_HOME) nav.selectedItemId = TAB_HOME else finish()

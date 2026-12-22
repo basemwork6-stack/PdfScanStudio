@@ -106,6 +106,7 @@ shot merge
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "الأدوات"; sleep 2
 shot tools
+adb shell input swipe 200 330 900 330 300; sleep 1
 tap_text "التحرير"; sleep 2
 shot tools_edit
 tap_text "استعادة الصورة"; sleep 3
@@ -157,7 +158,7 @@ tap_text "إغلاق"; sleep 1
 adb shell input keyevent KEYCODE_MENU; sleep 2
 tap_text "تحويل PDF إلى Word"; sleep 6
 shot to_word
-tap_text "إغلاق"; sleep 1
+adb shell input keyevent KEYCODE_BACK; sleep 1
 adb shell input keyevent KEYCODE_MENU; sleep 2
 tap_text "تحويل PDF إلى Excel"; sleep 6
 shot to_excel

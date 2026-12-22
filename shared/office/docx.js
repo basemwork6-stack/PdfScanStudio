@@ -870,6 +870,13 @@ B.docx = function () {
     root.addEventListener('click', function (e) {
       var pic = e.target.closest && e.target.closest('.pic');
       if (pic && !pic.classList.contains('behind')) { pickPic(pic); e.preventDefault(); } else if (selPic) pickPic(null);
+      // the empty part of the page below the text: go on writing at the end
+      var ps = pic ? [] : root.querySelectorAll('.region.body > .p'), end = ps[ps.length - 1];
+      if (end && !e.target.closest('.p,table,.header,.footer') && e.clientY > end.getBoundingClientRect().bottom && getSelection().isCollapsed) {
+        end.parentNode.focus();
+        var at = document.createRange(); at.selectNodeContents(end); at.collapse(false);
+        var s = getSelection(); s.removeAllRanges(); s.addRange(at);
+      }
     });
     root.addEventListener('keydown', function (e) {
       if (e.keyCode === 9) { e.preventDefault(); var td = curCell(); if (td) { var all = Array.prototype.slice.call(td.closest('table').querySelectorAll('td')), n = all[all.indexOf(td) + (e.shiftKey ? -1 : 1)]; if (n) caretIn(n.querySelector('.p') || n); else if (!e.shiftKey) rowOp(false); } else { document.execCommand('insertText', false, '\t'); } }
