@@ -57,7 +57,11 @@ android {
         // post-quantum key files of BouncyCastle (pulled in by PDFBox) are never used: -4 MB
         resources { excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "org/bouncycastle/pqc/**") }
         // store native libraries compressed: a much smaller download (they are unpacked once on install)
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            useLegacyPackaging = true
+            // old 32-bit phones translate with the Google Translate app instead: -6 MB
+            excludes += "lib/armeabi-v7a/libtranslate_jni.so"
+        }
     }
     lint {
         abortOnError = false; checkReleaseBuilds = false

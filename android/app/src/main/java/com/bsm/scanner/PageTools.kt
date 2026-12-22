@@ -249,8 +249,15 @@ object Ink {
         val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
         val old = px.copyOf()
         InkRemover.remove(px, w, h, pencil)
+        // two pixels wider than the ink, so no outline of it shines through at the edge
+        val keep = BooleanArray(w * h)
         var n = 0
-        for (i in px.indices) if (px[i] == old[i]) px[i] = 0 else n++
+        for (i in px.indices) if (px[i] != old[i]) {
+            n++
+            val x = i % w; val y = i / w
+            for (yy in max(0, y - 2)..min(h - 1, y + 2)) for (xx in max(0, x - 2)..min(w - 1, x + 2)) keep[yy * w + xx] = true
+        }
+        for (i in px.indices) if (!keep[i]) px[i] = 0
         return if (n == 0) null else Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 

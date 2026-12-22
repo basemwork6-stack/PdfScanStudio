@@ -87,6 +87,9 @@ object Translate {
         return src to dst
     }
 
+    /** The translator is left out for 32-bit phones, to keep the app small. */
+    private fun available(act: BaseActivity) = File(act.applicationInfo.nativeLibraryDir, "libtranslate_jni.so").exists()
+
     private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { c ->
         addOnSuccessListener { if (c.isActive) c.resume(it) }
         addOnFailureListener { if (c.isActive) c.resumeWithException(it) }
@@ -95,6 +98,7 @@ object Translate {
 
     /** Translates [texts] (all of one language), asking before language files are downloaded. */
     private fun run(act: BaseActivity, texts: List<String>, then: suspend (List<String>, String) -> Unit) {
+        if (!available(act)) { DocTools.googleTranslate(act, texts.joinToString("\n")); return }
         val (src, dst) = pair(texts.joinToString(" "))
         act.lifecycleScope.launch {
             val missing = try {
@@ -140,6 +144,7 @@ object Translate {
 
     // ---------------------------------------------------------------- text
     fun text(act: BaseActivity, text: String) {
+        if (!available(act)) { DocTools.googleTranslate(act, text); return }
         val row = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; val p = Dialogs.dp(act, 20f); setPadding(p, p / 2, p, 0) }
         fun button(label: () -> String, click: (() -> Unit) -> Unit) = MaterialButton(act, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             this.text = label(); isAllCaps = false
