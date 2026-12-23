@@ -167,9 +167,9 @@ class PictureActivity : BaseActivity() {
             v.setPadding(b.left, b.top, b.right, b.bottom); ins
         }
         setContentView(root)
-        // dark clock and battery on the light bar
+        // dark clock and battery on the light bar; from Android 15 the strip behind them is crimson
         val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        androidx.core.view.WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = !night
+        androidx.core.view.WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = !night && android.os.Build.VERSION.SDK_INT < 35
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
