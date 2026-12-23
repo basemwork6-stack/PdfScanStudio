@@ -141,8 +141,8 @@ jobs:
       matrix:
         # oldest supported (Android 5.0), Android 7, Android 9, and recent phones;
         # the old Google APIs images do not boot on this emulator, the plain ones do
-        # two scripts for every phone, side by side
-        script: [smoke.sh, smoke2.sh]
+        # three scripts for every phone, side by side
+        script: [smoke.sh, smoke2.sh, smoke3.sh]
         phone:
           # emulator 37 hangs on the Android 7 image; an older emulator build is used there
           - { api: 24, target: default, emu: '7425822', profile: Nexus 5 }

@@ -1898,7 +1898,9 @@ class EditorActivity : BaseActivity(), PageView.Listener {
 }
 
 /** Downloads the AI model with a progress dialog, then calls [done] on success. */
-fun downloadModel(act: BaseActivity, done: () -> Unit) {
+fun downloadModel(act: BaseActivity, done: () -> Unit) = downloadModel(act, { p, c -> Inpaint.download(act, p, c) }, done)
+
+fun downloadModel(act: BaseActivity, load: (progress: (Long, Long) -> Unit, cancelled: () -> Boolean) -> Unit, done: () -> Unit) {
     val bar = LinearProgressIndicator(act).apply { max = 100; isIndeterminate = true }
     val label = TextView(act)
     val box = LinearLayout(act).apply {
@@ -1916,7 +1918,7 @@ fun downloadModel(act: BaseActivity, done: () -> Unit) {
     act.lifecycleScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                Inpaint.download(act, { d, t ->
+                load({ d, t ->
                     act.runOnUiThread {
                         if (t > 0) { bar.isIndeterminate = false; bar.progress = (d * 100 / t).toInt() }
                         label.text = String.format("%.1f / %.1f MB", d / 1048576f, maxOf(t, d) / 1048576f)

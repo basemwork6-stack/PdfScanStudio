@@ -80,6 +80,7 @@ class CameraActivity : BaseActivity() {
         const val DOC = "doc"; const val BATCH = "batch"; const val ID = "id"; const val BOOK = "book"
         const val TIME = "time"; const val OCR = "ocr"; const val TRANSLATE = "translate"; const val QR = "qr"
         const val PHOTO = "photo"; const val BOARD = "board"; const val WORD = "word"; const val EXCEL = "excel"; const val NOTES = "notes"
+        const val ERASE = "erase"; const val SIGN = "sign"; const val COUNT = "count"; const val RESTORE = "restore"
         const val EXAM = "exam"; const val PPT = "ppt"; const val CONVERT = "convert"
         const val EXTRA_OPTION = "option"
 
@@ -119,9 +120,12 @@ class CameraActivity : BaseActivity() {
     private val allModes = listOf(
         Mode(DOC, R.string.cam_doc, R.string.cam_hint_doc),
         Mode(BATCH, R.string.cam_batch, R.string.cam_hint_batch),
+        Mode(ERASE, R.string.t_smart_erase, R.string.cam_hint_erase),
+        Mode(SIGN, R.string.tool_signature, R.string.cam_hint_sign),
         Mode(EXAM, R.string.cam_exam, R.string.cam_hint_exam),
         Mode(ID, R.string.cam_id, R.string.cam_hint_id_front),
         Mode(BOOK, R.string.cam_book, R.string.cam_hint_book),
+        Mode(RESTORE, R.string.t_restore, R.string.cam_hint_restore),
         Mode(PHOTO, R.string.cam_photo, R.string.cam_hint_photo),
         Mode(BOARD, R.string.cam_board, R.string.cam_hint_board),
         Mode(PPT, R.string.cam_ppt, R.string.cam_hint_ppt),
@@ -131,6 +135,7 @@ class CameraActivity : BaseActivity() {
         Mode(TRANSLATE, R.string.cam_translate, R.string.cam_hint_translate),
         Mode(NOTES, R.string.cam_notes, R.string.cam_hint_notes),
         Mode(QR, R.string.cam_qr, R.string.cam_hint_qr),
+        Mode(COUNT, R.string.cam_count, R.string.cam_hint_count),
     )
     private lateinit var modes: List<Mode>
     private var mode = DOC
@@ -184,6 +189,17 @@ class CameraActivity : BaseActivity() {
 
     private val pickGallery = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isNotEmpty()) fromGallery(uris)
+    }
+
+    /** A file instead of a photo: pictures go through the chosen mode, documents open in their editor. */
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val kind = Office.kindOf(this, uri)
+        if (kind == Office.Kind.IMAGE) { fromGallery(listOf(uri)); return@registerForActivityResult }
+        try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+        if (OfficeEditActivity.canEdit(kind)) OfficeEditActivity.open(this, uri)
+        else startActivity(Intent(this, EditorActivity::class.java).putExtra(EditorActivity.EXTRA_URI, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
     }
 
     private val smartScan = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
@@ -358,12 +374,16 @@ class CameraActivity : BaseActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(28f), dp(12f), dp(28f), 0)
+            setPadding(dp(8f), dp(12f), dp(8f), 0)
         }
-        row.addView(roundBtn(R.drawable.ic_photo_library, R.string.cam_gallery) { openGallery() }.apply {
-            layoutParams = LinearLayout.LayoutParams(dp(52f), dp(52f))
-        })
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        // two buttons on each side, the shutter always in the middle
+        fun side(vararg v: View) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            for (b in v) addView(b, LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { setMargins(dp(3f), 0, dp(3f), 0) })
+            row.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val gallery = roundBtn(R.drawable.ic_photo_library, R.string.cam_gallery) { openGallery() }
+        if (returnMode) side(gallery) else side(gallery, roundBtn(R.drawable.ic_upload_file, R.string.import_files) { try { pickFile.launch(Office.OPEN_MIMES) } catch (_: Exception) {} })
         shutter = View(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -374,15 +394,15 @@ class CameraActivity : BaseActivity() {
             setOnClickListener { shoot() }
         }
         row.addView(shutter, LinearLayout.LayoutParams(dp(74f), dp(74f)))
-        row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         doneBtn = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
             gravity = Gravity.CENTER
+            maxLines = 1
             background = GradientDrawable().apply { cornerRadius = dp(26f).toFloat(); setColor(ContextCompat.getColor(context, R.color.brand)) }
             setOnClickListener { finishShots() }
         }
-        row.addView(doneBtn, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+        if (returnMode) side(doneBtn) else side(doneBtn, roundBtn(R.drawable.ic_apps, R.string.cam_all) { allFeatures() })
         bottom.addView(row)
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
@@ -395,6 +415,42 @@ class CameraActivity : BaseActivity() {
         }
         setContentView(root)
         updateDone()
+    }
+
+    /** Every mode at a glance, to jump to one. */
+    private fun allFeatures() {
+        if (busy) return
+        val sheet = com.google.android.material.bottomsheet.BottomSheetDialog(this)
+        val grid = android.widget.GridLayout(this).apply { columnCount = 4; setPadding(dp(8f), dp(4f), dp(8f), dp(20f)) }
+        for (m in modes) grid.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(2f), dp(10f), dp(2f), dp(6f))
+            contentDescription = getString(m.label)
+            val c = ContextCompat.getColor(context, if (m.key == mode) R.color.accent else R.color.brand)
+            addView(FrameLayout(context).apply {
+                background = GradientDrawable().apply { cornerRadius = dp(16f).toFloat(); setColor((c and 0xFFFFFF) or ((if (m.key == mode) 0x55 else 0x22) shl 24)) }
+                addView(android.widget.ImageView(context).apply { setImageResource(m.icon()); imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, R.color.accent)) },
+                    FrameLayout.LayoutParams(dp(26f), dp(26f), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(50f), dp(50f)))
+            addView(TextView(context).apply { setText(m.label); textSize = 12f; gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(5f), 0, 0) }, LinearLayout.LayoutParams(-1, -2))
+            setOnClickListener { sheet.dismiss(); selectMode(m.key) }
+        }, android.widget.GridLayout.LayoutParams(android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED), android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)).apply { width = 0 })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply { setText(R.string.cam_all); textSize = 18f; setPadding(dp(18f), dp(18f), dp(18f), dp(4f)) })
+            addView(grid)
+        }
+        sheet.setContentView(androidx.core.widget.NestedScrollView(this).apply { addView(col) })
+        sheet.behavior.skipCollapsed = true
+        sheet.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        sheet.show()
+    }
+
+    private fun Mode.icon() = when (key) {
+        DOC -> R.drawable.ic_document_scanner; BATCH -> R.drawable.ic_burst_mode; ERASE -> R.drawable.ic_auto_fix_high; SIGN -> R.drawable.ic_draw
+        EXAM -> R.drawable.ic_exam; ID -> R.drawable.ic_badge; BOOK -> R.drawable.ic_menu_book; RESTORE -> R.drawable.ic_history
+        PHOTO -> R.drawable.ic_person; BOARD -> R.drawable.ic_slideshow; PPT -> R.drawable.ic_ppt; CONVERT -> R.drawable.ic_word
+        TIME -> R.drawable.ic_schedule; OCR -> R.drawable.ic_text_snippet; TRANSLATE -> R.drawable.ic_translate; NOTES -> R.drawable.ic_collections
+        QR -> R.drawable.ic_qr_code_scanner; else -> R.drawable.ic_grid
     }
 
     private fun selectMode(key: String) {
@@ -411,7 +467,8 @@ class CameraActivity : BaseActivity() {
         modeViews[key]?.let { v -> modeScroll.post { modeScroll.smoothScrollTo(v.left + v.width / 2 - modeScroll.width / 2, 0) } }
         hint.setText(allModes.first { it.key == key }.hint)
         if (key == PHOTO) showPhotoHint()
-        guide.kind = when (key) { ID -> GuideView.Kind.CARD; QR -> GuideView.Kind.SQUARE; BOOK -> GuideView.Kind.BOOK; PHOTO -> GuideView.Kind.PHOTO; else -> GuideView.Kind.NONE }
+        guide.kind = when (key) { ID, SIGN -> GuideView.Kind.CARD; QR -> GuideView.Kind.SQUARE; BOOK -> GuideView.Kind.BOOK; PHOTO -> GuideView.Kind.PHOTO; else -> GuideView.Kind.NONE }
+        if (key == SIGN) guide.cardRatio = 2f
         PHOTO_SIZES[photoSize].let { (w, h) -> guide.ratio = w.toFloat() / h }
         buildOptions()
         autoBtn.visibility = if (key == BOOK) View.VISIBLE else View.GONE
@@ -561,7 +618,7 @@ class CameraActivity : BaseActivity() {
     private fun watcher() = when (mode) {
         QR -> Watch.CODE
         BOOK -> if (bookAuto) Watch.PAGE_TURN else Watch.NOTHING
-        PHOTO -> Watch.NOTHING
+        PHOTO, ERASE, SIGN, COUNT, RESTORE -> Watch.NOTHING   // things and photographs, no sheet to follow
         else -> Watch.SHEET
     }
 
@@ -657,7 +714,8 @@ class CameraActivity : BaseActivity() {
         }
     }
 
-    private suspend fun handlePhoto(f: File) {
+    /** [framed]: photographed here, inside the frame on the screen (not a picture of the gallery). */
+    private suspend fun handlePhoto(f: File, framed: Boolean = true) {
         when (mode) {
             // the review screen (or the editor) turns these photos into scanned pages
             DOC -> { shots += f; if (!returnMode || single) finishShots() else updateDone() }
@@ -746,6 +804,13 @@ class CameraActivity : BaseActivity() {
                 finishShots()
             }
             NOTES -> cropQuestion(f)
+            ERASE -> PictureActivity.open(this, PictureActivity.ERASE, Uri.fromFile(f))
+            RESTORE -> PictureActivity.open(this, PictureActivity.RESTORE, Uri.fromFile(f))
+            COUNT -> PictureActivity.open(this, PictureActivity.COUNT, Uri.fromFile(f))
+            SIGN -> {
+                if (framed) withContext(Dispatchers.IO) { decode(f)?.let { FileUtil.saveBitmap(cropToGuide(it), f, quality = 95) } }
+                PictureActivity.open(this, PictureActivity.SIGN, Uri.fromFile(f))
+            }
         }
     }
 
@@ -1137,7 +1202,9 @@ class CameraActivity : BaseActivity() {
                                 shots += f
                             } else {
                                 busy = true
-                                try { handlePhoto(f) } finally { busy = false }
+                                try { handlePhoto(f, framed = false) } finally { busy = false }
+                                // these open one picture at a time
+                                if (mode == ERASE || mode == SIGN || mode == COUNT || mode == RESTORE) return@launch
                             }
                         }
                         if (mode == DOC && (!returnMode || single)) finishShots() else updateDone()

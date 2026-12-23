@@ -135,7 +135,11 @@ object Inpaint {
                 filled = null
             }
         }
-        if (filled == null) filled = pushPullFill(px, m, cw, ch)
+        if (filled == null) {
+            // letters cut by the edge of the mark must not bleed grey into plain paper
+            val ink = strayInk(px, m, cw, ch, max(6, dil * 2))
+            filled = pushPullFill(px, BooleanArray(m.size) { m[it] || ink[it] }, cw, ch)
+        }
 
         // feathered blend
         val soft = FloatArray(cw * ch) { if (m[it]) 1f else 0f }
@@ -255,8 +259,42 @@ object Inpaint {
         return a
     }
 
+    /**
+     * Thin marks (letters, lines) on plain paper outside the hole [m]: poor material to fill it with.
+     * Larger patches of colour and pictures are left alone. [solid]: marks thicker than this are objects.
+     */
+    fun strayInk(px: IntArray, m: BooleanArray, w: Int, h: Int, solid: Int): BooleanArray {
+        val tile = max(48, solid * 6)
+        var odd = BooleanArray(w * h)
+        val hist = Array(3) { IntArray(256) }
+        for (ty in 0 until h step tile) for (tx in 0 until w step tile) {
+            val xe = min(w, tx + tile); val ye = min(h, ty + tile)
+            hist.forEach { it.fill(0) }
+            var n = 0
+            for (y in ty until ye) for (x in tx until xe) {
+                val i = y * w + x
+                if (m[i]) continue
+                val c = px[i]; n++
+                hist[0][c shr 16 and 255]++; hist[1][c shr 8 and 255]++; hist[2][c and 255]++
+            }
+            if (n < 30) continue
+            val mid = IntArray(3) { k -> var s = 0; var v = 0; while (v < 255) { s += hist[k][v]; if (s * 2 >= n) break; v++ }; v }
+            fun far(c: Int) = max(max(kotlin.math.abs((c shr 16 and 255) - mid[0]), kotlin.math.abs((c shr 8 and 255) - mid[1])), kotlin.math.abs((c and 255) - mid[2])) > 16
+            var off = 0
+            for (y in ty until ye) for (x in tx until xe) { val i = y * w + x; if (!m[i] && far(px[i])) off++ }
+            if (off > n * 0.4f) continue // a picture, not paper
+            for (y in ty until ye) for (x in tx until xe) { val i = y * w + x; if (!m[i] && far(px[i])) odd[i] = true }
+        }
+        // what survives shrinking by half of [solid] is an object: keep it as material
+        val r = max(1, solid / 2)
+        val core = dilate(BooleanArray(w * h) { !odd[it] }, w, h, r)
+        val body = dilate(BooleanArray(w * h) { !core[it] }, w, h, r + 1)
+        odd = BooleanArray(w * h) { odd[it] && !body[it] }
+        return dilate(odd, w, h, 1).also { for (i in it.indices) if (body[i]) it[i] = false }
+    }
+
     /** Fast fill: multi-scale push-pull interpolation followed by smoothing inside the hole. */
-    private fun pushPullFill(px: IntArray, m: BooleanArray, w: Int, h: Int): IntArray {
+    fun pushPullFill(px: IntArray, m: BooleanArray, w: Int, h: Int): IntArray {
         val levels = ArrayList<Triple<Array<FloatArray>, FloatArray, IntArray>>() // (rgb, weight, size)
         val r0 = FloatArray(w * h); val g0 = FloatArray(w * h); val b0 = FloatArray(w * h); val w0 = FloatArray(w * h)
         for (i in px.indices) {
