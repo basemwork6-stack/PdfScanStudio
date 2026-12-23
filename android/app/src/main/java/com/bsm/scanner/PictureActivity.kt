@@ -167,6 +167,9 @@ class PictureActivity : BaseActivity() {
             v.setPadding(b.left, b.top, b.right, b.bottom); ins
         }
         setContentView(root)
+        // dark clock and battery on the light bar
+        val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        androidx.core.view.WindowCompat.getInsetsController(window, root).isAppearanceLightStatusBars = !night
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -210,18 +213,21 @@ class PictureActivity : BaseActivity() {
         options.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true; addView(row) })
     }
 
-    private fun slider(label: Int, from: Float, to: Float, value: Float, change: (Float, Boolean) -> Unit) = Slider(this).apply {
-        valueFrom = from; valueTo = to; this.value = value.coerceIn(from, to); contentDescription = getString(label)
-        setLabelFormatter { it.toInt().toString() }
-        addOnChangeListener { _, v, user -> if (user) change(v, false) }
-        addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
-            override fun onStartTrackingTouch(s: Slider) {}
-            override fun onStopTrackingTouch(s: Slider) = change(s.value, true)
-        })
-        options.addView(LinearLayout(context).apply {
+    private fun slider(label: Int, from: Float, to: Float, value: Float, change: (Float, Boolean) -> Unit) {
+        val bar = Slider(this)
+        bar.apply {
+            valueFrom = from; valueTo = to; this.value = value.coerceIn(from, to); contentDescription = getString(label)
+            setLabelFormatter { it.toInt().toString() }
+            addOnChangeListener { _, v, user -> if (user) change(v, false) }
+            addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+                override fun onStartTrackingTouch(s: Slider) {}
+                override fun onStopTrackingTouch(s: Slider) = change(s.value, true)
+            })
+        }
+        options.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { setText(label); textSize = 13f; maxLines = 1 })
-            addView(this@apply, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(bar, LinearLayout.LayoutParams(0, -2, 1f))
         })
     }
 
@@ -235,7 +241,7 @@ class PictureActivity : BaseActivity() {
                 setText(label); setTextColor(c); gravity = Gravity.CENTER; maxLines = 1
                 // large letters of the phone: smaller here rather than broken words
                 androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_DIP)
-            }, LinearLayout.LayoutParams(-1, dp(20f)))
+            }, LinearLayout.LayoutParams(-1, dp(30f)))
             setOnClickListener { if (loaded && !busy) click() }
         }, LinearLayout.LayoutParams(0, -2, 1f))
     }
