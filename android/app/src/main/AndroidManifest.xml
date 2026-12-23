@@ -89,6 +89,10 @@
             android:screenOrientation="portrait"
             android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@style/Theme.Bsm.Camera" />
+        <activity
+            android:name=".PictureActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
         <activity android:name=".MergeActivity" android:exported="false" />
         <activity android:name=".ScanReviewActivity" android:exported="false" />
         <activity android:name=".EnhanceActivity" android:exported="false" />

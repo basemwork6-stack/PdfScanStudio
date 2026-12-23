@@ -493,6 +493,10 @@ class MainActivity : BaseActivity() {
             R.string.sec_scan to listOf(
                 T(R.drawable.ic_document_scanner, R.string.cam_doc, R.color.t_red) { CameraActivity.open(this, CameraActivity.DOC) },
                 T(R.drawable.ic_burst_mode, R.string.cam_batch, R.color.t_orange) { CameraActivity.open(this, CameraActivity.BATCH) },
+                T(R.drawable.ic_auto_fix_high, R.string.t_smart_erase, R.color.t_teal) { CameraActivity.open(this, CameraActivity.ERASE) },
+                T(R.drawable.ic_draw, R.string.tool_signature, R.color.t_blue) { CameraActivity.open(this, CameraActivity.SIGN) },
+                T(R.drawable.ic_history, R.string.t_restore, R.color.t_green) { CameraActivity.open(this, CameraActivity.RESTORE) },
+                T(R.drawable.ic_grid, R.string.cam_count, R.color.t_orange) { CameraActivity.open(this, CameraActivity.COUNT) },
                 T(R.drawable.ic_exam, R.string.cam_exam, R.color.t_purple) { CameraActivity.open(this, CameraActivity.EXAM) },
                 T(R.drawable.ic_badge, R.string.cam_id, R.color.t_blue) { CameraActivity.open(this, CameraActivity.ID) },
                 T(R.drawable.ic_passport, R.string.id_passport, R.color.t_teal) { CameraActivity.open(this, CameraActivity.ID, CameraActivity.ID_PASSPORT) },
@@ -549,7 +553,8 @@ class MainActivity : BaseActivity() {
                 T(R.drawable.ic_compress, R.string.t_compress, R.color.t_teal) { pickPdf { f, n -> compress(f, n) } },
                 T(R.drawable.ic_lock, R.string.t_lock, R.color.t_purple) { pickPdf { f, n -> lock(f, n) } },
                 T(R.drawable.ic_lock_open, R.string.t_unlock, R.color.t_green) { pick(arrayOf("application/pdf")) { openEditor(it) } },
-                T(R.drawable.ic_auto_fix_high, R.string.t_restore, R.color.t_orange) { startActivity(Intent(this, EnhanceActivity::class.java)) },
+                T(R.drawable.ic_history, R.string.t_restore, R.color.t_green) { pick(arrayOf("image/*")) { PictureActivity.open(this, PictureActivity.RESTORE, it) } },
+                T(R.drawable.ic_tune, R.string.t_enhance, R.color.t_orange) { startActivity(Intent(this, EnhanceActivity::class.java)) },
             ),
             R.string.sec_helpers to listOf(
                 T(R.drawable.ic_summarize, R.string.tool_summary, R.color.t_blue) { pickPdf { f, n -> DocTools.summary(this, f, n) } },

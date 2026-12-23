@@ -256,7 +256,7 @@ object Inpaint {
     }
 
     /** Fast fill: multi-scale push-pull interpolation followed by smoothing inside the hole. */
-    private fun pushPullFill(px: IntArray, m: BooleanArray, w: Int, h: Int): IntArray {
+    fun pushPullFill(px: IntArray, m: BooleanArray, w: Int, h: Int): IntArray {
         val levels = ArrayList<Triple<Array<FloatArray>, FloatArray, IntArray>>() // (rgb, weight, size)
         val r0 = FloatArray(w * h); val g0 = FloatArray(w * h); val b0 = FloatArray(w * h); val w0 = FloatArray(w * h)
         for (i in px.indices) {

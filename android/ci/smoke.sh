@@ -109,7 +109,7 @@ shot tools
 adb shell input swipe 200 330 900 330 300; sleep 1
 tap_text "التحرير"; sleep 2
 shot tools_edit
-tap_text "استعادة الصورة"; sleep 3
+tap_text "توضيح الصور"; sleep 3
 shot enhance
 adb shell input keyevent KEYCODE_BACK; sleep 2
 tap_text "أدوات مساعدة"; sleep 2

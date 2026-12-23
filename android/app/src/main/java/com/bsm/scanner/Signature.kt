@@ -91,6 +91,8 @@ object Signature {
 
     fun saved(ctx: Context): Bitmap? = file(ctx).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
 
+    fun save(ctx: Context, b: Bitmap) = file(ctx).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
     /** Asks for a signature (saved one or a new drawing) and returns it as a transparent bitmap. */
     fun ask(act: BaseActivity, done: (Bitmap) -> Unit) {
         val old = saved(act)
