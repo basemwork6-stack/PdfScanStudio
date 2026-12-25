@@ -180,7 +180,6 @@
     <string name="language">Language</string>
     <string name="save_folder">Save folder</string>
     <string name="share_app">Share the app</string>
-    <string name="version_x">Version %1$s</string>
     <string name="sec_scan">Scan</string>
     <string name="sec_import">Import</string>
     <string name="sec_convert">Convert</string>

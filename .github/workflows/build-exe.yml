@@ -68,7 +68,9 @@ jobs:
           if (-not (Test-Path $lang)) { Invoke-WebRequest -Uri "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Arabic.isl" -OutFile $lang }
       - name: Build installer
         shell: pwsh
-        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss'
+        run: |
+          $v = python -c "from app.core.version import VERSION; print(VERSION)"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" installer.iss
       - name: Publish release (stable download link)
         if: github.ref == 'refs/heads/main'
         shell: bash
@@ -76,6 +78,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "BSM Scanner" --notes "Windows installer."
-          gh release edit latest --title "BSM Scanner 3.8" --notes "حمّل BSMScanner-Setup.exe وثبّته (اختر العربية أو الإنجليزية أثناء التثبيت)."
+          gh release edit latest --title "$(python -c 'from app.core.version import TITLE; print(TITLE)')" --notes "حمّل BSMScanner-Setup.exe وثبّته (اختر العربية أو الإنجليزية أثناء التثبيت)."
           gh release upload latest installer_output/BSMScanner-Setup.exe --clobber
           for a in BSMScanner-Portable.zip PdfScanStudio.exe PdfScanStudio-Setup.exe PdfScanStudio-Portable.zip; do gh release delete-asset latest $a -y || true; done

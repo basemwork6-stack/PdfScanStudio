@@ -101,6 +101,10 @@ tap_text "تجاهل"; sleep 2
 # v2 home: tools tab, me tab, merge, enhance, settings
 adb shell am start -n $PKG/.MainActivity; sleep 3
 shot home_v2
+# the name and version in the header with large letters
+adb shell settings put system font_scale 1.3; sleep 4
+shot home_bigfont
+adb shell settings put system font_scale 1.0; sleep 4
 tap_text "دمج"; sleep 3
 shot merge
 adb shell input keyevent KEYCODE_BACK; sleep 2

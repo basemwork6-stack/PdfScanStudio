@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QApplication, QGraphicsItem, QStyle, QCheckBox, Q
 
 from ..core import inpaint, page_edit, pdf_ops, settings
 from ..core.i18n import is_rtl, tr
+from ..core.version import TITLE
 from . import theme
 from .common import (IMAGE_FILTER, OPEN_FILTER_ALL, PDF_FILTER, fitz_pixmap_to_qimage, print_pdf,
                      run_with_progress)
@@ -1339,7 +1340,7 @@ class EditorTab(QWidget):
         self.fit_width()
         window = self.window()
         if window:
-            window.setWindowTitle(f"{os.path.basename(path)} — BSM Scanner")
+            window.setWindowTitle(f"{os.path.basename(path)} — {TITLE}")
 
     def maybe_save(self) -> bool:
         if self.doc is None or not self.dirty:
