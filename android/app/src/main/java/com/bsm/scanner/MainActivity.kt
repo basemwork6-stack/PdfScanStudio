@@ -278,7 +278,7 @@ class MainActivity : BaseActivity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(46f), dp(46f)))
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12f), 0, dp(12f), 0) }
-        names.addView(TextView(this).apply { setText(R.string.app_name); setTextColor(Color.WHITE); textSize = 21f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+        names.addView(TextView(this).apply { text = nameAndVersion(context); setTextColor(Color.WHITE); textSize = 21f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
         names.addView(TextView(this).apply { setText(R.string.tagline); setTextColor(0xFFFFE3E3.toInt()); textSize = 12.5f })
         top.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(top)
@@ -601,9 +601,7 @@ class MainActivity : BaseActivity() {
             setPadding(dp(18f), dp(24f), dp(18f), dp(22f))
         }
         head.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(72f), dp(72f)))
-        head.addView(TextView(this).apply { setText(R.string.app_name); setTextColor(Color.WHITE); textSize = 22f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, dp(8f), 0, 0) })
-        val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "" }
-        head.addView(TextView(this).apply { text = getString(R.string.version_x, v); setTextColor(0xFFFFE3E3.toInt()); textSize = 13f })
+        head.addView(TextView(this).apply { text = nameAndVersion(context); setTextColor(Color.WHITE); textSize = 22f; setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, dp(8f), 0, 0) })
         head.addView(TextView(this).apply { setText(R.string.developed_by); setTextColor(Color.WHITE); textSize = 13f; setPadding(0, dp(6f), 0, 0) })
         col.addView(head)
 
@@ -999,12 +997,17 @@ fun setLanguage(tag: String) {
     AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tag))
 }
 
+fun versionName(c: android.content.Context): String =
+    try { c.packageManager.getPackageInfo(c.packageName, 0).versionName.orEmpty() } catch (_: Exception) { "" }
+
+/** The app's name with its version after it, e.g. "BSM scanner 2.2.90". */
+fun nameAndVersion(c: android.content.Context): String = "${c.getString(R.string.app_name)} ${versionName(c)}".trim()
+
 fun showAbout(act: Activity) {
-    val v = try { act.packageManager.getPackageInfo(act.packageName, 0).versionName } catch (_: Exception) { "" }
     MaterialAlertDialogBuilder(act)
         .setIcon(R.mipmap.ic_launcher)
         .setTitle(R.string.app_name)
-        .setMessage(act.getString(R.string.about_text, v))
+        .setMessage(act.getString(R.string.about_text, versionName(act)))
         .setPositiveButton(R.string.ok, null)
         .show()
 }

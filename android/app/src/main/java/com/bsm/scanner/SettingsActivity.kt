@@ -169,7 +169,10 @@ class SettingsActivity : BaseActivity() {
                 }
                 true
             }
-            findPreference<Preference>("about")?.setOnPreferenceClickListener { showAbout(requireActivity()); true }
+            findPreference<Preference>("about")?.apply {
+                title = nameAndVersion(requireContext())
+                setOnPreferenceClickListener { showAbout(requireActivity()); true }
+            }
         }
 
         private fun updateModelPref() {

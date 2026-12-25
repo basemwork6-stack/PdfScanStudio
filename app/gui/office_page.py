@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QGridLayout, QHBoxLayo
 
 from ..core import office, office_host, settings
 from ..core.i18n import is_rtl, language, tr
+from ..core.version import TITLE
 from . import theme
 from .common import print_pdf, run_with_progress, tile_button
 
@@ -181,7 +182,7 @@ class OfficePage(QWidget):
     def _title(self):
         w = self.window()
         if w:
-            w.setWindowTitle(f"{self.doc.name} — BSM Scanner" if self.doc else "BSM Scanner")
+            w.setWindowTitle(f"{self.doc.name} — {TITLE}" if self.doc else TITLE)
 
     # ---------------------------------------------------------- answers to the page
     def _on_call(self, call: office_host.Call):

@@ -179,7 +179,6 @@
     <string name="language">اللغة</string>
     <string name="save_folder">مجلد الحفظ</string>
     <string name="share_app">مشاركة التطبيق</string>
-    <string name="version_x">الإصدار %1$s</string>
     <string name="sec_scan">المسح الضوئي</string>
     <string name="sec_import">الاستيراد</string>
     <string name="sec_convert">التحويل</string>

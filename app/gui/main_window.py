@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QLineEdit, 
 
 from ..core import settings, winintegration
 from ..core.i18n import is_rtl, language, tr
+from ..core.version import TITLE, VERSION
 from .common import file_icon, tile_button
 from . import theme
 from .devices_page import DevicesPage
@@ -19,8 +20,6 @@ from .editor_tab import EditorTab
 from .enhance_tab import EnhanceTab
 from .merge_tab import MergeTab
 from .scan_tab import ScanTab
-
-VERSION = "3.8"
 
 # suggestions and more programs: the developer's contacts
 CONTACT_WHATSAPP = "774728689"          # as Basem wrote it
@@ -63,7 +62,7 @@ DEVELOPER_EN = "Basem Al-Hammadi"
 
 
 def app_name() -> str:
-    return "BSM Scanner"
+    return TITLE
 
 
 def developer() -> str:
@@ -352,7 +351,7 @@ class MainWindow(QMainWindow):
         side.setFixedWidth(230)
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
-        brand = QLabel("BSM Scanner")
+        brand = QLabel(app_name())
         brand.setObjectName("brand")
         brand_sub = QLabel(tr("الماسح والمحرر الشامل لملفات PDF"))
         brand_sub.setObjectName("brandSub")
@@ -368,7 +367,7 @@ class MainWindow(QMainWindow):
             self.nav.addItem(it)
         self.nav.currentRowChanged.connect(self._nav_changed)
         sl.addWidget(self.nav, 1)
-        credit = QLabel(tr("برمجة: {name}", name=developer()) + f"\n{tr('الإصدار')} {VERSION}")
+        credit = QLabel(tr("برمجة: {name}", name=developer()))
         credit.setObjectName("credit")
         sl.addWidget(credit)
         self.credit = credit
@@ -487,7 +486,7 @@ class MainWindow(QMainWindow):
         self.side.setFixedWidth(68 if compact else 230)
         for w in (self.brand_sub, self.credit):
             w.setVisible(not compact)
-        self.brand.setText("BSM" if compact else "BSM Scanner")
+        self.brand.setText(f"BSM\n{VERSION}" if compact else app_name())
         for i, (key, label, _) in enumerate(self.PAGES):
             it = self.nav.item(i)
             it.setText("" if compact else "  " + tr(label))
@@ -634,7 +633,7 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- about
     def about_html(self) -> str:
-        return (f"<h3>{app_name()} — {tr('الإصدار')} {VERSION}</h3>"
+        return (f"<h3>{app_name()}</h3>"
                 f"<p><b>{tr('برمجة وتطوير:')}</b> {developer()}</p>"
                 f"<p>• {tr('الطباعة على أي طابعة مثبتة في ويندوز')}<br>"
                 f"• {tr('المسح الضوئي كصورة أو كمستند من أي ماسح يدعم WIA')}<br>"
